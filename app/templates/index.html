@@ -2,15 +2,20 @@
 <html>
     <head>
         <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-        <title>Music Annotation Removal Tool (HF-04.7 alpha)</title>
+        <meta
+            name="viewport"
+            content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"
+        >
+        <title>Music Annotation Removal Tool (HF-04.7 Alpha)</title>
         <link rel="stylesheet" href="/static/style.css">
     </head>
-    
+
     <body>
         <main>
-            <h1>Music Annotation Removal Tool (HF-04.7 alpha)</h1>
+            <h1>Music Annotation Removal Tool (HF-04.7 Alpha)</h1>
+
             <p id="status">Upload an annotated page.</p>
+
             <section id="upload">
                 <input id="file" type="file" accept="image/*">
                 <button id="generate">Generate draft mask</button>
@@ -18,18 +23,34 @@
 
             <section id="review" hidden>
                 <h2>1. Review annotation mask</h2>
-                <p>Areas highlighted red will be considered for cleanup.  Use the tools below to add/erase red areas.</p>
+
+                <p>
+                    Areas highlighted red will be considered for cleanup.
+                    Use the tools below to add or erase red areas.
+                </p>
+
                 <div class="toolbar">
                     <button data-mode="pan" class="active">PAN</button>
                     <button data-mode="add">ADD</button>
                     <button data-mode="erase">ERASE</button>
                     <button id="undo">UNDO</button>
-                    <label>Brush <input id="brush" type="range" min="3" max="60" value="14"></label>
+
+                    <label>
+                        Brush
+                        <input
+                            id="brush"
+                            type="range"
+                            min="3"
+                            max="60"
+                            value="14"
+                        >
+                    </label>
+
                     <button id="fit">FIT</button>
                     <button id="zin">+</button>
                     <button id="zout">−</button>
                 </div>
-                
+
                 <div id="viewport">
                     <div id="stage">
                         <img id="page">
@@ -37,39 +58,59 @@
                         <canvas id="draw"></canvas>
                     </div>
                 </div>
-                <button id="authorise">AUTHORISE MASK + RUN CLEANUP</button>
+
+                <button id="authorise">
+                    AUTHORISE MASK + RUN CLEANUP
+                </button>
             </section>
-            
+
             <section id="whole" hidden>
                 <h2>2. Whole-page result</h2>
+
                 <div class="pair">
                     <div>
                         <h3>ORIGINAL ANNOTATED</h3>
                         <img id="original">
                     </div>
+
                     <div>
-                        <h3>CORRECTED (v.A5_N88-alpha) </h3>
+                        <h3>A5-N88 CORRECTED (ALPHA)</h3>
                         <img id="corrected">
                     </div>
                 </div>
-                
+
                 <details>
                     <summary>Diagnostics</summary>
                     <div id="diaglinks"></div>
                 </details>
-                
-                <textarea id="note" placeholder="Optional page-level review note"></textarea>
-                
+
+                <textarea
+                    id="note"
+                    placeholder="Optional page-level review note"
+                ></textarea>
+
                 <div class="actions">
-                    <button data-decision="approved">APPROVE CORRECTED PAGE</button>
-                    <button data-decision="return_to_mask">RETURN TO MASK REVIEW</button>
-                    <button data-decision="flag_failure">FLAG CORRECTION FAILURE</button>
+                    <button data-decision="approved">
+                        APPROVE A5-N88 PAGE
+                    </button>
+
+                    <button data-decision="return_to_mask">
+                        RETURN TO MASK REVIEW
+                    </button>
+
+                    <button data-decision="flag_failure">
+                        FLAG CORRECTION FAILURE
+                    </button>
                 </div>
+
                 <button id="package">PACKAGE EVIDENCE</button>
-                <a id="download" hidden>DOWNLOAD ZIP</a>
+
+                <a id="download" hidden>
+                    DOWNLOAD ZIP
+                </a>
             </section>
         </main>
-        
+
         <script src="/static/app.js"></script>
     </body>
 </html>

@@ -7,36 +7,634 @@ sdk: docker
 app_port: 7860
 license: mit
 ---
-# HF-04.2
-Docker/FastAPI and the HF-04.0 mobile mask editor are retained. The backend recreates canonical V7.8 geometry_t80 from the reviewed undilated seed mask, then invokes the frozen Notebook 91 A5 primitives in this exact order: load_bundle, make_padded, score_coordinates, decisions, assemble. Copy the complete unmodified Notebook 91 bundle to frozen/a5_v1/. Generated __pycache__ and .pyc files are excluded from hash verification.
 
-## HF-04.3 additions
+# Music Annotation Removal Tool — HF-04.7 Alpha
 
-HF-04.3 makes the Ardross A5 frozen replay a mandatory startup test and adds a separate diagnostic for comparing HF-generated V7.8 channels with the historical replay arrays. See `docs/HF043.md`.
+HF-04.7 Alpha is an experimental Hugging Face deployment for testing the **Notebook 88 A5 contextual safe-cleanup lineage** against the existing Notebook 87 A1 correction path.
 
-# HF-04.4 startup-evidence endpoint
+This Alpha is deliberately separate from the frozen colleague-facing Beta Space. It is a development/test environment, not a production release.
 
-Adds `GET /startup-evidence` to the existing Docker/FastAPI application.
+## Current correction pipeline
 
-After both mandatory startup gates have passed, the endpoint returns `hf_04_4_startup_evidence.zip` containing all files under `startup_evidence/`, including:
+The application retains the Docker/FastAPI mobile mask-review workflow and uses the following correction sequence:
 
-- `ardross_v78_equivalence/channel_comparison.csv`
-- `ardross_v78_equivalence/summary.json`
-- any `*_absdiff.png` files generated if a future channel comparison differs
+1. Run the frozen YOLO annotation detector to create a draft mask and confidence map.
+2. Allow the user to review and edit the undilated annotation seed mask.
+3. Run the frozen V7.8/V8.9-derived correction machinery through **Notebook 87 A1**.
+4. Treat the authoritative V7.8 `AMBIGUOUS` population as the candidate population for A5-N88.
+5. Run the original Notebook 88 CNN/checkpoint and isotonic-calibrator artefacts through the Alpha `a5_n88_operator.py` adapter.
+6. For A5-N88 `CLEAN` decisions, replace the A1 pixel with the local paper estimate.
+7. For every non-CLEAN pixel, retain the exact Notebook 87 A1 byte.
+8. Assert that pixels outside the authoritative removal mask remain identical to the observed input page.
 
-If the evidence has not been generated, the route fails closed with HTTP 503.
+Conceptually:
 
-Apply from the repository root:
-
-```bash
-python apply_startup_evidence_endpoint.py
+```text
+Annotated page
+     │
+     ▼
+YOLO draft mask
+     │
+     ▼
+Human-reviewed authoritative seed mask
+     │
+     ▼
+Notebook 87 A1
+     │
+     ▼
+A5-N88 contextual safe cleanup
+     │
+     ├── CLEAN     → local paper estimate
+     │
+     └── otherwise → exact A1 byte
+     │
+     ▼
+A5-N88 corrected Alpha output
 ```
 
-Then rebuild the Space and visit `/startup-evidence`.
+## A5-N88 identity
 
-# HF-04.7 attempting to flip A5 to notebook 88 lineage
+The previous HF application used an A5-v1 lineage derived from the later observed-print/restoration work. HF-04.7 Alpha intentionally removes that production-path nomenclature and tests the earlier Notebook 88 cleanup model instead.
 
-# Software License - MIT
+The Notebook 88 artefacts are kept under:
+
+```text
+frozen/a5_notebook88/
+├── models/
+├── calibrators/
+├── channel_schema.json
+├── experiment_identity.json
+├── fold_map.csv
+├── model_inventory.csv
+├── calibrator_inventory.csv
+└── notebook88_verdict.json
+```
+
+The original `.pt` model checkpoints and `.joblib` isotonic calibrators are copied unchanged from the Notebook 88 run. They are loaded directly at runtime. They are not retrained, refitted, recalibrated or re-saved by the HF application.
+
+## Alpha inference adaptation
+
+Notebook 88 persisted source-group out-of-fold models rather than a single all-development deployment model. A genuinely new Hugging Face upload has no historical held-out fold assignment.
+
+For this Alpha experiment, `a5_n88_operator.py` therefore applies the available Notebook 88 fold models and their matching calibrators and combines the calibrated probabilities using the configured Alpha ensemble rule.
+
+This is an **HF Alpha inference adaptation**. It should not be interpreted as evidence that Notebook 88 itself froze or approved this deployment rule.
+
+Current Alpha configuration:
+
+```text
+CLEAN threshold:       0.995
+Minimum CLEAN run:     2 pixels
+Ensemble reducer:      mean
+Operational output:    A5-N88
+Fallback:              exact Notebook 87 A1
+Outside-mask changes:  prohibited
+```
+
+## Notebook 88 channel contract
+
+The frozen Notebook 88 `channel_schema.json` remains authoritative. The HF adapter maps the schema names onto the corresponding runtime arrays rather than modifying the frozen schema.
+
+The Notebook 88 input families include:
+
+```text
+observed image
+local-normalised image
+reviewed/authoritative mask
+mask depth
+AMBIGUOUS route
+annotation probability
+print-probability value
+print-probability availability
+observed edge
+horizontal support
+vertical support
+compact support
+```
+
+Clean reference imagery is not used at runtime.
+
+## Output and diagnostics
+
+For each authorised page the application writes:
+
+```text
+annotated_page.png
+reviewed_authoritative_seed_mask.png
+a1_corrected.png
+a5_n88_corrected.png
+operational_corrected.png
+a5_n88_decision_overlay.png
+a5_n88_live_pixel_diagnostics.csv
+a5_n88_final_clean_diagnostics.csv
+a5_n88_diagnostic_export_manifest.json
+operational_correction_audit.json
+whole_page_review.json
+training_evidence_upload.json
+package_manifest.json
+```
+
+The A5-N88 decision overlay uses:
+
+- **Green** — final A5-N88 CLEAN pixels.
+- **Yellow** — eligible pixels retained as Notebook 87 A1.
+
+The whole-page review screen displays the operational A5-N88 corrected Alpha result. Diagnostic links separately expose Notebook 87 A1, A5-N88, the operational output and the A5-N88 decision overlay.
+
+## Review and evidence packaging
+
+A completed Alpha page requires explicit whole-page approval before packaging. The review record separately records approval of:
+
+- the authoritative mask;
+- the Notebook 87 A1 result; and
+- the A5-N88 operational result.
+
+Evidence is staged in a request-unique temporary directory, uploaded to the configured Hugging Face S3-compatible storage bucket, verified, and committed using `COMMIT.json` as the completion marker. Temporary staging directories are deleted after the upload attempt.
+
+Required S3 configuration is supplied through Hugging Face Space secrets/variables, including the access key and secret access key used by `final_evidence_upload.py`.
+
+
+## Installation
+
+### Prerequisites
+
+For local development, install:
+
+- Git;
+- Docker Desktop or Docker Engine with the Compose plugin;
+- sufficient disk space for the frozen YOLO and A5-N88 artefacts;
+- an NVIDIA GPU and NVIDIA Container Toolkit only if local CUDA inference is required.
+
+CPU execution is supported by the application, but A5-N88 and YOLO inference will be slower than CUDA execution.
+
+### Required repository content
+
+Before building, verify that the repository contains at least:
+
+```text
+app/
+├── main.py
+├── store.py
+├── yolo.py
+├── a1_operator.py
+├── a5_n88_operator.py
+├── final_evidence_upload.py
+├── static/
+│   ├── app.js
+│   └── style.css
+└── templates/
+    └── index.html
+
+frozen/
+├── yolo_detector/
+│   └── best.pt
+├── v8_9/
+│   └── v8_9_operator.py
+└── a5_notebook88/
+    ├── models/
+    ├── calibrators/
+    ├── channel_schema.json
+    ├── experiment_identity.json
+    ├── fold_map.csv
+    ├── model_inventory.csv
+    ├── calibrator_inventory.csv
+    └── notebook88_verdict.json
+```
+
+The exact internal contents of `frozen/a5_notebook88/` must agree with the loader and inventory checks in `a5_n88_operator.py`. Do not substitute placeholder checkpoints or regenerate calibrators during installation.
+
+### Local Docker installation
+
+Clone the repository and enter its root directory:
+
+```bash
+git clone https://github.com/debolton/MusicAnnotationProject.git
+cd MusicAnnotationProject
+```
+
+Build the image:
+
+```bash
+docker build -t music-annotation-hf047-alpha .
+```
+
+Create a local environment file for secrets. Do not commit it:
+
+```bash
+cat > .env <<'EOF'
+HF_S3_NAMESPACE=debolton
+HF_EVIDENCE_BUCKET=MusicAnnotationProject-storage
+HF_S3_PREFIX=music_annotation_evidence
+HF_S3_REGION=us-east-1
+HF_S3_ENDPOINT_URL=https://debolton.s3.hf.co
+HF_S3_ACCESS_KEY_ID=replace_with_hf_s3_access_key
+HF_S3_SECRET_ACCESS_KEY=replace_with_hf_s3_secret_key
+EOF
+```
+
+Run the container:
+
+```bash
+docker run --rm \
+  --env-file .env \
+  -p 7860:7860 \
+  music-annotation-hf047-alpha
+```
+
+For an NVIDIA-enabled local container, add the GPU flag only after the NVIDIA Container Toolkit is installed:
+
+```bash
+docker run --rm \
+  --gpus all \
+  --env-file .env \
+  -p 7860:7860 \
+  music-annotation-hf047-alpha
+```
+
+Open:
+
+```text
+http://localhost:7860/
+```
+
+### Local Python installation
+
+Docker is the supported deployment path. A direct Python environment is useful for debugging but may differ from the deployed container.
+
+Create and activate a virtual environment:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+```
+
+Start the application from the repository root:
+
+```bash
+uvicorn app.main:app --host 0.0.0.0 --port 7860
+```
+
+If the repository uses a different import package or entry point, use the module path declared in the `Dockerfile` rather than inventing a second launch contract.
+
+## Configuration
+
+### Required Hugging Face Storage variables
+
+Evidence packaging requires valid write-enabled Hugging Face S3-compatible storage credentials:
+
+| Variable | Required | Purpose |
+|---|---:|---|
+| `HF_S3_NAMESPACE` | Yes | Hugging Face user or organisation owning the bucket |
+| `HF_EVIDENCE_BUCKET` | Yes | Bare bucket name, without namespace or `s3://` |
+| `HF_S3_ACCESS_KEY_ID` | Yes | Write-enabled Hugging Face S3 access key, normally beginning `HFAK` |
+| `HF_S3_SECRET_ACCESS_KEY` | Yes | Matching Hugging Face S3 secret |
+| `HF_S3_ENDPOINT_URL` | No | Defaults to `https://<namespace>.s3.hf.co` when blank |
+| `HF_S3_REGION` | No | Defaults to `us-east-1` |
+| `HF_S3_PREFIX` | No | Remote object prefix; defaults to `music_annotation_evidence` |
+
+`HF_EVIDENCE_BUCKET` must be the bare bucket name. Do not set it to `namespace/bucket`, an endpoint URL or an `s3://` URI.
+
+### Application constants
+
+The Alpha behaviour is controlled in `app/main.py` and the A5-N88 configuration loader. The principal values are:
+
+```python
+A5_N88_APPLY_TO_OPERATIONAL_OUTPUT = True
+clean_threshold = 0.995
+minimum_clean_run = 2
+ensemble_reducer = "mean"
+```
+
+Changing any of these values creates a different experimental policy. Update the application version, policy identity, tests and README rather than silently changing a deployed Alpha.
+
+## Deployment to Hugging Face Spaces
+
+### Space configuration
+
+Create or use a Docker Hugging Face Space with:
+
+```yaml
+sdk: docker
+app_port: 7860
+```
+
+The README front matter already supplies those values.
+
+### Repository deployment
+
+Commit the application code, Docker files and required frozen artefacts to the Space repository:
+
+```bash
+git add app frozen Dockerfile requirements.txt README.md
+git commit -m "Deploy HF-04.7 A5-N88 Alpha"
+git push
+```
+
+Large checkpoint files must comply with the repository's Git LFS and Hugging Face size rules. Track model artefacts with Git LFS where necessary:
+
+```bash
+git lfs install
+git lfs track "*.pt"
+git lfs track "*.joblib"
+git add .gitattributes frozen/
+git commit -m "Track frozen model artefacts with Git LFS"
+git push
+```
+
+Do not commit S3 credentials, copied `.env` files, access tokens or secret URLs.
+
+### Space secrets and variables
+
+In the Space settings, add the following as secrets:
+
+```text
+HF_S3_ACCESS_KEY_ID
+HF_S3_SECRET_ACCESS_KEY
+```
+
+Add these as variables or secrets according to your deployment policy:
+
+```text
+HF_S3_NAMESPACE
+HF_EVIDENCE_BUCKET
+HF_S3_ENDPOINT_URL
+HF_S3_REGION
+HF_S3_PREFIX
+```
+
+After deployment, inspect the build logs for missing Python packages, unavailable frozen artefacts, checkpoint/schema mismatches or startup-evidence failures.
+
+### Deployment verification
+
+Check these endpoints after every build:
+
+```text
+GET /
+GET /health
+GET /startup-evidence-status
+GET /startup-evidence
+```
+
+`/health` should report, at minimum:
+
+```text
+ok: true
+version: 4.7.0-alpha-n88
+operational_output_stage: A5_N88
+a5_n88_applied_to_operational_output: true
+```
+
+`/startup-evidence` is expected to fail closed with HTTP 503 when mandatory commissioning evidence is absent or the startup verdict is not PASS.
+
+## Testing
+
+Testing is divided into static checks, API smoke tests, correction-contract tests and a manual end-to-end review.
+
+### 1. Static checks
+
+Compile the Python sources:
+
+```bash
+python -m compileall app
+```
+
+Check JavaScript syntax with Node.js when available:
+
+```bash
+node --check app/static/app.js
+```
+
+Build the Docker image from a clean state:
+
+```bash
+docker build --no-cache -t music-annotation-hf047-alpha-test .
+```
+
+### 2. Health smoke test
+
+With the application running locally:
+
+```bash
+curl --fail --silent http://localhost:7860/health | python -m json.tool
+```
+
+Confirm:
+
+- `ok` is `true`;
+- the application version is the intended HF-04.7 Alpha version;
+- the operational stage is `A5_N88`;
+- A5-N88 is applied to operational output;
+- the bundle and policy identities are non-null;
+- the device is the expected `cpu` or `cuda` value.
+
+### 3. UI smoke test
+
+Open the root page and verify:
+
+1. The page identifies the result as **A5-N88 corrected (Alpha)**, not V8.9 or A5-v1.
+2. Uploading an image shows the detector loader.
+3. The red mask overlay appears and remains aligned with the source image.
+4. ADD, ERASE, UNDO, FIT and zoom controls work.
+5. Authorisation produces the original and operational corrected pages.
+6. Diagnostic links open A1, A5-N88, operational and decision-overlay images.
+7. Approval records `mask_status`, `a1_status` and `a5_n88_status` as `approved`.
+8. Packaging exposes a download link only after successful remote evidence commitment.
+
+### 4. API end-to-end smoke test
+
+Use a small representative annotated test page. Replace the filename below with an actual test fixture:
+
+```bash
+curl --fail \
+  -F "file=@tests/fixtures/annotated_test_page.png" \
+  http://localhost:7860/api/session
+```
+
+Capture the returned `session_id`, then run:
+
+```bash
+curl --fail -X POST \
+  "http://localhost:7860/api/session/${SESSION_ID}/authorise"
+```
+
+Approve all three reviewed stages explicitly:
+
+```bash
+curl --fail -X POST \
+  -H "Content-Type: application/json" \
+  -d '{
+    "status": "approved",
+    "note": "README end-to-end smoke test",
+    "mask_status": "approved",
+    "a1_status": "approved",
+    "a5_n88_status": "approved"
+  }' \
+  "http://localhost:7860/api/session/${SESSION_ID}/approval"
+```
+
+Build the package:
+
+```bash
+curl --fail -X POST \
+  "http://localhost:7860/api/session/${SESSION_ID}/finish" \
+  | python -m json.tool
+```
+
+Download it using the exact `download_url` returned by `/finish`. Do not reconstruct the URL in test code.
+
+### 5. Correction-contract assertions
+
+For every authorised test page, verify the audit reports zero for:
+
+```text
+a5_n88_outside_mask_drift
+a5_n88_non_clean_a1_regression
+a5_n88_clean_not_equal_paper
+```
+
+The corresponding array-level requirements are:
+
+```text
+eligible_a5_n88 == authoritative_mask AND V7.8_AMBIGUOUS
+clean_mask is a subset of eligible_a5_n88
+A5-N88 CLEAN bytes equal the paper estimate
+A5-N88 non-CLEAN bytes equal Notebook 87 A1
+A5-N88 outside-mask bytes equal the observed page
+operational output equals A5-N88 when the Alpha switch is enabled
+```
+
+A failure in any of these conditions invalidates the page output. Do not downgrade it to a warning.
+
+### 6. Evidence-package tests
+
+After `/finish` succeeds, inspect the ZIP:
+
+```bash
+unzip -l hf_04_5_training_and_audit.zip
+```
+
+Confirm every item in `FINAL_PACKAGE_FILES` is present, including:
+
+```text
+training_evidence_upload.json
+package_manifest.json
+```
+
+Also verify:
+
+- the ZIP is non-empty;
+- `training_evidence_upload.json` records `stored: true` for an approved page;
+- the package manifest includes a non-null `a5_n88_bundle_id`;
+- the package manifest uses `a5_n88_non_clean_fallback`, not obsolete PRINT terminology;
+- the remote evidence receipt identifies both detector-training and correction-evidence commitments;
+- `COMMIT.json` exists remotely for each committed object;
+- no request-shared `_final_evidence_staging` directory is used;
+- request-specific `_final_evidence_staging_<uuid>` directories are removed after completion.
+
+### 7. Duplicate-finish and concurrency test
+
+The UUID staging directory protects temporary upload files, but duplicate `/finish` calls can still contend over the final receipt, manifest and ZIP paths unless a per-session lock is implemented.
+
+Until server-side locking is present:
+
+- disable the Finish/Package button after the first click;
+- do not submit `/finish` concurrently for the same session;
+- treat duplicate packaging runs as a test failure rather than normal behaviour.
+
+If a per-session lock is added, test two simultaneous `/finish` requests and require one deterministic committed package rather than two competing writes.
+
+### 8. Manual A1 versus A5-N88 acceptance test
+
+For representative annotated pages, compare:
+
+```text
+/api/session/<sid>/diagnostic/a1
+/api/session/<sid>/diagnostic/a5_n88
+/api/session/<sid>/diagnostic/decisions
+```
+
+Review at identical scale and record:
+
+- whether A5-N88 removes residual annotation left by A1;
+- whether A5-N88 damages staff lines, stems, noteheads, text or other printed notation;
+- whether changes are materially visible at whole-page scale;
+- whether yellow fallback regions correctly retain A1;
+- whether green CLEAN regions are plausible paper replacement rather than print removal.
+
+This is an Alpha evaluation. A visually promising page does not by itself authorise production promotion.
+
+### 9. Regression test expectations
+
+A release candidate should fail closed when any of the following occurs:
+
+- required model, calibrator or schema artefact is missing;
+- channel order or page shape does not match the frozen contract;
+- probabilities are non-finite on eligible pixels;
+- output changes outside the authoritative mask;
+- non-CLEAN output differs from A1;
+- CLEAN output differs from the paper estimate;
+- approval is incomplete;
+- evidence upload cannot be verified;
+- a required package file is missing;
+- the package ZIP is empty;
+- startup commissioning evidence is incomplete or reports FAIL.
+
+## Operational troubleshooting
+
+| Symptom | Likely cause | Check |
+|---|---|---|
+| Result screen still says V8.9 | Stale `index.html` or cached frontend asset | Confirm the heading says `A5-N88 CORRECTED (ALPHA)` and hard-refresh |
+| Loader markup appears as text | `status()` is using `textContent` without explicit HTML mode | Use `status(message, { html: true })` only for trusted markup |
+| Packaging says A5-N88 is `not_reviewed` | Frontend did not submit `a5_n88_status: approved` | Inspect `whole_page_review.json` and the approval request body |
+| Missing staging file during upload | Shared temporary staging path or duplicate finish request | Confirm UUID staging and prevent concurrent `/finish` calls |
+| S3 client rejects endpoint | HTML or malformed text stored in `HF_S3_ENDPOINT_URL` | Use a plain URL or leave it blank for namespace-derived default |
+| Bundle ID is null | Configuration has no bundle ID or manifest fallback | Use `config.bundle_id or A5_N88_BUNDLE_DIR.name` |
+| Diagnostic links return 404 | Frontend still uses obsolete A5-v1 diagnostic keys | Use `a1`, `a5_n88`, `operational`, and `decisions` |
+
+
+## Historical HF stages
+
+### HF-04.2
+
+Introduced the Docker/FastAPI application while retaining the HF-04.0 mobile mask editor. The historical backend was tied to the later Notebook 91/A5-v1 lineage.
+
+### HF-04.3
+
+Added mandatory startup replay/equivalence evidence and diagnostic comparison of HF-generated structural channels against historical reference arrays.
+
+### HF-04.4
+
+Added the `/startup-evidence` endpoint for downloading the startup commissioning evidence package. The route fails closed when required evidence is unavailable.
+
+### HF-04.7 Alpha
+
+HF-04.7 Alpha is the deliberate lineage change being tested now:
+
+```text
+A5-v1 / Notebook 91 observed-print-restoration semantics
+                         ↓
+                    removed from Alpha
+
+Notebook 88 contextual safe-cleanup artefacts
+                         ↓
+                 integrated as A5-N88
+                         ↓
+          tested after Notebook 87 A1
+```
+
+The objective is to determine empirically whether Notebook 88 provides the intended cleaning improvement over A1 on production-like annotated pages without damaging printed notation.
+
+## Status and limitations
+
+HF-04.7 is an **Alpha experiment**.
+
+It does **not** establish that Notebook 88 passed its original development safety gates, nor does it constitute a production promotion decision. The project history requires challengers to remain separately versioned, preserve the incumbent, and avoid automatic promotion.
+
+The Alpha should therefore be evaluated by comparing the actual A1 and A5-N88 page outputs and retaining the diagnostic/evidence package for each reviewed page.
+
+## Software License — MIT
 
 Copyright 2026 David Bolton
 

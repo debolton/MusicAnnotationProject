@@ -16,8 +16,21 @@ const stage = $('stage');
 const vp = $('viewport');
 
 
-function status(message) {
-    $('status').textContent = message;
+/* ============================================================
+   STATUS MESSAGES
+
+   Plain text is the default. HTML must be explicitly requested.
+   Never pass server/user-controlled error text with { html: true }.
+   ============================================================ */
+
+function status(message, options = {}) {
+    const element = $('status');
+
+    if (options.html === true) {
+        element.innerHTML = message;
+    } else {
+        element.textContent = message;
+    }
 }
 
 
@@ -150,7 +163,11 @@ $('generate').onclick = async () => {
     const formData = new FormData();
     formData.append('file', file);
 
-    status('Running annotation detector...<div class="loader"></div>');
+    status(
+        'Running annotation detector...' +
+        '<div class="loader"></div>',
+        { html: true }
+    );
 
     try {
         const response = await fetch(
@@ -503,12 +520,14 @@ $('undo').onclick = async () => {
 
 
 /* ============================================================
-   AUTHORISE MASK / RUN V7.8 + A5-v1
+   AUTHORISE MASK / RUN NOTEBOOK 87 A1 + A5-N88
    ============================================================ */
 
 $('authorise').onclick = async () => {
     status(
-        'Running image cleanup... '
+        'Running Notebook 87 A1 and A5-N88 cleanup...' +
+        '<div class="loader"></div>',
+        { html: true }
     );
 
     /*
@@ -545,11 +564,12 @@ $('authorise').onclick = async () => {
 
         if (
             !data.original_url ||
-            !data.corrected_url
+            !data.corrected_url ||
+            !data.a5_n88_url
         ) {
             status(
                 'Correction failed: server returned ' +
-                'incomplete result URLs.'
+                'incomplete A5-N88 result URLs.'
             );
             return;
         }
@@ -561,68 +581,32 @@ $('authorise').onclick = async () => {
                 data.original_url
             );
 
+        /*
+         * corrected_url is /result and therefore displays
+         * operational_corrected.png. In this Alpha build,
+         * operational_stage should be A5_N88.
+         */
         $('corrected').src =
             cacheBust(
                 data.corrected_url
             );
 
-        /*
-         * A5-v1 decision diagnostics:
-         *
-         * PRINT      = green
-         * ANNOTATION = red
-         * UNCERTAIN  = yellow/amber
-         *
-         * V7.8 routing remains a separate evidence family.
-         */
         const diagnostics = [
             [
+                'a1',
+                'Notebook 87 A1 corrected'
+            ],
+            [
+                'a5_n88',
+                'A5-N88 corrected'
+            ],
+            [
+                'operational',
+                'Operational corrected'
+            ],
+            [
                 'decisions',
-                'A5 decisions'
-            ],
-            [
-                'v78',
-                'V7.8 baseline'
-            ],
-            [
-                'a5',
-                'A5 corrected'
-            ],
-            [
-                'delta',
-                'A5 vs V7.8 difference'
-            ],
-            [
-                'print',
-                'PRINT mask'
-            ],
-            [
-                'eligible_a5_v1',
-                'A5 eligible'
-            ],
-            [
-                'preserve',
-                'V7.8 preserve'
-            ],
-            [
-                'remove',
-                'V7.8 remove'
-            ],
-            [
-                'ambiguous',
-                'V7.8 ambiguous'
-            ],
-            [
-                'mask',
-                'Prepared mask'
-            ],
-            [
-                'telea',
-                'Telea'
-            ],
-            [
-                'paper',
-                'Paper estimate'
+                'A5-N88 decision overlay'
             ]
         ];
 
@@ -640,28 +624,40 @@ $('authorise').onclick = async () => {
         const d =
             data.diagnostics || {};
 
-        const eligible =
-            d.a5_eligible_pixels ?? '?';
+        const prepared =
+            d.prepared_mask_pixels ?? '?';
 
-        const printPixels =
-            d.a5_print_pixels ?? '?';
+        const ambiguous =
+            d.ambiguous_pixels ?? '?';
+
+        const eligible =
+            d.a5_n88_eligible_pixels ?? '?';
+
+        const clean =
+            d.a5_n88_clean_pixels ?? '?';
 
         const changed =
-            d.a5_changed_from_v7_8 ?? '?';
+            d.a5_n88_changed_from_a1 ?? '?';
 
         const drift =
             d.outside_mask_drift ?? '?';
 
         const regression =
-            d.non_print_v7_8_regression ?? '?';
+            d.non_clean_a1_regression ?? '?';
+
+        const operationalStage =
+            data.operational_stage || 'unknown';
 
         status(
-            `A5-v1 complete. ` +
-            `Eligible ${eligible} px; ` +
-            `PRINT ${printPixels} px; ` +
-            `effective change from V7.8 ${changed} px; ` +
+            `A5-N88 complete. ` +
+            `Operational stage ${operationalStage}; ` +
+            `prepared mask ${prepared} px; ` +
+            `V7.8 ambiguous ${ambiguous} px; ` +
+            `A5-N88 eligible ${eligible} px; ` +
+            `CLEAN ${clean} px; ` +
+            `changed from A1 ${changed} px; ` +
             `outside-mask drift ${drift} px; ` +
-            `non-PRINT V7.8 regression ${regression} px.`
+            `non-CLEAN A1 regression ${regression} px.`
         );
 
         $('whole').scrollIntoView({
@@ -699,8 +695,13 @@ document
                 );
 
                 status(
-                    `Saving whole-page decision: ${decision}...`
+                    `Saving whole-page decision: ${decision}...` +
+                    '<div class="loader"></div>',
+                    { html: true }
                 );
+
+                const approved =
+                    decision === 'approved';
 
                 try {
                     const response =
@@ -714,7 +715,27 @@ document
                                 },
                                 body: JSON.stringify({
                                     status: decision,
-                                    note: $('note').value
+                                    note: $('note').value,
+
+                                    /*
+                                     * The current UI makes one whole-page
+                                     * decision. An approval explicitly approves
+                                     * the reviewed mask, A1 result and A5-N88
+                                     * operational result. Other decisions reject
+                                     * them for packaging.
+                                     */
+                                    mask_status:
+                                        approved
+                                            ? 'approved'
+                                            : 'rejected',
+                                    a1_status:
+                                        approved
+                                            ? 'approved'
+                                            : 'rejected',
+                                    a5_n88_status:
+                                        approved
+                                            ? 'approved'
+                                            : 'rejected'
                                 })
                             }
                         );
@@ -774,7 +795,9 @@ $('package').onclick = async () => {
     );
 
     status(
-        'Building evidence package...'
+        'Building and uploading evidence package...' +
+        '<div class="loader"></div>',
+        { html: true }
     );
 
     try {
@@ -869,7 +892,9 @@ $('download').onclick = async event => {
     }
 
     status(
-        'Downloading evidence package...'
+        'Downloading evidence package...' +
+        '<div class="loader"></div>',
+        { html: true }
     );
 
     try {
