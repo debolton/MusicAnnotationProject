@@ -10,6 +10,7 @@ PDF_RENDER_ZOOM = 2.0
 
 
 def pdf_page_to_image(raw: bytes, page_number: int) -> Image.Image:
+    """Render one 1-based PDF page to an RGB PIL image."""
     try:
         document = fitz.open(stream=raw, filetype="pdf")
     except Exception as exc:
