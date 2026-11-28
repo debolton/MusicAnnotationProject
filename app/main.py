@@ -965,7 +965,11 @@ def approval(
 
         "a5_n88_status": (
             value.a5_n88_status
-            or "not_reviewed"
+            or (
+                "approved"
+                if value.status == "approved"
+                else "rejected"
+            )
         ),
 
         "a5_n88_failure_stage": (

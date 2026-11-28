@@ -150,7 +150,7 @@ $('generate').onclick = async () => {
     const formData = new FormData();
     formData.append('file', file);
 
-    status('Running annotation detector...');
+    status('Running annotation detector...<div class="loader"></div>');
 
     try {
         const response = await fetch(
