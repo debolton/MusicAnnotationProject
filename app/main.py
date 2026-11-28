@@ -24,6 +24,7 @@ from . import store, yolo
 from .a1_operator import A1Operator
 from .a5_n88_operator import A5N88Config, run_a5_n88
 from .final_evidence_upload import commit_final_approval_evidence
+from .pdf_upload import pdf_page_to_image
 
 
 # ---------------------------------------------------------------------------
@@ -86,6 +87,7 @@ A5_N88_CHANNEL_ORDER = (
     "p_annotation", "p_print_value", "p_print_available",
     "edge", "horizontal", "vertical", "compact",
 )
+
 # ---------------------------------------------------------------------------
 # API models
 # ---------------------------------------------------------------------------
@@ -131,6 +133,7 @@ def get_model():
 
     return _model
 
+
 def get_a1_operator() -> A1Operator:
     global _a1_operator
 
@@ -140,6 +143,7 @@ def get_a1_operator() -> A1Operator:
         )
 
     return _a1_operator
+
 
 def get_a5_n88_config() -> A5N88Config:
     global _a5_n88_config
@@ -153,6 +157,7 @@ def get_a5_n88_config() -> A5N88Config:
             channel_names=A5_N88_CHANNEL_ORDER,
         )
     return _a5_n88_config
+
 
 # ---------------------------------------------------------------------------
 # Image helpers
@@ -298,6 +303,7 @@ def read_session_png(
 
     return image
 
+
 def a5_n88_decision_overlay(
     observed: np.ndarray,
     clean_mask: np.ndarray,
@@ -325,6 +331,7 @@ def a5_n88_decision_overlay(
     blended = cv2.addWeighted(base, 1.0 - alpha, colour, alpha, 0)
     output[active] = blended[active]
     return output
+
 
 # ---------------------------------------------------------------------------
 # Operational result validation
@@ -373,6 +380,7 @@ def validate_operational_result(observed: np.ndarray, result: dict) -> dict:
     })
     return result
 
+
 # ---------------------------------------------------------------------------
 # UI endpoints
 # ---------------------------------------------------------------------------
@@ -383,16 +391,32 @@ def home():
 
 
 @app.post("/api/session")
-async def create(file: UploadFile = File(...)):
+async def create(
+    file: UploadFile = File(...),
+    pdf_page: int = 1,
+):
     try:
         raw = await file.read()
-        page = np.array(
-            Image.open(io.BytesIO(raw)).convert("L")
+        filename = (file.filename or "upload").lower()
+        content_type = (file.content_type or "").lower()
+
+        is_pdf = (
+            filename.endswith(".pdf")
+            or content_type == "application/pdf"
         )
+
+        if is_pdf:
+            image = pdf_page_to_image(raw, pdf_page)
+        else:
+            image = Image.open(io.BytesIO(raw))
+
+        page = np.array(image.convert("L"))
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(
             status_code=400,
-            detail=f"Unreadable image upload: {exc}",
+            detail=f"Unreadable image or PDF upload: {exc}",
         ) from exc
 
     confidence = yolo.confidence_map(page, get_model())
@@ -426,14 +450,13 @@ async def create(file: UploadFile = File(...)):
     directory = store.folder(sid)
 
     write_png(directory / "annotated_page.png", page)
-    # Revision 000 is required by the interactive undo workflow.
-    # The duplicate YOLO draft PNG and confidence NPY are not persisted.
     write_png(directory / "mask_revision_000.png", draft)
 
     return {
         "session_id": sid,
         "image_url": f"/api/session/{sid}/image",
         "overlay_url": f"/api/session/{sid}/overlay?rev=0",
+        "pdf_page": pdf_page if is_pdf else None,
     }
 
 
@@ -473,8 +496,6 @@ def overlay(gray: np.ndarray, mask: np.ndarray) -> np.ndarray:
     )
 
     colour = rgb.copy()
-
-    # Red overlay in OpenCV BGR order.
     colour[active] = (60, 60, 255)
 
     result = cv2.addWeighted(
@@ -486,6 +507,7 @@ def overlay(gray: np.ndarray, mask: np.ndarray) -> np.ndarray:
     )
 
     return result
+
 
 @app.get("/api/session/{sid}/overlay")
 def session_overlay(sid: str, rev: int = 0):
@@ -659,6 +681,7 @@ def undo(sid: str):
         ),
     }
 
+
 @app.get("/api/session/{sid}/mask")
 def session_mask(sid: str):
     session = store.load(sid)
@@ -680,6 +703,7 @@ def session_mask(sid: str):
             0,
         ).astype(np.uint8)
     )
+
 
 # ---------------------------------------------------------------------------
 # Correction authorisation
@@ -756,7 +780,8 @@ def authorise(sid: str):
         clean_rows = 0
         with all_path.open("w", newline="", encoding="utf-8") as ah, clean_path.open("w", newline="", encoding="utf-8") as ch:
             aw, cw = csv.DictWriter(ah, fieldnames=fields), csv.DictWriter(ch, fieldnames=fields)
-            aw.writeheader(); cw.writeheader()
+            aw.writeheader()
+            cw.writeheader()
             for y, x in zip(ys, xs):
                 row = {
                     "y": int(y), "x": int(x),
@@ -770,7 +795,8 @@ def authorise(sid: str):
                 }
                 aw.writerow(row)
                 if clean_mask[y, x]:
-                    cw.writerow(row); clean_rows += 1
+                    cw.writerow(row)
+                    clean_rows += 1
         diagnostic_manifest = {
             "created_utc": datetime.now(timezone.utc).isoformat(),
             "policy_id": A5_N88_POLICY_ID,
@@ -834,6 +860,7 @@ def authorise(sid: str):
         },
     }
 
+
 @app.get("/api/session/{sid}/result")
 def result(sid: str):
     return png(
@@ -843,6 +870,7 @@ def result(sid: str):
         )
     )
 
+
 @app.get("/api/session/{sid}/a5-n88")
 def a5_n88_result(sid: str):
     return png(
@@ -851,6 +879,7 @@ def a5_n88_result(sid: str):
             "a5_n88_corrected.png",
         )
     )
+
 
 @app.get("/api/session/{sid}/diagnostic/{name}")
 def diagnostic(
@@ -939,12 +968,8 @@ def approval(
         "utc": datetime.now(
             timezone.utc
         ).isoformat(),
-
         "session_id": sid,
-
-        # Compatibility field.
         "status": value.status,
-
         "mask_status": (
             value.mask_status
             or (
@@ -953,7 +978,6 @@ def approval(
                 else "rejected"
             )
         ),
-
         "a1_status": (
             value.a1_status
             or (
@@ -962,7 +986,6 @@ def approval(
                 else "rejected"
             )
         ),
-
         "a5_n88_status": (
             value.a5_n88_status
             or (
@@ -971,23 +994,18 @@ def approval(
                 else "rejected"
             )
         ),
-
         "a5_n88_failure_stage": (
             value.a5_n88_failure_stage
         ),
-
         "a5_n88_failure_type": (
             value.a5_n88_failure_type
         ),
-
         "note": value.note,
-
         "operational_output_stage": (
             "A5_N88"
             if A5_N88_APPLY_TO_OPERATIONAL_OUTPUT
             else "NOTEBOOK87_A1"
         ),
-
         "a5_n88_applied_to_operational_output": bool(
             A5_N88_APPLY_TO_OPERATIONAL_OUTPUT
         ),
@@ -1009,11 +1027,9 @@ def approval(
         and record["a5_n88_status"] == "approved"
     )
 
-
     return {
         "ok": True,
         "status": value.status,
-
         "finish_url": (
             str(
                 request.url_for(
@@ -1021,16 +1037,13 @@ def approval(
                     sid=sid,
                 )
             )
-
             if value.status == "approved"
             and all_required_approved
             else None
         ),
-
         "corrected_url": (
             f"/api/session/{sid}/result"
         ),
-
         "decision_overlay_url": (
             f"/api/session/{sid}/diagnostic/decisions"
         ),
@@ -1067,7 +1080,6 @@ def finish(
     sid: str,
     request: Request,
 ):
-
     directory = store.folder(sid)
     session = store.load(sid)
 
@@ -1084,7 +1096,6 @@ def finish(
                     "The page has not received a "
                     "whole-page review decision."
                 ),
-
                 "approval_url": (
                     f"/api/session/{sid}/approval"
                 ),
@@ -1097,7 +1108,6 @@ def finish(
                 encoding="utf-8",
             )
         )
-
     except Exception as exc:
         raise HTTPException(
             status_code=500,
@@ -1117,7 +1127,6 @@ def finish(
                     "The page is not approved "
                     "for packaging."
                 ),
-
                 "review_status": review.get(
                     "status"
                 ),
@@ -1154,9 +1163,6 @@ def finish(
         ],
     )
 
-    # ------------------------------------------------------------
-    # A5_N88 diagnostic CSVs were written directly from the in-memory
-    # authorisation result. No full-page NPY/NPZ intermediates are needed.
     diagnostic_manifest_path = (
         directory / "a5_n88_diagnostic_export_manifest.json"
     )
@@ -1197,7 +1203,6 @@ def finish(
                     "Correction package is incomplete. "
                     "Authorise the page before finishing."
                 ),
-
                 "missing": missing,
             },
         )
@@ -1215,90 +1220,55 @@ def finish(
                 timezone.utc
             ).isoformat()
         ),
-
         "version": APP_VERSION,
-
         "correction_contract": (
             CORRECTION_CONTRACT
         ),
-
         "training_pair": [
             "annotated_page.png",
             "reviewed_authoritative_seed_mask.png",
         ],
-
         "raw_yolo_is_training_truth": False,
-
-        # --------------------------------------------------------
-        # V7.8
-        # --------------------------------------------------------
-
         "v78_policy_id": V78_POLICY_ID,
-
         "telea_separate_file_is_diagnostic": False,
-
         "telea_contributes_to_v78_ambiguous": True,
-
-        # --------------------------------------------------------
-        # Notebook 87 A1
-        # --------------------------------------------------------
-
         "a1_policy_id": A1_POLICY_ID,
-
         "a1_source": (
             "frozen/v8_9/v8_9_operator.py"
         ),
-
         "v89_operator_sha256": getattr(
             a1_operator,
             "v89_operator_sha256",
             None,
         ),
-
         "a1_assembly": (
             "V8.9 corrected, then every V7.8 "
             "AMBIGUOUS coordinate restored to "
             "the exact observed byte"
         ),
-
-        # --------------------------------------------------------
-        # Operational output
-        # --------------------------------------------------------
-
         "operational_output_policy_id": (
             OPERATIONAL_OUTPUT_POLICY_ID
         ),
-
         "operational_output_file": (
             "operational_corrected.png"
         ),
-
         "operational_output_stage": (
             "A5_N88"
             if A5_N88_APPLY_TO_OPERATIONAL_OUTPUT
             else "NOTEBOOK87_A1"
         ),
-
         "a5_n88_mode": True,
-
         "a5_n88_applied_to_operational_output": bool(
             A5_N88_APPLY_TO_OPERATIONAL_OUTPUT
         ),
-
         "a5_n88_proposal_file": (
             "a5_n88_corrected.png"
         ),
-
-        # --------------------------------------------------------
-        # A5-N88
-        # --------------------------------------------------------
-
         "a5_n88_policy_id": getattr(
             a5_n88_config,
             "a5_n88_policy_id",
             A5_N88_POLICY_ID,
         ),
-
         "a5_n88_bundle_id": (
             getattr(
                 a5_n88_config,
@@ -1307,41 +1277,25 @@ def finish(
             )
             or A5_N88_BUNDLE_DIR.name
         ),
-
         "a5_n88_clean_action": (
             "REPLACE_WITH_LOCAL_PAPER_ESTIMATE"
         ),
-
         "a5_n88_non_clean_fallback": (
             "Notebook87 A1"
         ),
-
         "a5_n88_raw_probability_exported": False,
-
         "a5_n88_calibrated_probability_exported": False,
-
         "a5_n88_channel_diagnostic_csv_exported": True,
-
         "a5_n88_channel_order": (
             A5_N88_CHANNEL_ORDER
         ),
-
         "a5_n88_patch_size": 33,
-
-        # --------------------------------------------------------
-        # Global integrity
-        # --------------------------------------------------------
-
         "outside_authoritative_mask": (
             "IMMUTABLE_OBSERVED"
         ),
-
         "clean_image_used_at_runtime": False,
-
         "historical_notebook87_is_operational": True,
-
         "historical_notebook91_is_operational": False,
-
         "files": [],
     }
 
@@ -1357,48 +1311,32 @@ def finish(
                 {"name": path.name, "bytes": path.stat().st_size}
             )
 
-    # ------------------------------------------------------------
-    # Durable evidence upload
-    #
-    # Build the manifest dictionary first, but do not write the
-    # package manifest or ZIP until the remote commitment receipt
-    # has been created.
-    # ------------------------------------------------------------
-
     evidence_review = {
         "mask_status": review["mask_status"],
-
         "correction_status": review.get(
             "a5_n88_status"
         ),
-
         "a1_status": review.get(
             "a1_status"
         ),
-
         "a5_n88_status": review.get(
             "a5_n88_status"
         ),
-
         "failure_stage": review.get(
             "a5_n88_failure_stage"
         ),
-
         "failure_type": review.get(
             "a5_n88_failure_type"
         ),
-
         "notes": review.get(
             "note",
             "",
         ),
-
         "operational_output_stage": (
             "A5_N88"
             if A5_N88_APPLY_TO_OPERATIONAL_OUTPUT
             else "NOTEBOOK87_A1"
         ),
-
         "a5_n88_applied_to_operational_output": bool(
             A5_N88_APPLY_TO_OPERATIONAL_OUTPUT
         ),
@@ -1426,10 +1364,6 @@ def finish(
                 "creating training_evidence_upload.json."
             ),
         )
-
-    # ------------------------------------------------------------
-    # Rebuild the manifest file list after the receipt exists.
-    # ------------------------------------------------------------
 
     manifest[
         "training_evidence"
@@ -1461,11 +1395,6 @@ def finish(
         ),
         encoding="utf-8",
     )
-
-    # ------------------------------------------------------------
-    # Create the local package only after the remote receipt has
-    # been included in package_manifest.json.
-    # ------------------------------------------------------------
 
     with zipfile.ZipFile(
         output,
@@ -1514,46 +1443,35 @@ def finish(
 
     return {
         "ok": True,
-
         "package_created": True,
-
         "package_filename": (
             output.name
         ),
-
         "package_bytes": (
             output.stat().st_size
         ),
-
         "operational_output_stage": (
             "A5_N88"
             if A5_N88_APPLY_TO_OPERATIONAL_OUTPUT
             else "NOTEBOOK87_A1"
         ),
-
         "a5_n88_mode": True,
-
         "a5_n88_applied_to_operational_output": bool(
             A5_N88_APPLY_TO_OPERATIONAL_OUTPUT
         ),
-
         "training_evidence": (
             training_evidence
         ),
-
         "a5_n88_eligible_diagnostic_rows": int(
             eligible_rows
         ),
-
         "a5_n88_final_clean_diagnostic_rows": int(
             final_clean_rows
         ),
-
         "download_url": str(
             download_url
         ),
     }
-
 
 
 @app.get(
@@ -1572,9 +1490,7 @@ def download_evidence_zip(
                 "message": (
                     "Finish package has not been created"
                 ),
-
                 "session_id": sid,
-
                 "expected_path": str(
                     path
                 ),
@@ -1588,18 +1504,14 @@ def download_evidence_zip(
                 "message": (
                     "The evidence ZIP exists but is empty"
                 ),
-
                 "session_id": sid,
             },
         )
 
     return FileResponse(
         path=str(path),
-
         media_type="application/zip",
-
         filename=path.name,
-
         headers={
             "Cache-Control": "no-store",
         },
@@ -1628,77 +1540,50 @@ def health():
 
     return {
         "ok": True,
-
         "version": APP_VERSION,
-
         "correction_contract": (
             CORRECTION_CONTRACT
         ),
-
         "device": get_device(),
-
-        # --------------------------------------------------------
-        # V7.8
-        # --------------------------------------------------------
-
         "v78_policy_id": (
             V78_POLICY_ID
         ),
-
         "telea_operational": True,
-
         "telea_role": (
             "Frozen V7.8 AMBIGUOUS route before "
             "Notebook 87 A1 restoration"
         ),
-
-        # --------------------------------------------------------
-        # Notebook 87 A1
-        # --------------------------------------------------------
-
         "a1_policy_id": getattr(
             a1_operator,
             "a1_policy_id",
             A1_POLICY_ID,
         ),
-
         "v89_operator_sha256": getattr(
             a1_operator,
             "v89_operator_sha256",
             None,
         ),
-
         "a1_source": (
             "Frozen V8.9 plus Notebook 87 "
             "AMBIGUOUS-to-observed assembly"
         ),
-
         "operational_output_policy_id": (
             OPERATIONAL_OUTPUT_POLICY_ID
         ),
-
         "operational_output_stage": (
             "NOTEBOOK87_A1"
             if not A5_N88_APPLY_TO_OPERATIONAL_OUTPUT
             else "A5_N88"
         ),
-
         "a5_n88_mode": True,
-
         "a5_n88_applied_to_operational_output": bool(
             A5_N88_APPLY_TO_OPERATIONAL_OUTPUT
         ),
-
-        # --------------------------------------------------------
-        # A5-N88
-        # --------------------------------------------------------
-
         "a5_n88_policy_id": getattr(
             a5_n88_config,
             "a5_n88_policy_id",
             A5_N88_POLICY_ID,
         ),
-
         "bundle_id": (
             getattr(
                 a5_n88_config,
@@ -1707,21 +1592,13 @@ def health():
             )
             or A5_N88_BUNDLE_DIR.name
         ),
-
         "a5_n88_clean_action": (
             "REPLACE_WITH_LOCAL_PAPER_ESTIMATE"
         ),
-
         "a5_n88_non_clean_fallback": (
             "Notebook87 A1"
         ),
-
-        # --------------------------------------------------------
-        # Historical identity
-        # --------------------------------------------------------
-
         "historical_notebook87_operational": True,
-
         "historical_notebook91_operational": False,
     }
 
@@ -1787,7 +1664,6 @@ def download_startup_evidence():
                     "Startup commissioning evidence "
                     "incomplete"
                 ),
-
                 "missing": missing,
             },
         )
@@ -1819,9 +1695,7 @@ def download_startup_evidence():
 
     return FileResponse(
         path=zip_path,
-
         media_type="application/zip",
-
         filename=(
             "hf_04_5_startup_evidence.zip"
         ),
@@ -1836,9 +1710,7 @@ def startup_evidence_status():
         "root": str(
             root.resolve()
         ),
-
         "root_exists": root.exists(),
-
         "files": (
             sorted(
                 str(
@@ -1855,19 +1727,6 @@ def startup_evidence_status():
 
 # ---------------------------------------------------------------------------
 # HF-04.5.1 batch
-#
-# NOTE:
-# This endpoint assumes hf045_batch.run_batch() exposes:
-#
-#     run_batch(
-#         upload=bytes,
-#         a1_operator=A1Operator,
-#         operator=A5N88Config,
-#         output_root=Path,
-#     )
-#
-# If hf045_batch.py has not yet been changed to this interface,
-# update that file before enabling batch processing.
 # ---------------------------------------------------------------------------
 
 @app.post("/batch-v89-a1-a5-n88", response_class=FileResponse)
@@ -1877,7 +1736,7 @@ async def batch_v89_a1_a5_n88(file: UploadFile = File(...)):
         status_code=501,
         detail=(
             "Batch processing is disabled in the first A5-N88 Alpha build. "
-            "hf045_batch.py still implements the the legacy operator contract "
+            "hf045_batch.py still implements the legacy operator contract "
             "and must be converted separately before this endpoint is enabled."
         ),
     )
