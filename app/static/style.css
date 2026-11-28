@@ -32,6 +32,29 @@ button.active {
     color: #fff;
 }
 
+button.completed {
+    background: #2e7d32;
+    border-color: #2e7d32;
+    color: white;
+}
+
+button.warning {
+    background: #ed9b20;
+    border-color: #ed9b20;
+    color: #17202a;
+}
+
+button.failed {
+    background: #b3261e;
+    border-color: #b3261e;
+    color: white;
+}
+
+button:disabled {
+    opacity: 0.75;
+    cursor: default;
+}
+
 
 /* Toolbars and actions */
 

@@ -34,6 +34,48 @@ function status(message, options = {}) {
 }
 
 
+function showStage(stageName) {
+    $('upload').hidden =
+        stageName !== 'upload';
+
+    $('review').hidden =
+        stageName !== 'review';
+
+    $('whole').hidden =
+        stageName !== 'whole';
+}
+
+
+function clearActionState(element) {
+    element.classList.remove(
+        'completed',
+        'warning',
+        'failed'
+    );
+}
+
+
+function markCompleted(element) {
+    clearActionState(element);
+    element.classList.add('completed');
+}
+
+
+function markDecision(button, decision) {
+    document
+        .querySelectorAll('[data-decision]')
+        .forEach(clearActionState);
+
+    if (decision === 'approved') {
+        button.classList.add('completed');
+    } else if (decision === 'return_to_mask') {
+        button.classList.add('warning');
+    } else if (decision === 'flag_failure') {
+        button.classList.add('failed');
+    }
+}
+
+
 function setMode(newMode) {
     mode = newMode;
 
@@ -228,8 +270,11 @@ $('generate').onclick = async () => {
             data.overlay_url
         );
 
-        $('upload').hidden = true;
-        $('review').hidden = false;
+        markCompleted(
+            $('generate')
+        );
+
+        showStage('review');
 
         status(
             'Review the cleanup mask with ADD / ERASE.'
@@ -524,6 +569,22 @@ $('undo').onclick = async () => {
    ============================================================ */
 
 $('authorise').onclick = async () => {
+    clearActionState(
+        $('authorise')
+    );
+
+    clearActionState(
+        $('package')
+    );
+
+    $('download').classList.remove(
+        'completed'
+    );
+
+    document
+        .querySelectorAll('[data-decision]')
+        .forEach(clearActionState);
+
     status(
         'Running Notebook 87 A1 and A5-N88 cleanup...' +
         '<div class="loader"></div>',
@@ -574,7 +635,11 @@ $('authorise').onclick = async () => {
             return;
         }
 
-        $('whole').hidden = false;
+        markCompleted(
+            $('authorise')
+        );
+
+        showStage('whole');
 
         $('original').src =
             cacheBust(
@@ -756,6 +821,11 @@ document
                         return;
                     }
 
+                    markDecision(
+                        button,
+                        decision
+                    );
+
                     status(
                         `Whole-page decision saved: ${data.status}.`
                     );
@@ -764,6 +834,20 @@ document
                         decision ===
                         'return_to_mask'
                     ) {
+                        clearActionState(
+                            $('authorise')
+                        );
+
+                        clearActionState(
+                            $('package')
+                        );
+
+                        $('download').classList.remove(
+                            'completed'
+                        );
+
+                        showStage('review');
+
                         $('review').scrollIntoView({
                             behavior: 'smooth'
                         });
@@ -785,6 +869,14 @@ document
    ============================================================ */
 
 $('package').onclick = async () => {
+    clearActionState(
+        $('package')
+    );
+
+    $('download').classList.remove(
+        'completed'
+    );
+
     /*
      * Never expose a stale download URL while a new evidence
      * package is being constructed.
@@ -840,6 +932,10 @@ $('package').onclick = async () => {
 
         $('download').hidden =
             false;
+
+        markCompleted(
+            $('package')
+        );
 
         const filename =
             data.package_filename ||
@@ -996,6 +1092,10 @@ $('download').onclick = async event => {
             1000
         );
 
+        markCompleted(
+            $('download')
+        );
+
         status(
             `Evidence package downloaded ` +
             `(${blob.size.toLocaleString()} bytes).`
@@ -1015,6 +1115,8 @@ $('download').onclick = async event => {
    ============================================================ */
 
 setMode('pan');
+
+showStage('upload');
 
 $('download').hidden = true;
 $('download').removeAttribute(
