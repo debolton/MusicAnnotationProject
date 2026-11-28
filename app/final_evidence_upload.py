@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
+from uuid import uuid4
 
 import hashlib
 import json
@@ -49,7 +50,7 @@ HF_S3_SECRET_ACCESS_KEY = os.environ.get(
 
 HF_S3_ENDPOINT_URL = os.environ.get(
     "HF_S3_ENDPOINT_URL",
-    "https://debolton.s3.hf.co",
+    "",
 ).strip()
 
 HF_S3_REGION = os.environ.get(
@@ -703,6 +704,18 @@ def commit_staged_object(
     )
 
     if not files:
+        raise RuntimeError(
+            f"Refusing to commit an empty evidence object: "
+            f"{staged_directory}"
+        )
+
+    for path in files:
+        if not path.is_file():
+            raise RuntimeError(
+                f"Staged evidence disappeared before upload: {path}"
+            )
+
+    if not files:
         raise RuntimeError("Refusing to commit an empty evidence object.")
 
     upload_pairs = [
@@ -866,12 +879,15 @@ def commit_final_approval_evidence(
         a5_n88_policy_id=str(package_manifest.get("a5_n88_policy_id", "")),
     )
 
-    staging_root = directory / "_final_evidence_staging"
+    staging_root = (
+        directory
+        / f"_final_evidence_staging_{uuid4().hex}"
+    )
 
-    if staging_root.exists():
-        shutil.rmtree(staging_root)
-
-    staging_root.mkdir(parents=True, exist_ok=False)
+    staging_root.mkdir(
+        parents=True,
+        exist_ok=False,
+    )
 
     try:
         detector_stage = stage_detector_training_object(

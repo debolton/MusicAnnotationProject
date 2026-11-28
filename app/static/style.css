@@ -1,1 +1,143 @@
-:root{font-family:system-ui,sans-serif}body{margin:0;background:#f4f6f7;color:#17202a}main{max-width:1200px;margin:auto;padding:12px}button,a{min-height:44px;padding:8px 12px;border:1px solid #789;border-radius:7px;background:white;font-weight:650}.toolbar,.actions{display:flex;gap:7px;flex-wrap:wrap;margin:10px 0}button.active{background:#174a7e;color:#fff}#viewport{height:70vh;overflow:auto;background:#777;border-radius:8px;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}#stage{position:relative;transform-origin:0 0;width:max-content;line-height:0}#stage img,#draw{position:absolute;left:0;top:0;max-width:none}#mask{opacity:.5;mix-blend-mode:multiply}#draw{touch-action:none}.pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}.pair img{width:100%;height:auto;background:white}.pair>div{background:white;padding:8px;border-radius:8px}textarea{width:100%;min-height:65px}@media(max-width:750px){.pair{grid-template-columns:1fr}.pair img{max-height:70vh;object-fit:contain}}
+:root {
+    font-family: system-ui, sans-serif;
+}
+
+body {
+    margin: 0;
+    background: #f4f6f7;
+    color: #17202a;
+}
+
+main {
+    max-width: 1200px;
+    margin: auto;
+    padding: 12px;
+}
+
+
+/* Buttons and links */
+
+button,
+a {
+    min-height: 44px;
+    padding: 8px 12px;
+    border: 1px solid #789;
+    border-radius: 7px;
+    background: white;
+    font-weight: 650;
+}
+
+button.active {
+    background: #174a7e;
+    color: #fff;
+}
+
+
+/* Toolbars and actions */
+
+.toolbar,
+.actions {
+    display: flex;
+    gap: 7px;
+    flex-wrap: wrap;
+    margin: 10px 0;
+}
+
+
+/* Image viewport */
+
+#viewport {
+    height: 70vh;
+    overflow: auto;
+    background: #777;
+    border-radius: 8px;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+}
+
+#stage {
+    position: relative;
+    width: max-content;
+    line-height: 0;
+    transform-origin: 0 0;
+}
+
+#stage img,
+#draw {
+    position: absolute;
+    top: 0;
+    left: 0;
+    max-width: none;
+}
+
+
+/* Mask and drawing layer */
+
+#mask {
+    opacity: 0.5;
+    mix-blend-mode: multiply;
+}
+
+#draw {
+    touch-action: none;
+}
+
+
+/* Side-by-side image comparison */
+
+.pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+}
+
+.pair > div {
+    padding: 8px;
+    background: white;
+    border-radius: 8px;
+}
+
+.pair img {
+    width: 100%;
+    height: auto;
+    background: white;
+}
+
+
+/* Text areas */
+
+textarea {
+    width: 100%;
+    min-height: 65px;
+}
+
+
+/* Mobile layout */
+
+@media (max-width: 750px) {
+    .pair {
+        grid-template-columns: 1fr;
+    }
+
+    .pair img {
+        max-height: 70vh;
+        object-fit: contain;
+    }
+}
+
+/* swirling wheel of doom */
+/* add <div class="loader"></div> to html */
+
+.loader {
+  border: 16px solid #f3f3f3; /* Light grey */
+  border-top: 16px solid #3498db; /* Blue */
+  border-radius: 50%;
+  width: 120px;
+  height: 120px;
+  animation: spin 2s linear infinite;
+}
+
+@keyframes spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}

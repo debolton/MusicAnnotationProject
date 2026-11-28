@@ -861,7 +861,6 @@ def diagnostic(
         "a1": "a1_corrected.png",
         "operational": "operational_corrected.png",
         "a5_n88": "a5_n88_corrected.png",
-        "a5_n88": "a5_n88_corrected.png",
         "decisions": "a5_n88_decision_overlay.png",
         "m5": "operational_corrected.png",
     }
@@ -985,7 +984,7 @@ def approval(
             else "NOTEBOOK87_A1"
         ),
 
-        "a5_applied_to_operational_output": bool(
+        "a5_n88_applied_to_operational_output": bool(
             A5_N88_APPLY_TO_OPERATIONAL_OUTPUT
         ),
     }
@@ -1000,6 +999,13 @@ def approval(
         )
     )
 
+    all_required_approved = (
+        record["mask_status"] == "approved"
+        and record["a1_status"] == "approved"
+        and record["a5_n88_status"] == "approved"
+    )
+
+
     return {
         "ok": True,
         "status": value.status,
@@ -1011,7 +1017,9 @@ def approval(
                     sid=sid,
                 )
             )
+
             if value.status == "approved"
+            and all_required_approved
             else None
         ),
 
@@ -1055,9 +1063,6 @@ def finish(
     sid: str,
     request: Request,
 ):
-    import csv
-
-    import numpy as np
 
     directory = store.folder(sid)
     session = store.load(sid)
@@ -1118,6 +1123,7 @@ def finish(
     required_approvals = {
         "mask_status": "approved",
         "a1_status": "approved",
+        "a5_n88_status": "approved",
     }
     approval_failures = {
         key: review.get(key)
@@ -1129,8 +1135,8 @@ def finish(
             status_code=409,
             detail={
                 "message": (
-                    "The operational mask and Notebook 87 A1 "
-                    "output must both be approved before packaging."
+                    "The operational mask, Notebook 87 A1 output, "
+                    "and A5-Notebook88 output must all be approved before packaging."
                 ),
                 "approval_failures": approval_failures,
             },
@@ -1269,9 +1275,9 @@ def finish(
             else "NOTEBOOK87_A1"
         ),
 
-        "a5_n88_mode": bool(False),
+        "a5_n88_mode": True,
 
-        "a5_applied_to_operational_output": bool(
+        "a5_n88_applied_to_operational_output": bool(
             A5_N88_APPLY_TO_OPERATIONAL_OUTPUT
         ),
 
@@ -1283,37 +1289,40 @@ def finish(
         # A5-N88
         # --------------------------------------------------------
 
-        "a5_policy_id": getattr(
+        "a5_n88_policy_id": getattr(
             a5_n88_config,
-            "a5_policy_id",
+            "a5_n88_policy_id",
             A5_N88_POLICY_ID,
         ),
 
-        "a5_bundle_id": getattr(
-            a5_n88_config,
-            "bundle_id",
-            None,
+        "a5_n88_bundle_id": (
+            getattr(
+                a5_n88_config,
+                "bundle_id",
+                None,
+            )
+            or A5_N88_BUNDLE_DIR.name
         ),
 
-        "a5_clean_action": (
+        "a5_n88_clean_action": (
             "REPLACE_WITH_LOCAL_PAPER_ESTIMATE"
         ),
 
-        "a5_non_print_fallback": (
+        "a5_n88_non_clean_fallback": (
             "Notebook87 A1"
         ),
 
-        "a5_raw_probability_exported": False,
+        "a5_n88_raw_probability_exported": False,
 
-        "a5_calibrated_probability_exported": False,
+        "a5_n88_calibrated_probability_exported": False,
 
-        "a5_channel_diagnostic_csv_exported": True,
+        "a5_n88_channel_diagnostic_csv_exported": True,
 
-        "a5_channel_order": (
+        "a5_n88_channel_order": (
             A5_N88_CHANNEL_ORDER
         ),
 
-        "a5_patch_size": 33,
+        "a5_n88_patch_size": 33,
 
         # --------------------------------------------------------
         # Global integrity
@@ -1353,12 +1362,10 @@ def finish(
     # ------------------------------------------------------------
 
     evidence_review = {
-        "mask_status": review[
-            "mask_status"
-        ],
+        "mask_status": review["mask_status"],
 
         "correction_status": review.get(
-            "a1_status"
+            "a5_n88_status"
         ),
 
         "a1_status": review.get(
@@ -1388,7 +1395,7 @@ def finish(
             else "NOTEBOOK87_A1"
         ),
 
-        "a5_applied_to_operational_output": bool(
+        "a5_n88_applied_to_operational_output": bool(
             A5_N88_APPLY_TO_OPERATIONAL_OUTPUT
         ),
     }
@@ -1520,9 +1527,9 @@ def finish(
             else "NOTEBOOK87_A1"
         ),
 
-        "a5_n88_mode": bool(False),
+        "a5_n88_mode": True,
 
-        "a5_applied_to_operational_output": bool(
+        "a5_n88_applied_to_operational_output": bool(
             A5_N88_APPLY_TO_OPERATIONAL_OUTPUT
         ),
 
@@ -1530,11 +1537,11 @@ def finish(
             training_evidence
         ),
 
-        "a5_eligible_diagnostic_rows": int(
+        "a5_n88_eligible_diagnostic_rows": int(
             eligible_rows
         ),
 
-        "a5_final_clean_diagnostic_rows": int(
+        "a5_n88_final_clean_diagnostic_rows": int(
             final_clean_rows
         ),
 
@@ -1672,11 +1679,9 @@ def health():
             else "A5_N88"
         ),
 
-        "a5_n88_mode": bool(
-            False
-        ),
+        "a5_n88_mode": True,
 
-        "a5_applied_to_operational_output": bool(
+        "a5_n88_applied_to_operational_output": bool(
             A5_N88_APPLY_TO_OPERATIONAL_OUTPUT
         ),
 
@@ -1684,23 +1689,26 @@ def health():
         # A5-N88
         # --------------------------------------------------------
 
-        "a5_policy_id": getattr(
+        "a5_n88_policy_id": getattr(
             a5_n88_config,
-            "a5_policy_id",
+            "a5_n88_policy_id",
             A5_N88_POLICY_ID,
         ),
 
-        "bundle_id": getattr(
-            a5_n88_config,
-            "bundle_id",
-            None,
+        "bundle_id": (
+            getattr(
+                a5_n88_config,
+                "bundle_id",
+                None,
+            )
+            or A5_N88_BUNDLE_DIR.name
         ),
 
-        "a5_clean_action": (
+        "a5_n88_clean_action": (
             "REPLACE_WITH_LOCAL_PAPER_ESTIMATE"
         ),
 
-        "a5_non_print_fallback": (
+        "a5_n88_non_clean_fallback": (
             "Notebook87 A1"
         ),
 
