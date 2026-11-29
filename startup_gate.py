@@ -4,7 +4,6 @@ from pathlib import Path
 import csv
 import hashlib
 import json
-import os
 import platform
 import re
 from importlib import metadata
@@ -20,7 +19,7 @@ from app.commissioning_evidence import write_commissioning_evidence
 ROOT = Path(__file__).resolve().parent
 
 APP_VERSION = "4.8.0"
-HF_VERSION = "HF-04.8.0"
+HF_VERSION = "HF-04.7.0"
 
 A5_BUNDLE = ROOT / "frozen" / "a5_notebook88"
 STARTUP_EVIDENCE = ROOT / "startup_evidence"
@@ -82,121 +81,52 @@ RECORDED_PACKAGES = [
 SHA256_PATTERN = re.compile(r"^[0-9a-fA-F]{64}$")
 
 # ---------------------------------------------------------------------------
-# Hugging Face Storage Bucket visibility via the S3-compatible gateway
+# Hugging Face Storage Bucket visibility
 # ---------------------------------------------------------------------------
-HF_S3_NAMESPACE_ENV = "HF_S3_NAMESPACE"
-HF_S3_BUCKET_ENV = "HF_S3_BUCKET"
-HF_S3_ENDPOINT_ENV = "HF_S3_ENDPOINT_URL"
-HF_S3_REGION = "us-east-1"
-
-print(
-    "VISIBLE HF VARIABLES:",
-    sorted(
-        k for k in os.environ
-        if k.startswith(("HF_", "AWS_"))
-    )
-)
-
-print(
-    "HF S3 environment:",
-    {
-        "HF_S3_NAMESPACE": bool(os.environ.get("HF_S3_NAMESPACE")),
-        "HF_S3_BUCKET": bool(os.environ.get("HF_S3_BUCKET")),
-        "AWS_ACCESS_KEY_ID": bool(os.environ.get("AWS_ACCESS_KEY_ID")),
-        "AWS_SECRET_ACCESS_KEY": bool(os.environ.get("AWS_SECRET_ACCESS_KEY")),
-    }
-)
-
-
-def _required_environment(name: str) -> str:
-    value = os.environ.get(name, "").strip()
-    if not value:
-        raise RuntimeError(f"Required environment variable is not set: {name}")
-    return value
-
-
 def validate_hf_storage_visibility() -> dict:
-    """Verify read-only access to the configured Hugging Face Storage Bucket.
-
-    The check uses Hugging Face's S3-compatible gateway and ListObjectsV2.
-    It does not create, overwrite or delete an object.
-
-    Required environment:
-      HF_S3_NAMESPACE       Hugging Face user or organisation namespace
-      HF_S3_BUCKET          bare bucket name, without namespace or s3://
-      AWS_ACCESS_KEY_ID     generated HF S3 access key, normally HFAK...
-      AWS_SECRET_ACCESS_KEY generated HF S3 secret
-
-    Optional environment:
-      HF_S3_ENDPOINT_URL    explicit endpoint override; otherwise
-                            https://<namespace>.s3.hf.co
-    """
-    namespace = _required_environment(HF_S3_NAMESPACE_ENV)
-    bucket = _required_environment(HF_S3_BUCKET_ENV)
-    access_key = _required_environment("AWS_ACCESS_KEY_ID")
-    secret_key = _required_environment("AWS_SECRET_ACCESS_KEY")
-
-    if "/" in bucket or bucket.startswith("s3:"):
-        raise RuntimeError(
-            f"{HF_S3_BUCKET_ENV} must be the bare bucket name, not a path or "
-            "namespace/bucket value"
-        )
-    if not access_key.startswith("HFAK"):
-        raise RuntimeError(
-            "AWS_ACCESS_KEY_ID does not look like a Hugging Face-generated "
-            "S3 access key (expected HFAK prefix)"
-        )
-
-    endpoint = os.environ.get(HF_S3_ENDPOINT_ENV, "").strip()
-    if not endpoint:
-        endpoint = f"https://{namespace}.s3.hf.co"
-    endpoint = endpoint.rstrip("/")
-
+    """Verify read-only access using the same client/configuration as uploads."""
     try:
-        import boto3
-        from botocore.config import Config
+        from app.final_evidence_upload import (
+            HF_EVIDENCE_BUCKET,
+            HF_S3_ENDPOINT_URL,
+            HF_S3_NAMESPACE,
+            HF_S3_PREFIX,
+            HF_S3_REGION,
+            get_s3_client,
+        )
         from botocore.exceptions import BotoCoreError, ClientError
     except ImportError as exc:
         raise RuntimeError(
-            "Hugging Face S3 startup validation requires boto3 and botocore"
+            "HF storage startup validation could not import the working "
+            "final-evidence S3 adapter or botocore"
         ) from exc
 
-    client = boto3.client(
-        "s3",
-        endpoint_url=endpoint,
-        aws_access_key_id=access_key,
-        aws_secret_access_key=secret_key,
-        config=Config(
-            region_name=HF_S3_REGION,
-            s3={"addressing_style": "path"},
-            request_checksum_calculation="when_required",
-            response_checksum_validation="when_required",
-            retries={"max_attempts": 3, "mode": "standard"},
-            connect_timeout=10,
-            read_timeout=20,
-        ),
-    )
+    endpoint = (
+        HF_S3_ENDPOINT_URL
+        or f"https://{HF_S3_NAMESPACE}.s3.hf.co"
+    ).rstrip("/")
 
     try:
-        response = client.list_objects_v2(Bucket=bucket, MaxKeys=1)
+        response = get_s3_client().list_objects_v2(
+            Bucket=HF_EVIDENCE_BUCKET,
+            MaxKeys=1,
+        )
     except ClientError as exc:
         error = exc.response.get("Error", {})
         code = str(error.get("Code", "ClientError"))
         message = str(error.get("Message", exc))
         raise RuntimeError(
-            "Hugging Face Storage Bucket is not readable through the S3 "
-            f"gateway: bucket={bucket!r}, endpoint={endpoint!r}, "
-            f"error={code}: {message}"
+            "Hugging Face evidence bucket is not readable through the "
+            f"existing S3 adapter: bucket={HF_EVIDENCE_BUCKET!r}, "
+            f"endpoint={endpoint!r}, error={code}: {message}"
         ) from exc
     except BotoCoreError as exc:
         raise RuntimeError(
-            "Unable to contact the Hugging Face S3 gateway: "
-            f"endpoint={endpoint!r}, error={exc}"
+            "Unable to contact the Hugging Face S3 gateway through the "
+            f"existing final-evidence adapter: endpoint={endpoint!r}, "
+            f"error={exc}"
         ) from exc
 
-    # ListObjectsV2 returns KeyCount even for an empty bucket. Reaching this
-    # point proves that the gateway authenticated the request and the bucket
-    # was visible with list permission.
     key_count = response.get("KeyCount")
     if isinstance(key_count, bool) or not isinstance(key_count, int):
         raise RuntimeError(
@@ -206,9 +136,11 @@ def validate_hf_storage_visibility() -> dict:
     return {
         "visible": True,
         "access_method": "hf_s3_compatible_api",
+        "configuration_source": "app.final_evidence_upload",
         "endpoint": endpoint,
-        "namespace": namespace,
-        "bucket": bucket,
+        "namespace": HF_S3_NAMESPACE,
+        "bucket": HF_EVIDENCE_BUCKET,
+        "prefix": HF_S3_PREFIX or None,
         "region": HF_S3_REGION,
         "addressing_style": "path",
         "operation": "ListObjectsV2",
@@ -967,17 +899,17 @@ if not isinstance(STARTUP_VERDICT, dict):
     )
 if STARTUP_VERDICT.get("passed") is not True:
     raise RuntimeError(
-        "HF-04.8.1 commissioning evidence did not return a passing "
+        "HF-04.5.1 commissioning evidence did not return a passing "
         "integrity verdict: "
         f"{json.dumps(STARTUP_VERDICT, default=str)}"
     )
 if STARTUP_VERDICT.get("integrity_gate_passed") is not True:
     raise RuntimeError(
-        "HF-04.8.1 commissioning evidence did not confirm the integrity gate"
+        "HF-04.5.1 commissioning evidence did not confirm the integrity gate"
     )
 if STARTUP_VERDICT.get("runtime_replay_passed") is not True:
     raise RuntimeError(
-        "HF-04.8.1 commissioning evidence did not confirm runtime replay"
+        "HF-04.5.1 commissioning evidence did not confirm runtime replay"
     )
 
 print(
