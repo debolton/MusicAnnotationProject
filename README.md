@@ -1,5 +1,5 @@
 ---
-title: Music Annotation HF-04.7 (ALPHA version)
+title: Music Annotation HF-04.8 (ALPHA version)
 emoji: 🎼
 colorFrom: blue
 colorTo: green
@@ -7,6 +7,12 @@ sdk: docker
 app_port: 7860
 license: mit
 ---
+
+# Music Annotation Removal Tool — HF-04.8 Alpha
+
+HF-04.8 Alpha is an experimental Hugging Face deployment, building on HF-04.7 Alpha to add in pdf uploads/downloads, change the UI styling to match more closely to https://library.bandsync.co.uk.
+
+Currently pdf upload only 'sees' page 1 of the pdf file - multi-page pdf to follow in a later release.
 
 # Music Annotation Removal Tool — HF-04.7 Alpha
 
@@ -54,7 +60,7 @@ A5-N88 corrected Alpha output
 
 ## A5-N88 identity
 
-The previous HF application used an A5-v1 lineage derived from the later observed-print/restoration work. HF-04.7 Alpha intentionally removes that production-path nomenclature and tests the earlier Notebook 88 cleanup model instead.
+The previous HF application used an A5-v1 lineage derived from the later observed-print/restoration work. HF-04.8 Alpha intentionally removes that production-path nomenclature and tests the earlier Notebook 88 cleanup model instead.
 
 The Notebook 88 artefacts are kept under:
 
@@ -238,7 +244,7 @@ Run the container:
 docker run --rm \
   --env-file .env \
   -p 7860:7860 \
-  music-annotation-hf047-alpha
+  music-annotation-hf048-alpha
 ```
 
 For an NVIDIA-enabled local container, add the GPU flag only after the NVIDIA Container Toolkit is installed:
@@ -328,7 +334,7 @@ Commit the application code, Docker files and required frozen artefacts to the S
 
 ```bash
 git add app frozen Dockerfile requirements.txt README.md
-git commit -m "Deploy HF-04.7 A5-N88 Alpha"
+git commit -m "Deploy HF-04.8 A5-N88 Alpha"
 git push
 ```
 
@@ -381,7 +387,7 @@ GET /startup-evidence
 
 ```text
 ok: true
-version: 4.7.0-alpha-n88
+version: 4.8.0-alpha-n88
 operational_output_stage: A5_N88
 a5_n88_applied_to_operational_output: true
 ```
@@ -423,7 +429,7 @@ curl --fail --silent http://localhost:7860/health | python -m json.tool
 Confirm:
 
 - `ok` is `true`;
-- the application version is the intended HF-04.7 Alpha version;
+- the application version is the intended HF-04.8 Alpha version;
 - the operational stage is `A5_N88`;
 - A5-N88 is applied to operational output;
 - the bundle and policy identities are non-null;
@@ -608,9 +614,9 @@ Added mandatory startup replay/equivalence evidence and diagnostic comparison of
 
 Added the `/startup-evidence` endpoint for downloading the startup commissioning evidence package. The route fails closed when required evidence is unavailable.
 
-### HF-04.7 Alpha
+### HF-04.8 Alpha
 
-HF-04.7 Alpha is the deliberate lineage change being tested now:
+HF-04.8 Alpha is the deliberate lineage change being tested now:
 
 ```text
 A5-v1 / Notebook 91 observed-print-restoration semantics
@@ -628,7 +634,7 @@ The objective is to determine empirically whether Notebook 88 provides the inten
 
 ## Status and limitations
 
-HF-04.7 is an **Alpha experiment**.
+HF-04.8 is an **Alpha experiment**.
 
 It does **not** establish that Notebook 88 passed its original development safety gates, nor does it constitute a production promotion decision. The project history requires challengers to remain separately versioned, preserve the incumbent, and avoid automatic promotion.
 

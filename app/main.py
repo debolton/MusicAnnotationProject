@@ -32,7 +32,7 @@ from .hf045_batch import BatchFailure, run_batch
 # Application identity and paths
 # ---------------------------------------------------------------------------
 
-APP_VERSION = "4.7.0-alpha-n88"
+APP_VERSION = "4.8.0-alpha-n88"
 A1_POLICY_ID = "Notebook87-A1-from-frozen-V8.9"
 V78_POLICY_ID = "V7.8-geometry-t80"
 A5_N88_POLICY_ID = "Notebook88-contextual-safe-cleanup-alpha"
@@ -1727,7 +1727,7 @@ def startup_evidence_status():
 
 
 # ---------------------------------------------------------------------------
-# HF-04.7 A5-N88 batch
+# HF-04.8 A5-N88 batch
 # ---------------------------------------------------------------------------
 
 @app.post(

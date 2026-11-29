@@ -18,8 +18,8 @@ from app.commissioning_evidence import write_commissioning_evidence
 
 ROOT = Path(__file__).resolve().parent
 
-APP_VERSION = "4.5.1"
-HF_VERSION = "HF-04.5.1"
+APP_VERSION = "4.8.0"
+HF_VERSION = "HF-04.7.0"
 
 A5_BUNDLE = ROOT / "frozen" / "a5_v1"
 STARTUP_EVIDENCE = ROOT / "startup_evidence"
