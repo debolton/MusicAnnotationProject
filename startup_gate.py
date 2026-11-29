@@ -84,8 +84,8 @@ SHA256_PATTERN = re.compile(r"^[0-9a-fA-F]{64}$")
 # ---------------------------------------------------------------------------
 # Hugging Face Storage Bucket visibility via the S3-compatible gateway
 # ---------------------------------------------------------------------------
-HF_S3_NAMESPACE_ENV = "debolton"
-HF_S3_BUCKET_ENV = "MusicAnnotationProject-storage"
+HF_S3_NAMESPACE_ENV = "HF_S3_NAMESPACE"
+HF_S3_BUCKET_ENV = "HF_S3_BUCKET"
 HF_S3_ENDPOINT_ENV = "HF_S3_ENDPOINT_URL"
 HF_S3_REGION = "us-east-1"
 
