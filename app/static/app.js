@@ -688,12 +688,11 @@ async function waitForCorrection(
         if (correctionStatus === 'SUCCEEDED') {
             if (
                 !data.original_url ||
-                !data.corrected_url ||
-                !data.a5_n88_url
+                !data.corrected_url
             ) {
                 throw new Error(
                     'Correction completed, but the server ' +
-                    'returned incomplete A5-N88 result URLs.'
+                    'returned incomplete result URLs.'
                 );
             }
 
@@ -783,6 +782,7 @@ async function loadCorrectionAt(index) {
     cancelCorrectionPolling();
     correctionReviewIndex = index;
     sid = maskSessionIds[index];
+    $('note').value = '';
     correctionPollController = new AbortController();
     status(
         `Preparing cleanup review ${index + 1} of ${pageCount}...` +
@@ -844,10 +844,6 @@ $('authorise').onclick = async () => {
             return;
         }
         markCompleted($('authorise'));
-        if (pageCount === 1) {
-            await loadCorrectionAt(0);
-            return;
-        }
         const hasNextMask = await loadNextMaskAutomatically();
         if (!hasNextMask) {
             await beginCorrectionReview();
@@ -1084,34 +1080,157 @@ function loadSessionPage(data) {
 }
 
 async function loadNextMaskAutomatically() {
-    if (!batchId) return false;
+    if (!batchId) {
+        throw new Error(
+            'The current page is not attached to a batch.'
+        );
+    }
+
     status(
-        `Mask ${pageIndex + 1} of ${pageCount} authorised. Preparing the next mask...` +
+        `Mask ${pageIndex + 1} of ${pageCount} authorised. ` +
+        'Preparing the next mask...' +
         '<div class="loader"></div>',
         { html: true }
     );
-    for (let attempt = 0; attempt < 1200; attempt += 1) {
-        const response = await fetch(
-            `/api/batch/${batchId}/next-mask?after_index=${pageIndex}`,
-            { cache: 'no-store' }
+
+    while (true) {
+        const nextResponse = await fetch(
+            `/api/batch/${batchId}/next-mask` +
+            `?after_index=${pageIndex}`,
+            {
+                method: 'GET',
+                cache: 'no-store'
+            }
         );
-        const data = await readResponse(response);
-        if (!response.ok) {
+
+        const nextData = await readResponse(
+            nextResponse
+        );
+
+        if (!nextResponse.ok) {
             throw new Error(
-                'Next mask failed: ' +
-                describeError(data, `HTTP ${response.status}`)
+                'Next mask request failed: ' +
+                describeError(
+                    nextData,
+                    `HTTP ${nextResponse.status}`
+                )
             );
         }
-        if (data.page) {
-            loadSessionPage(data.page);
+
+        if (nextData.page) {
+            loadSessionPage(
+                nextData.page
+            );
             return true;
         }
-        if (maskSessionIds.length >= pageCount || pageIndex + 1 >= pageCount) {
+
+        const batchResponse = await fetch(
+            `/api/batch/${batchId}`,
+            {
+                method: 'GET',
+                cache: 'no-store'
+            }
+        );
+
+        const batch = await readResponse(
+            batchResponse
+        );
+
+        if (!batchResponse.ok) {
+            throw new Error(
+                'Batch status request failed: ' +
+                describeError(
+                    batch,
+                    `HTTP ${batchResponse.status}`
+                )
+            );
+        }
+
+        const pages = Array.isArray(batch.pages)
+            ? batch.pages
+            : [];
+
+        if (!pages.length) {
+            throw new Error(
+                'Batch status contains no page records.'
+            );
+        }
+
+        pageCount = Number(
+            batch.page_count || pages.length
+        );
+
+        const orderedPages = [...pages].sort(
+            (left, right) =>
+                Number(left.page_index) -
+                Number(right.page_index)
+        );
+
+        maskSessionIds = orderedPages
+            .filter(
+                item =>
+                    item.mask_review_status ===
+                    'AUTHORISED'
+            )
+            .map(
+                item =>
+                    item.page_id ||
+                    item.session_id
+            )
+            .filter(Boolean);
+
+        const allMasksAuthorised =
+            orderedPages.every(
+                item =>
+                    item.mask_review_status ===
+                    'AUTHORISED'
+            );
+
+        if (allMasksAuthorised) {
+            maskSessionIds = orderedPages
+                .map(
+                    item =>
+                        item.page_id ||
+                        item.session_id
+                )
+                .filter(Boolean);
+
             return false;
         }
-        await sleep(500);
+
+        const failedPage = orderedPages.find(
+            item =>
+                item.yolo_status === 'FAILED'
+        );
+
+        if (failedPage) {
+            throw new Error(
+                `Mask preparation failed for page ` +
+                `${Number(failedPage.page_index) + 1}: ` +
+                (
+                    failedPage.last_error_message ||
+                    'YOLO preparation failed.'
+                )
+            );
+        }
+
+        const remaining = orderedPages.filter(
+            item =>
+                item.mask_review_status !==
+                'AUTHORISED'
+        ).length;
+
+        status(
+            `Mask ${pageIndex + 1} of ${pageCount} authorised. ` +
+            `${remaining} mask` +
+            `${remaining === 1 ? '' : 's'} remaining. ` +
+            'Preparing the next page...' +
+            '<div class="loader"></div>',
+            { html: true }
+        );
+
+        await sleep(400);
     }
-    throw new Error('The next mask did not become ready.');
 }
 
 async function loadNextCorrection() {

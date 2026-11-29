@@ -23,17 +23,7 @@ def create_batch_router(
 
     async def _create_uploaded_batch(
         file: UploadFile,
-        *,
-        require_single_page: bool = False,
     ) -> dict[str, Any]:
-        """Create a durable batch and return its first review-ready session.
-
-        Both /api/batch and the legacy /api/session endpoint use this
-        implementation. This avoids maintaining two separate upload and
-        session-creation pipelines.
-
-        The helper owns reading and closing the UploadFile.
-        """
         filename = file.filename or "upload"
         content_type = file.content_type or ""
 
@@ -64,7 +54,8 @@ def create_batch_router(
 
             elif (
                 name_lower.endswith(".pdf")
-                or content_type_lower == "application/pdf"
+                or content_type_lower
+                == "application/pdf"
             ):
                 source_type = "pdf"
 
@@ -79,28 +70,17 @@ def create_batch_router(
             page_ids: list[str] = []
 
             #
-            # INGESTION STAGE
+            # INGESTION
             #
-            # iter_upload_pages() yields pages progressively. Each page is
-            # persisted immediately. YOLO starts only after ingestion has
-            # completed successfully:
-            #
-            #     upload -> ingestion -> YOLO -> review
+            # Persist every source page before model processing starts.
+            # This provides a fail-closed boundary between input validation
+            # and the model/review workflow.
             #
             for item in iter_upload_pages(
                 raw=raw,
                 filename=filename,
                 content_type=content_type,
             ):
-                if require_single_page and page_ids:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=(
-                            "/api/session accepts a single-page upload only. "
-                            "Use /api/batch for multi-page PDFs or ZIP files."
-                        ),
-                    )
-
                 zero_conf = np.zeros(
                     item.gray.shape,
                     dtype=np.float32,
@@ -134,7 +114,8 @@ def create_batch_router(
                 raise HTTPException(
                     status_code=400,
                     detail=(
-                        "Upload did not contain any processable pages."
+                        "Upload did not contain any "
+                        "processable pages."
                     ),
                 )
 
@@ -143,18 +124,19 @@ def create_batch_router(
                 status="INGESTED",
             )
 
+            #
+            # FIRST MASK
+            #
+            # Page 1 YOLO remains synchronous so the upload response can
+            # immediately place the reviewer at the first mask.
+            #
             stage = "YOLO"
             first_page_id = page_ids[0]
 
-            #
-            # FIRST-PAGE YOLO
-            #
-            # The first page is processed synchronously so the response
-            # contains a session immediately ready for mask review.
-            #
             queue_store.update_page(
                 first_page_id,
                 yolo_status="RUNNING",
+                mask_review_status="NOT_READY",
             )
 
             try:
@@ -177,7 +159,8 @@ def create_batch_router(
                 raise HTTPException(
                     status_code=500,
                     detail=(
-                        "Initial YOLO processing failed for the first page: "
+                        "Initial YOLO processing failed "
+                        "for the first page: "
                         f"{type(exc).__name__}: {exc}"
                     ),
                 ) from exc
@@ -192,10 +175,15 @@ def create_batch_router(
             )
 
             #
-            # BACKGROUND YOLO QUEUE
+            # MASK-FIRST BACKGROUND QUEUE
             #
-            # Pages 2..N become durable background jobs. Lower numerical
-            # priority executes first, so page 2 precedes page 3, etc.
+            # Lower numerical priority executes first. Later YOLO pages
+            # therefore sit in the 10+ band. Correction jobs should use the
+            # 30+ band in mask_review_api.py.
+            #
+            # This does not prevent correction from using otherwise idle
+            # workers after the YOLO backlog has been exhausted. It prevents
+            # correction work from delaying availability of the next mask.
             #
             stage = "QUEUE_SETUP"
 
@@ -217,23 +205,31 @@ def create_batch_router(
 
             return {
                 "batch_id": batch_id,
+                "source_filename": filename,
+                "source_type": source_type,
                 "page_count": len(page_ids),
                 "first_page_id": first_page_id,
                 "session_id": first_page_id,
+                "page_index": 0,
                 "image_url": (
-                    f"/api/session/{first_page_id}/image"
+                    f"/api/session/"
+                    f"{first_page_id}/image"
                 ),
                 "overlay_url": (
-                    f"/api/session/{first_page_id}/overlay?rev=0"
+                    f"/api/session/"
+                    f"{first_page_id}/overlay"
+                    "?rev=0"
                 ),
                 "status_url": (
                     f"/api/batch/{batch_id}"
                 ),
                 "next_mask_url": (
-                    f"/api/batch/{batch_id}/next-mask"
+                    f"/api/batch/{batch_id}"
+                    "/next-mask"
                 ),
                 "next_correction_url": (
-                    f"/api/batch/{batch_id}/next-correction"
+                    f"/api/batch/{batch_id}"
+                    "/next-correction"
                 ),
             }
 
@@ -277,40 +273,38 @@ def create_batch_router(
                 status_code=status_code,
                 detail=(
                     f"{stage} failed: "
-                    f"{type(exc).__name__}: {exc}"
+                    f"{type(exc).__name__}: "
+                    f"{exc}"
                 ),
             ) from exc
 
         finally:
             await file.close()
 
-    @router.post("/api/batch")
+    @router.post(
+        "/api/batch"
+    )
     async def create_batch(
         file: UploadFile = File(...),
     ):
         return await _create_uploaded_batch(
-            file,
-            require_single_page=False,
+            file
         )
 
-    @router.post("/api/session")
+    @router.post(
+        "/api/session"
+    )
     async def create_session_compatibility(
         file: UploadFile = File(...),
     ):
-        """Compatibility endpoint for the existing UI.
-
-        It now accepts both single-page and multi-page inputs. The response
-        retains the legacy first-session fields and adds durable batch
-        navigation metadata.
-        """
+        # Compatibility endpoint used by the current web UI. A session is the
+        # current page within a durable batch, including multi-page PDFs/ZIPs.
         return await _create_uploaded_batch(
-            file,
-            require_single_page=False,
+            file
         )
 
-
     @router.get(
-        "/api/list_batches"
+        "/api/batches"
     )
     def list_batches(
         active_only: bool = True,
@@ -327,7 +321,6 @@ def create_batch_router(
             "batches": batches,
         }
 
-
     @router.get(
         "/api/batch/{batch_id}"
     )
@@ -335,7 +328,7 @@ def create_batch_router(
         batch_id: str,
     ):
         try:
-            return queue_store.get_batch(
+            batch = queue_store.get_batch(
                 batch_id
             )
 
@@ -348,6 +341,62 @@ def create_batch_router(
                 ),
             ) from exc
 
+        pages = batch.get("pages")
+
+        if not isinstance(
+            pages,
+            list,
+        ):
+            raise HTTPException(
+                status_code=500,
+                detail=(
+                    "Batch status is missing its "
+                    "page roster."
+                ),
+            )
+
+        # Ensure deterministic source order for the mask-first frontend even
+        # if QueueStore's internal query ordering changes later.
+        pages.sort(
+            key=lambda page: int(
+                page["page_index"]
+            )
+        )
+
+        batch["pages"] = pages
+        batch["page_count"] = len(
+            pages
+        )
+
+        batch["all_masks_authorised"] = (
+            bool(pages)
+            and all(
+                page[
+                    "mask_review_status"
+                ]
+                == "AUTHORISED"
+                for page in pages
+            )
+        )
+
+        batch[
+            "all_corrections_reviewed"
+        ] = (
+            bool(pages)
+            and all(
+                page[
+                    "correction_review_status"
+                ]
+                in {
+                    "APPROVED",
+                    "REJECTED",
+                }
+                for page in pages
+            )
+        )
+
+        return batch
+
     @router.get(
         "/api/batch/{batch_id}/next-mask"
     )
@@ -356,8 +405,6 @@ def create_batch_router(
         after_index: int = -1,
     ):
         try:
-            # Validate batch existence first. next_ready() returning None
-            # means no page is currently ready, not an unknown batch.
             queue_store.get_batch(
                 batch_id
             )
