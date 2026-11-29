@@ -163,7 +163,7 @@ def finalise_approved_page(
         ]
         output = _batch_output_path(queue_store, page["batch_id"])
         build_clean_pdf(image_paths, output)
-        queue_store.update_batch(page["batch_id"], status="COMPLETED")
+        queue_store.update_batch(page["batch_id"], status="COMPLETE")
         result.update({
             "pdf_url": f"/api/batch/{page['batch_id']}/clean.pdf",
             "pdf_filename": output.name,

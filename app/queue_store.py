@@ -1313,3 +1313,223 @@ class QueueStore:
             except Exception:
                 db.execute("ROLLBACK")
                 raise
+    
+    def list_batches(
+        self,
+        *,
+        active_only: bool = True,
+    ) -> list[dict[str, Any]]:
+        """
+        Return batches newest first with page/job progress summaries.
+
+        active_only=True excludes completed and failed batches.
+        """
+
+        where = ""
+
+        if active_only:
+            where = """
+                WHERE b.status NOT IN (
+                    'COMPLETE',
+                    'FAILED'
+                )
+            """
+
+        with self.connect() as db:
+            rows = db.execute(
+                f"""
+                SELECT
+                    b.batch_id,
+                    b.source_filename,
+                    b.source_type,
+                    b.status,
+                    b.created_utc,
+                    b.updated_utc,
+                    b.completed_utc,
+                    b.last_error_stage,
+                    b.last_error_type,
+                    b.last_error_message,
+
+                    COUNT(p.page_id)
+                        AS page_count,
+
+                    SUM(
+                        CASE
+                            WHEN p.yolo_status = 'SUCCEEDED'
+                            THEN 1
+                            ELSE 0
+                        END
+                    ) AS yolo_complete,
+
+                    SUM(
+                        CASE
+                            WHEN p.mask_review_status = 'READY'
+                            THEN 1
+                            ELSE 0
+                        END
+                    ) AS mask_ready,
+
+                    SUM(
+                        CASE
+                            WHEN p.mask_review_status = 'IN_PROGRESS'
+                            THEN 1
+                            ELSE 0
+                        END
+                    ) AS mask_in_progress,
+
+                    SUM(
+                        CASE
+                            WHEN p.mask_review_status = 'AUTHORISED'
+                            THEN 1
+                            ELSE 0
+                        END
+                    ) AS mask_authorised,
+
+                    SUM(
+                        CASE
+                            WHEN p.correction_status = 'PENDING'
+                            THEN 1
+                            ELSE 0
+                        END
+                    ) AS correction_pending,
+
+                    SUM(
+                        CASE
+                            WHEN p.correction_status = 'RUNNING'
+                            THEN 1
+                            ELSE 0
+                        END
+                    ) AS correction_running,
+
+                    SUM(
+                        CASE
+                            WHEN p.correction_status = 'SUCCEEDED'
+                            THEN 1
+                            ELSE 0
+                        END
+                    ) AS correction_complete,
+
+                    SUM(
+                        CASE
+                            WHEN p.correction_review_status = 'READY'
+                            THEN 1
+                            ELSE 0
+                        END
+                    ) AS correction_ready,
+
+                    SUM(
+                        CASE
+                            WHEN p.correction_review_status = 'APPROVED'
+                            THEN 1
+                            ELSE 0
+                        END
+                    ) AS approved,
+
+                    SUM(
+                        CASE
+                            WHEN
+                                p.yolo_status = 'FAILED'
+                                OR p.correction_status = 'FAILED'
+                             THEN 1
+                            ELSE 0
+                        END
+                    ) AS failed_pages
+
+                FROM batches b
+
+                LEFT JOIN pages p
+                    ON p.batch_id = b.batch_id
+
+                {where}
+
+                GROUP BY
+                    b.batch_id,
+                    b.source_filename,
+                    b.source_type,
+                    b.status,
+                    b.created_utc,
+                    b.updated_utc,
+                    b.completed_utc,
+                    b.last_error_stage,
+                    b.last_error_type,
+                    b.last_error_message
+
+                ORDER BY
+                    b.created_utc DESC
+                """
+            ).fetchall()
+
+        batches = []
+
+        integer_fields = {
+            "page_count",
+            "yolo_complete",
+            "mask_ready",
+            "mask_in_progress",
+            "mask_authorised",
+            "correction_pending",
+            "correction_running",
+            "correction_complete",
+            "correction_ready",
+            "approved",
+            "failed_pages",
+        }
+
+        for row in rows:
+            item = dict(row)
+
+            for field in integer_fields:
+                item[field] = int(
+                    item.get(field) or 0
+                )
+
+            page_count = item["page_count"]
+
+            if item["failed_pages"] > 0:
+                progress_state = "ATTENTION_REQUIRED"
+
+            elif (
+                page_count > 0
+                and item["approved"] == page_count
+            ):
+                progress_state = "APPROVED"
+
+            elif item["correction_ready"] > 0:
+                progress_state = (
+                    "CORRECTION_REVIEW_READY"
+                )
+
+            elif item["correction_running"] > 0:
+                progress_state = (
+                    "CORRECTION_RUNNING"
+                )
+
+            elif item["mask_ready"] > 0:
+                progress_state = (
+                    "MASK_REVIEW_READY"
+                )
+
+            elif (
+                item["status"]
+                == "INGESTING"
+            ):
+                progress_state = "INGESTING"
+
+            elif (
+                item["yolo_complete"]
+                < page_count
+            ):
+                progress_state = (
+                    "PREPARING_MASKS"
+                )
+
+            else:
+                progress_state = item["status"]
+
+            item[
+                "progress_state"
+            ] = progress_state
+
+            batches.append(item)
+
+        return batches

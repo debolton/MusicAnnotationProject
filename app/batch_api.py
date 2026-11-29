@@ -308,6 +308,26 @@ def create_batch_router(
             require_single_page=False,
         )
 
+
+    @router.get(
+        "/api/batches"
+    )
+    def list_batches(
+        active_only: bool = True,
+    ):
+        batches = (
+            queue_store.list_batches(
+                active_only=active_only,
+            )
+        )
+
+        return {
+            "active_only": active_only,
+            "count": len(batches),
+            "batches": batches,
+        }
+
+
     @router.get(
         "/api/batch/{batch_id}"
     )
