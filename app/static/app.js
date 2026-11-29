@@ -1122,3 +1122,51 @@ $('download').hidden = true;
 $('download').removeAttribute(
     'href'
 );
+
+/* ============================================================
+   PRESENTATION ENHANCEMENTS
+   These listeners do not alter endpoint paths, payloads or response handling.
+   ============================================================ */
+(() => {
+    const fileInput = document.getElementById('file');
+    const fileName = document.getElementById('file-name');
+    const brush = document.getElementById('brush');
+    const brushValue = document.getElementById('brush-value');
+    const statusElement = document.getElementById('status');
+    const steps = document.querySelectorAll('.step');
+
+    if (fileInput && fileName) {
+        fileInput.addEventListener('change', () => {
+            const selected = fileInput.files && fileInput.files[0];
+            fileName.textContent = selected
+                ? `${selected.name} · ${(selected.size / 1048576).toFixed(2)} MB`
+                : 'PDF, PNG, JPG, TIFF or other supported image';
+        });
+    }
+
+    if (brush && brushValue) {
+        const updateBrush = () => { brushValue.value = brush.value; };
+        brush.addEventListener('input', updateBrush);
+        updateBrush();
+    }
+
+    const syncPresentation = () => {
+        if (statusElement) {
+            const busy = Boolean(statusElement.querySelector('.loader'));
+            statusElement.classList.toggle('is-busy', busy);
+        }
+        const review = document.getElementById('review');
+        const whole = document.getElementById('whole');
+        let active = 0;
+        if (review && !review.hidden) active = 1;
+        if (whole && !whole.hidden) active = 2;
+        if (document.getElementById('download') && !document.getElementById('download').hidden) active = 3;
+        steps.forEach((step, index) => step.classList.toggle('step--active', index === active));
+    };
+
+    if (statusElement) {
+        new MutationObserver(syncPresentation).observe(statusElement, { childList: true, subtree: true, characterData: true });
+    }
+    new MutationObserver(syncPresentation).observe(document.body, { attributes: true, subtree: true, attributeFilter: ['hidden'] });
+    syncPresentation();
+})();

@@ -1,116 +1,116 @@
 <!doctype html>
-<html>
-    <head>
-        <meta charset="utf-8">
-        <meta
-            name="viewport"
-            content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"
-        >
-        <title>Music Annotation Removal Tool (HF-04.7 Alpha)</title>
-        <link rel="stylesheet" href="/static/style.css">
-    </head>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <meta name="theme-color" content="#10233f">
+  <meta name="description" content="Music Annotation Removal Tool">
+  <title>Music Annotation Removal Tool (HF-04.7 Alpha)</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="site-header__inner">
+      <a class="brand" href="#top" aria-label="Music Library home">
+        <span class="brand__mark" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span>
+        </span>
+        <span class="brand__copy">
+          <strong>Music Library</strong>
+          <small>Annotation restoration</small>
+        </span>
+      </a>
+      <div class="header-badge">HF-04.7 ALPHA</div>
+    </div>
+  </header>
 
-    <body>
-        <main>
-            <h1>Music Annotation Removal Tool (HF-04.7 Alpha)</h1>
+  <main id="top">
+    <section class="hero-panel">
+      <div>
+        <p class="eyebrow">DIGITAL MUSIC LIBRARY</p>
+        <h1>Music Annotation Removal Tool</h1>
+        <p class="intro">Upload an annotated score, review the detected markings and approve the corrected page.</p>
+      </div>
+      <div class="hero-note">
+        <span class="hero-note__icon" aria-hidden="true">♪</span>
+        <div><strong>Supervised restoration</strong><span>Every mask and corrected page remains subject to human review.</span></div>
+      </div>
+    </section>
 
-            <p id="status">Upload an annotated page.</p>
+    <nav class="steps" aria-label="Workflow">
+      <div class="step step--active"><span>1</span><div><strong>Upload</strong><small>Select a page</small></div></div>
+      <div class="step"><span>2</span><div><strong>Review mask</strong><small>Add or erase</small></div></div>
+      <div class="step"><span>3</span><div><strong>Approve</strong><small>Review correction</small></div></div>
+      <div class="step"><span>4</span><div><strong>Package</strong><small>Download evidence</small></div></div>
+    </nav>
 
-            <section id="upload">
-                <input id="file" type="file" accept=".pdf,image/*">
-                <button id="generate">Generate draft mask</button>
-            </section>
+    <div id="status" class="status-banner" role="status" aria-live="polite">Upload an annotated page.</div>
 
-            <section id="review" hidden>
-                <h2>1. Review annotation mask</h2>
+    <section id="upload" class="panel upload-panel">
+      <div class="panel-heading">
+        <div class="panel-number">01</div>
+        <div><p class="eyebrow">START HERE</p><h2>Upload annotated page</h2><p>Select an image or PDF containing the player annotations to remove.</p></div>
+      </div>
+      <div class="upload-box">
+        <label class="file-picker" for="file">
+          <span class="file-picker__icon" aria-hidden="true">⇧</span>
+          <span><strong>Choose a score page</strong><small id="file-name">PDF, PNG, JPG, TIFF or other supported image</small></span>
+        </label>
+        <input id="file" class="native-file" type="file" accept=".pdf,image/*">
+        <button id="generate" class="button button--primary">Generate draft mask <span aria-hidden="true">→</span></button>
+      </div>
+    </section>
 
-                <p>
-                    Areas highlighted red will be considered for cleanup.
-                    Use the tools below to add or erase red areas.
-                </p>
+    <section id="review" class="panel" hidden>
+      <div class="panel-heading">
+        <div class="panel-number">02</div>
+        <div><p class="eyebrow">MASK REVIEW</p><h2>Review annotation mask</h2><p>Red areas will be considered for cleanup. Add missed annotation or erase incorrectly selected notation.</p></div>
+      </div>
+      <div class="workspace-shell">
+        <div class="toolbar" aria-label="Mask tools">
+          <div class="tool-group tool-group--modes">
+            <button data-mode="pan" class="active" title="Pan around the score">PAN</button>
+            <button data-mode="add" title="Add to the annotation mask">ADD</button>
+            <button data-mode="erase" title="Remove from the annotation mask">ERASE</button>
+          </div>
+          <div class="tool-divider"></div>
+          <button id="undo">UNDO</button>
+          <label class="brush-control">Brush <input id="brush" type="range" min="3" max="60" value="14"><output id="brush-value">14</output></label>
+          <div class="tool-divider"></div>
+          <button id="fit">FIT</button>
+          <button id="zin" aria-label="Zoom in">＋</button>
+          <button id="zout" aria-label="Zoom out">−</button>
+        </div>
+        <div id="viewport"><div id="stage"><img id="page" alt="Uploaded annotated page"><img id="mask" alt="Annotation mask overlay"><canvas id="draw"></canvas></div></div>
+      </div>
+      <div class="panel-footer"><p>The authorised mask is the boundary of permissible correction.</p><button id="authorise" class="button button--primary">Authorise mask + run cleanup <span aria-hidden="true">→</span></button></div>
+    </section>
 
-                <div class="toolbar">
-                    <button data-mode="pan" class="active">PAN</button>
-                    <button data-mode="add">ADD</button>
-                    <button data-mode="erase">ERASE</button>
-                    <button id="undo">UNDO</button>
+    <section id="whole" class="panel" hidden>
+      <div class="panel-heading">
+        <div class="panel-number">03</div>
+        <div><p class="eyebrow">PAGE REVIEW</p><h2>Whole-page result</h2><p>Compare the original and corrected pages before recording a decision.</p></div>
+      </div>
+      <div class="pair">
+        <article class="image-card"><header><span class="comparison-tag">BEFORE</span><h3>Original annotated</h3></header><div class="image-frame"><img id="original" alt="Original annotated page"></div></article>
+        <article class="image-card image-card--corrected"><header><span class="comparison-tag comparison-tag--after">AFTER</span><h3>A5-N88 corrected (Alpha)</h3></header><div class="image-frame"><img id="corrected" alt="Corrected page"></div></article>
+      </div>
+      <details class="diagnostics"><summary>Technical diagnostics</summary><div id="diaglinks"></div></details>
+      <label class="note-label" for="note">Review note <span>Optional</span></label>
+      <textarea id="note" placeholder="Add a page-level review note"></textarea>
+      <div class="actions decision-actions">
+        <button data-decision="approved" class="button button--approve">Approve A5-N88 page</button>
+        <button data-decision="return_to_mask" class="button">Return to mask review</button>
+        <button data-decision="flag_failure" class="button button--danger">Flag correction failure</button>
+      </div>
+      <div class="package-panel">
+        <div><strong>Evidence package</strong><span>Package the approved mask, corrected page and audit evidence.</span></div>
+        <div class="package-actions"><button id="package" class="button button--primary">Package evidence</button><a id="download" class="button button--download" hidden>Download ZIP</a></div>
+      </div>
+    </section>
+  </main>
 
-                    <label>
-                        Brush
-                        <input
-                            id="brush"
-                            type="range"
-                            min="3"
-                            max="60"
-                            value="14"
-                        >
-                    </label>
-
-                    <button id="fit">FIT</button>
-                    <button id="zin">+</button>
-                    <button id="zout">−</button>
-                </div>
-
-                <div id="viewport">
-                    <div id="stage">
-                        <img id="page">
-                        <img id="mask">
-                        <canvas id="draw"></canvas>
-                    </div>
-                </div>
-
-                <button id="authorise">
-                    AUTHORISE MASK + RUN CLEANUP
-                </button>
-            </section>
-
-            <section id="whole" hidden>
-                <h2>2. Whole-page result</h2>
-
-                <div class="pair">
-                    <div>
-                        <h3>ORIGINAL ANNOTATED</h3>
-                        <img id="original">
-                    </div>
-
-                    <div>
-                        <h3>A5-N88 CORRECTED (ALPHA)</h3>
-                        <img id="corrected">
-                    </div>
-                </div>
-
-                <details>
-                    <summary>Diagnostics</summary>
-                    <div id="diaglinks"></div>
-                </details>
-
-                <textarea
-                    id="note"
-                    placeholder="Optional page-level review note"
-                ></textarea>
-
-                <div class="actions">
-                    <button data-decision="approved">
-                        APPROVE A5-N88 PAGE
-                    </button>
-
-                    <button data-decision="return_to_mask">
-                        RETURN TO MASK REVIEW
-                    </button>
-
-                    <button data-decision="flag_failure">
-                        FLAG CORRECTION FAILURE
-                    </button>
-                </div>
-
-                <button id="package">PACKAGE EVIDENCE</button>
-
-                <a id="download" hidden>
-                    DOWNLOAD ZIP
-                </a>
-            </section>
-        </main>
-
-        <script src="/static/app.js"></script>
-    </body>
+  <footer class="site-footer"><span>Music Library</span><span>Human-supervised digital restoration</span></footer>
+  <script src="/static/app.js"></script>
+</body>
 </html>
