@@ -4,6 +4,7 @@ from pathlib import Path
 import csv
 import hashlib
 import json
+import os
 import platform
 import re
 from importlib import metadata
@@ -19,13 +20,13 @@ from app.commissioning_evidence import write_commissioning_evidence
 ROOT = Path(__file__).resolve().parent
 
 APP_VERSION = "4.8.0"
-HF_VERSION = "HF-04.7.0"
+HF_VERSION = "HF-04.8.0"
 
-A5_BUNDLE = ROOT / "frozen" / "a5_v1"
+A5_BUNDLE = ROOT / "frozen" / "a5_notebook88"
 STARTUP_EVIDENCE = ROOT / "startup_evidence"
 
 A1_POLICY_ID = "NOTEBOOK87_A1_FROM_FROZEN_V8_9"
-A5_POLICY_ID = "A5-v1-print-p0980-margin0960-run2"
+A5_POLICY_ID = "A5 Notebook 88-print-p0980-margin0960-run2"
 
 IGNORE_NAMES = {".DS_Store", "Thumbs.db"}
 
@@ -79,6 +80,49 @@ RECORDED_PACKAGES = [
 ]
 
 SHA256_PATTERN = re.compile(r"^[0-9a-fA-F]{64}$")
+
+# ---------------------------------------------------------------------------
+# HF persistent-storage visibility
+# ---------------------------------------------------------------------------
+HF_STORAGE_PATH_ENV = "HF_STORAGE_PATH"
+HF_STORAGE_FALLBACKS = (
+    Path("/data"),
+    Path("/persistent-storage"),
+)
+
+def validate_hf_storage_visibility() -> dict:
+    """Fail closed unless the runtime can see the configured HF storage mount.
+
+    Prefer HF_STORAGE_PATH when configured by deployment. If it is not set,
+    accept the first existing conventional persistent-storage mount. The check
+    is deliberately read-only: startup proves visibility without mutating the
+    bucket.
+    """
+    configured = os.environ.get(HF_STORAGE_PATH_ENV, "").strip()
+    candidates = [Path(configured).expanduser()] if configured else list(HF_STORAGE_FALLBACKS)
+    storage_path = next((p for p in candidates if p.exists()), None)
+    if storage_path is None:
+        searched = ", ".join(str(p) for p in candidates)
+        raise RuntimeError(
+            "HF storage bucket is not visible to the runtime. "
+            f"Set {HF_STORAGE_PATH_ENV} to the mounted bucket path or mount "
+            f"persistent storage at a recognised path. Checked: {searched}"
+        )
+    if not storage_path.is_dir():
+        raise RuntimeError(f"HF storage path is not a directory: {storage_path}")
+    try:
+        # Force a directory read so an inaccessible mount does not count as visible.
+        next(storage_path.iterdir(), None)
+    except OSError as exc:
+        raise RuntimeError(
+            f"HF storage bucket is mounted but cannot be read: {storage_path}: {exc}"
+        ) from exc
+    return {
+        "visible": True,
+        "path": str(storage_path.resolve()),
+        "configured_via": HF_STORAGE_PATH_ENV if configured else "fallback_mount",
+        "read_test_passed": True,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -160,12 +204,12 @@ def assert_float_equal(field: str, actual: Any, expected: float) -> None:
 
 def validate_a5_policy(policy: dict) -> None:
     if not isinstance(policy, dict):
-        raise RuntimeError("Frozen A5-v1 policy must be a dictionary")
+        raise RuntimeError("Frozen A5 Notebook 88 policy must be a dictionary")
 
     missing = sorted(set(EXPECTED_A5_POLICY) - set(policy))
     if missing:
         raise RuntimeError(
-            f"Frozen A5-v1 policy is missing fields: {missing}"
+            f"Frozen A5 Notebook 88 policy is missing fields: {missing}"
         )
 
     for key, expected in EXPECTED_A5_POLICY.items():
@@ -638,6 +682,7 @@ def validate_v78_equivalence(result: Any) -> None:
 # ---------------------------------------------------------------------------
 
 def gate():
+    hf_storage = validate_hf_storage_visibility()
     missing = [
         name
         for name in REQUIRED_A5_BUNDLE_FILES
@@ -740,6 +785,8 @@ def gate():
             a5_replay.get("decision_replay_tested", False)
         ),
         "candidate_bundle_loadable": True,
+        "hf_storage_visible": True,
+        "hf_storage": hf_storage,
         "app_version": APP_VERSION,
         "hf_version": HF_VERSION,
         "policy_id": A5_POLICY_ID,
@@ -781,6 +828,7 @@ def gate():
         gate_record,
         package_versions,
         verified_artifacts,
+        hf_storage,
     )
 
 
@@ -798,6 +846,7 @@ def gate():
     STARTUP_GATE_RECORD,
     PACKAGE_VERSIONS,
     VERIFIED_A5_ARTIFACTS,
+    HF_STORAGE_STATUS,
 ) = gate()
 
 
@@ -825,17 +874,17 @@ if not isinstance(STARTUP_VERDICT, dict):
     )
 if STARTUP_VERDICT.get("passed") is not True:
     raise RuntimeError(
-        "HF-04.5.1 commissioning evidence did not return a passing "
+        "HF-04.8.0 commissioning evidence did not return a passing "
         "integrity verdict: "
         f"{json.dumps(STARTUP_VERDICT, default=str)}"
     )
 if STARTUP_VERDICT.get("integrity_gate_passed") is not True:
     raise RuntimeError(
-        "HF-04.5.1 commissioning evidence did not confirm the integrity gate"
+        "HF-04.8.0 commissioning evidence did not confirm the integrity gate"
     )
 if STARTUP_VERDICT.get("runtime_replay_passed") is not True:
     raise RuntimeError(
-        "HF-04.5.1 commissioning evidence did not confirm runtime replay"
+        "HF-04.8.0 commissioning evidence did not confirm runtime replay"
     )
 
 print(
@@ -855,6 +904,8 @@ if __name__ == "__main__":
                 "startup_integrity_gate_passed": True,
                 "runtime_replay_passed": True,
                 "candidate_bundle_loadable": True,
+                "hf_storage_visible": True,
+                "hf_storage": HF_STORAGE_STATUS,
                 "independent_test_candidate_ready": bool(
                     POLICY["status"]
                     == "FROZEN_CANDIDATE_FOR_INDEPENDENT_TEST"
