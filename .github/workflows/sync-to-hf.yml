@@ -1,9 +1,9 @@
-name: Sync to Hugging Face alpha
+name: Sync to Hugging Face beta
 
 on:
   push:
     branches:
-      - main
+      - v1-HF-04.8.0-beta02
 
 
 jobs:
@@ -16,6 +16,6 @@ jobs:
       - uses: huggingface/hub-sync@v0.3.0
         with:
           github_repo_id: ${{ github.repository }}
-          huggingface_repo_id: debolton/MusicAnnotationProject-alpha
+          huggingface_repo_id: debolton/MusicAnnotationProject
           hf_token: ${{ secrets.HF_TOKEN }}
-          github_branch: main
+          github_branch: v1-HF-04.8.0-beta02
