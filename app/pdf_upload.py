@@ -3,7 +3,7 @@ from __future__ import annotations
 import io
 from collections.abc import Iterator
 
-import fitz
+import pymupdf
 from fastapi import HTTPException
 from PIL import Image
 
@@ -14,7 +14,7 @@ PDF_RENDER_ZOOM = 2.0
 
 def _open_pdf(
     raw: bytes,
-) -> fitz.Document:
+) -> pymupdf.Document:
     """
     Open and validate an uploaded PDF.
 
@@ -27,7 +27,7 @@ def _open_pdf(
         )
 
     try:
-        document = fitz.open(
+        document = pymupdf.open(
             stream=raw,
             filetype="pdf",
         )
@@ -77,7 +77,7 @@ def pdf_page_count(
 
 
 def _render_page(
-    document: fitz.Document,
+    document: pymupdf.Document,
     page_number: int,
 ) -> Image.Image:
     """
@@ -102,7 +102,7 @@ def _render_page(
             page_number - 1
         )
 
-        matrix = fitz.Matrix(
+        matrix = pymupdf.Matrix(
             PDF_RENDER_ZOOM,
             PDF_RENDER_ZOOM,
         )

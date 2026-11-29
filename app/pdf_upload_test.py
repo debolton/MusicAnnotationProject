@@ -1,6 +1,6 @@
 import io
 
-import fitz
+import pymupdf
 from fastapi import HTTPException
 
 
@@ -10,7 +10,7 @@ PDF_RENDER_ZOOM = 2.0
 
 def pdf_page_to_image(raw: bytes, page_number: int):
     try:
-        document = fitz.open(stream=raw, filetype="pdf")
+        document = pymupdf.open(stream=raw, filetype="pdf")
     except Exception as exc:
         raise HTTPException(
             status_code=400,
@@ -33,7 +33,7 @@ def pdf_page_to_image(raw: bytes, page_number: int):
             )
 
         page = document.load_page(page_number - 1)
-        matrix = fitz.Matrix(PDF_RENDER_ZOOM, PDF_RENDER_ZOOM)
+        matrix = pymupdf.Matrix(PDF_RENDER_ZOOM, PDF_RENDER_ZOOM)
         pixmap = page.get_pixmap(matrix=matrix, alpha=False)
         from PIL import Image
         return Image.open(io.BytesIO(pixmap.tobytes("png"))).convert("RGB")
