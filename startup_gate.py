@@ -26,7 +26,7 @@ A5_BUNDLE = ROOT / "frozen" / "a5_notebook88"
 STARTUP_EVIDENCE = ROOT / "startup_evidence"
 
 A1_POLICY_ID = "NOTEBOOK87_A1_FROM_FROZEN_V8_9"
-A5_POLICY_ID = "A5 Notebook 88-print-p0980-margin0960-run2"
+A5_POLICY_ID = "A5-v1-print-p0980-margin0960-run2"
 
 IGNORE_NAMES = {".DS_Store", "Thumbs.db"}
 
@@ -82,48 +82,123 @@ RECORDED_PACKAGES = [
 SHA256_PATTERN = re.compile(r"^[0-9a-fA-F]{64}$")
 
 # ---------------------------------------------------------------------------
-# HF persistent-storage visibility
+# Hugging Face Storage Bucket visibility via the S3-compatible gateway
 # ---------------------------------------------------------------------------
-HF_STORAGE_PATH_ENV = "HF_STORAGE_PATH"
-HF_STORAGE_FALLBACKS = (
-    Path("/data"),
-    Path("/persistent-storage"),
-)
+HF_S3_NAMESPACE_ENV = "debolton"
+HF_S3_BUCKET_ENV = "MusicAnnotationProject-storage"
+HF_S3_ENDPOINT_ENV = "HF_S3_ENDPOINT_URL"
+HF_S3_REGION = "us-east-1"
+
+
+def _required_environment(name: str) -> str:
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise RuntimeError(f"Required environment variable is not set: {name}")
+    return value
+
 
 def validate_hf_storage_visibility() -> dict:
-    """Fail closed unless the runtime can see the configured HF storage mount.
+    """Verify read-only access to the configured Hugging Face Storage Bucket.
 
-    Prefer HF_STORAGE_PATH when configured by deployment. If it is not set,
-    accept the first existing conventional persistent-storage mount. The check
-    is deliberately read-only: startup proves visibility without mutating the
-    bucket.
+    The check uses Hugging Face's S3-compatible gateway and ListObjectsV2.
+    It does not create, overwrite or delete an object.
+
+    Required environment:
+      HF_S3_NAMESPACE       Hugging Face user or organisation namespace
+      HF_S3_BUCKET          bare bucket name, without namespace or s3://
+      AWS_ACCESS_KEY_ID     generated HF S3 access key, normally HFAK...
+      AWS_SECRET_ACCESS_KEY generated HF S3 secret
+
+    Optional environment:
+      HF_S3_ENDPOINT_URL    explicit endpoint override; otherwise
+                            https://<namespace>.s3.hf.co
     """
-    configured = os.environ.get(HF_STORAGE_PATH_ENV, "").strip()
-    candidates = [Path(configured).expanduser()] if configured else list(HF_STORAGE_FALLBACKS)
-    storage_path = next((p for p in candidates if p.exists()), None)
-    if storage_path is None:
-        searched = ", ".join(str(p) for p in candidates)
+    namespace = _required_environment(HF_S3_NAMESPACE_ENV)
+    bucket = _required_environment(HF_S3_BUCKET_ENV)
+    access_key = _required_environment("AWS_ACCESS_KEY_ID")
+    secret_key = _required_environment("AWS_SECRET_ACCESS_KEY")
+
+    if "/" in bucket or bucket.startswith("s3:"):
         raise RuntimeError(
-            "HF storage bucket is not visible to the runtime. "
-            f"Set {HF_STORAGE_PATH_ENV} to the mounted bucket path or mount "
-            f"persistent storage at a recognised path. Checked: {searched}"
+            f"{HF_S3_BUCKET_ENV} must be the bare bucket name, not a path or "
+            "namespace/bucket value"
         )
-    if not storage_path.is_dir():
-        raise RuntimeError(f"HF storage path is not a directory: {storage_path}")
-    try:
-        # Force a directory read so an inaccessible mount does not count as visible.
-        next(storage_path.iterdir(), None)
-    except OSError as exc:
+    if not access_key.startswith("HFAK"):
         raise RuntimeError(
-            f"HF storage bucket is mounted but cannot be read: {storage_path}: {exc}"
+            "AWS_ACCESS_KEY_ID does not look like a Hugging Face-generated "
+            "S3 access key (expected HFAK prefix)"
+        )
+
+    endpoint = os.environ.get(HF_S3_ENDPOINT_ENV, "").strip()
+    if not endpoint:
+        endpoint = f"https://{namespace}.s3.hf.co"
+    endpoint = endpoint.rstrip("/")
+
+    try:
+        import boto3
+        from botocore.config import Config
+        from botocore.exceptions import BotoCoreError, ClientError
+    except ImportError as exc:
+        raise RuntimeError(
+            "Hugging Face S3 startup validation requires boto3 and botocore"
         ) from exc
+
+    client = boto3.client(
+        "s3",
+        endpoint_url=endpoint,
+        aws_access_key_id=access_key,
+        aws_secret_access_key=secret_key,
+        config=Config(
+            region_name=HF_S3_REGION,
+            s3={"addressing_style": "path"},
+            request_checksum_calculation="when_required",
+            response_checksum_validation="when_required",
+            retries={"max_attempts": 3, "mode": "standard"},
+            connect_timeout=10,
+            read_timeout=20,
+        ),
+    )
+
+    try:
+        response = client.list_objects_v2(Bucket=bucket, MaxKeys=1)
+    except ClientError as exc:
+        error = exc.response.get("Error", {})
+        code = str(error.get("Code", "ClientError"))
+        message = str(error.get("Message", exc))
+        raise RuntimeError(
+            "Hugging Face Storage Bucket is not readable through the S3 "
+            f"gateway: bucket={bucket!r}, endpoint={endpoint!r}, "
+            f"error={code}: {message}"
+        ) from exc
+    except BotoCoreError as exc:
+        raise RuntimeError(
+            "Unable to contact the Hugging Face S3 gateway: "
+            f"endpoint={endpoint!r}, error={exc}"
+        ) from exc
+
+    # ListObjectsV2 returns KeyCount even for an empty bucket. Reaching this
+    # point proves that the gateway authenticated the request and the bucket
+    # was visible with list permission.
+    key_count = response.get("KeyCount")
+    if isinstance(key_count, bool) or not isinstance(key_count, int):
+        raise RuntimeError(
+            "Hugging Face S3 gateway returned an invalid ListObjectsV2 response"
+        )
+
     return {
         "visible": True,
-        "path": str(storage_path.resolve()),
-        "configured_via": HF_STORAGE_PATH_ENV if configured else "fallback_mount",
-        "read_test_passed": True,
+        "access_method": "hf_s3_compatible_api",
+        "endpoint": endpoint,
+        "namespace": namespace,
+        "bucket": bucket,
+        "region": HF_S3_REGION,
+        "addressing_style": "path",
+        "operation": "ListObjectsV2",
+        "list_objects_v2_passed": True,
+        "key_count_returned": key_count,
+        "bucket_has_objects": key_count > 0,
+        "read_only_check": True,
     }
-
 
 # ---------------------------------------------------------------------------
 # General helpers
@@ -204,12 +279,12 @@ def assert_float_equal(field: str, actual: Any, expected: float) -> None:
 
 def validate_a5_policy(policy: dict) -> None:
     if not isinstance(policy, dict):
-        raise RuntimeError("Frozen A5 Notebook 88 policy must be a dictionary")
+        raise RuntimeError("Frozen A5 policy must be a dictionary")
 
     missing = sorted(set(EXPECTED_A5_POLICY) - set(policy))
     if missing:
         raise RuntimeError(
-            f"Frozen A5 Notebook 88 policy is missing fields: {missing}"
+            f"Frozen A5 policy is missing fields: {missing}"
         )
 
     for key, expected in EXPECTED_A5_POLICY.items():
@@ -874,17 +949,17 @@ if not isinstance(STARTUP_VERDICT, dict):
     )
 if STARTUP_VERDICT.get("passed") is not True:
     raise RuntimeError(
-        "HF-04.8.0 commissioning evidence did not return a passing "
+        "HF-04.8.1 commissioning evidence did not return a passing "
         "integrity verdict: "
         f"{json.dumps(STARTUP_VERDICT, default=str)}"
     )
 if STARTUP_VERDICT.get("integrity_gate_passed") is not True:
     raise RuntimeError(
-        "HF-04.8.0 commissioning evidence did not confirm the integrity gate"
+        "HF-04.8.1 commissioning evidence did not confirm the integrity gate"
     )
 if STARTUP_VERDICT.get("runtime_replay_passed") is not True:
     raise RuntimeError(
-        "HF-04.8.0 commissioning evidence did not confirm runtime replay"
+        "HF-04.8.1 commissioning evidence did not confirm runtime replay"
     )
 
 print(
