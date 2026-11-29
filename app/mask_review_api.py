@@ -270,6 +270,26 @@ def create_mask_review_router(queue_store):
             "session_id": sid,
             "authoritative_revision": revision,
             "correction_status": "PENDING",
+
+            "status_url": (
+                f"/api/session/{sid}/status"
+            ),
+
+            "corrected_url": (
+                f"/api/session/{sid}/result"
+            ),
+
+            "a5_n88_url": (
+                f"/api/session/{sid}/a5-n88"
+            ),
+
+            "original_url": (
+                f"/api/session/{sid}/image"
+            ),
+
+            "decision_overlay_url": (
+                f"/api/session/{sid}/diagnostic/decisions"
+            ),
         }
 
     @router.post("/api/session/{sid}/authorise")
@@ -338,3 +358,100 @@ def create_mask_review_router(queue_store):
         }
 
     return router
+
+
+    @router.get(
+        "/api/session/{sid}/status"
+    )
+    def session_status(
+        sid: str,
+    ):
+        try:
+            page = queue_store.get_page(
+                sid
+            )
+
+        except KeyError as exc:
+            raise HTTPException(
+                status_code=404,
+                detail=(
+                    "Unknown session: "
+                    f"{sid}"
+                ),
+            ) from exc
+
+        return {
+            "session_id": sid,
+
+            "batch_id": (
+                page["batch_id"]
+            ),
+
+            "page_index": (
+                page["page_index"]
+            ),
+
+            "yolo_status": (
+                page["yolo_status"]
+            ),
+
+            "mask_review_status": (
+                page["mask_review_status"]
+            ),
+
+            "authoritative_revision": (
+                page[
+                    "authoritative_revision"
+                ]
+            ),
+
+            "correction_status": (
+                page["correction_status"]
+            ),
+
+            "correction_review_status": (
+                page[
+                    "correction_review_status"
+                ]
+            ),
+
+            "last_error_stage": (
+                page["last_error_stage"]
+            ),
+
+            "last_error_type": (
+                page["last_error_type"]
+            ),
+
+            "last_error_message": (
+                page[
+                    "last_error_message"
+                ]
+            ),
+
+            "corrected_url": (
+                f"/api/session/{sid}/result"
+                if page["correction_status"]
+                == "SUCCEEDED"
+                else None
+            ),
+
+            "a5_n88_url": (
+                f"/api/session/{sid}/a5-n88"
+                if page["correction_status"]
+                == "SUCCEEDED"
+                else None
+            ),
+
+            "original_url": (
+                f"/api/session/{sid}/image"
+            ),
+
+            "decision_overlay_url": (
+                f"/api/session/{sid}"
+                "/diagnostic/decisions"
+                if page["correction_status"]
+                == "SUCCEEDED"
+                else None
+            ),
+        }

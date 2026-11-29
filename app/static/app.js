@@ -7,6 +7,7 @@ let drawing = false;
 let pts = [];
 let panning = false;
 let last = null;
+let correctionPollController = null;
 
 const page = $('page');
 const mask = $('mask');
@@ -112,7 +113,6 @@ function fit() {
     );
 
     applyZoom();
-
     vp.scrollTo(0, 0);
 }
 
@@ -154,9 +154,7 @@ async function readResponse(response) {
     const contentType =
         response.headers.get('content-type') || '';
 
-    if (
-        contentType.includes('application/json')
-    ) {
+    if (contentType.includes('application/json')) {
         return await response.json();
     }
 
@@ -190,6 +188,53 @@ function cacheBust(url) {
 }
 
 
+function sleep(milliseconds, signal) {
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(
+            resolve,
+            milliseconds
+        );
+
+        if (!signal) {
+            return;
+        }
+
+        if (signal.aborted) {
+            clearTimeout(timer);
+            reject(
+                new DOMException(
+                    'Correction polling was cancelled.',
+                    'AbortError'
+                )
+            );
+            return;
+        }
+
+        signal.addEventListener(
+            'abort',
+            () => {
+                clearTimeout(timer);
+                reject(
+                    new DOMException(
+                        'Correction polling was cancelled.',
+                        'AbortError'
+                    )
+                );
+            },
+            { once: true }
+        );
+    });
+}
+
+
+function cancelCorrectionPolling() {
+    if (correctionPollController) {
+        correctionPollController.abort();
+        correctionPollController = null;
+    }
+}
+
+
 /* ============================================================
    SESSION CREATION / YOLO
    ============================================================ */
@@ -201,6 +246,8 @@ $('generate').onclick = async () => {
         status('Select a page first.');
         return;
     }
+
+    cancelCorrectionPolling();
 
     const formData = new FormData();
     formData.append('file', file);
@@ -220,9 +267,7 @@ $('generate').onclick = async () => {
             }
         );
 
-        const data = await readResponse(
-            response
-        );
+        const data = await readResponse(response);
 
         if (!response.ok) {
             status(
@@ -249,6 +294,16 @@ $('generate').onclick = async () => {
 
         sid = data.session_id;
 
+        clearActionState($('authorise'));
+        clearActionState($('package'));
+        $('download').classList.remove('completed');
+        $('download').hidden = true;
+        $('download').removeAttribute('href');
+
+        document
+            .querySelectorAll('[data-decision]')
+            .forEach(clearActionState);
+
         page.onload = () => {
             cv.width = page.naturalWidth;
             cv.height = page.naturalHeight;
@@ -262,18 +317,10 @@ $('generate').onclick = async () => {
             fit();
         };
 
-        page.src = cacheBust(
-            data.image_url
-        );
+        page.src = cacheBust(data.image_url);
+        mask.src = cacheBust(data.overlay_url);
 
-        mask.src = cacheBust(
-            data.overlay_url
-        );
-
-        markCompleted(
-            $('generate')
-        );
-
+        markCompleted($('generate'));
         showStage('review');
 
         status(
@@ -298,9 +345,7 @@ document
     .forEach(
         button => {
             button.onclick = () =>
-                setMode(
-                    button.dataset.mode
-                );
+                setMode(button.dataset.mode);
         }
     );
 
@@ -329,8 +374,7 @@ $('zout').onclick = () => {
 
 
 function point(event) {
-    const rect =
-        cv.getBoundingClientRect();
+    const rect = cv.getBoundingClientRect();
 
     return [
         (
@@ -349,9 +393,7 @@ function point(event) {
 cv.onpointerdown = event => {
     event.preventDefault();
 
-    cv.setPointerCapture(
-        event.pointerId
-    );
+    cv.setPointerCapture(event.pointerId);
 
     if (mode === 'pan') {
         panning = true;
@@ -361,6 +403,11 @@ cv.onpointerdown = event => {
             event.clientY
         ];
 
+        return;
+    }
+
+    if (!sid) {
+        status('Create a session before editing the mask.');
         return;
     }
 
@@ -389,9 +436,7 @@ cv.onpointermove = event => {
         return;
     }
 
-    pts.push(
-        point(event)
-    );
+    pts.push(point(event));
 
     ctx.clearRect(
         0,
@@ -405,11 +450,8 @@ cv.onpointermove = event => {
             ? '#06f'
             : '#0c5';
 
-    ctx.lineWidth =
-        +$('brush').value;
-
+    ctx.lineWidth = +$('brush').value;
     ctx.lineCap = 'round';
-
     ctx.beginPath();
 
     pts.forEach(
@@ -457,9 +499,7 @@ cv.onpointerup = async () => {
             }
         );
 
-        const data = await readResponse(
-            response
-        );
+        const data = await readResponse(response);
 
         ctx.clearRect(
             0,
@@ -487,9 +527,7 @@ cv.onpointerup = async () => {
             return;
         }
 
-        mask.src = cacheBust(
-            data.overlay_url
-        );
+        mask.src = cacheBust(data.overlay_url);
 
         status(
             `Mask revision ${data.revision} saved.`
@@ -511,11 +549,30 @@ cv.onpointerup = async () => {
 };
 
 
+cv.onpointercancel = () => {
+    drawing = false;
+    panning = false;
+    pts = [];
+
+    ctx.clearRect(
+        0,
+        0,
+        cv.width,
+        cv.height
+    );
+};
+
+
 /* ============================================================
    UNDO
    ============================================================ */
 
 $('undo').onclick = async () => {
+    if (!sid) {
+        status('Create a session before using undo.');
+        return;
+    }
+
     try {
         const response = await fetch(
             `/api/session/${sid}/undo`,
@@ -524,9 +581,7 @@ $('undo').onclick = async () => {
             }
         );
 
-        const data = await readResponse(
-            response
-        );
+        const data = await readResponse(response);
 
         if (!response.ok) {
             status(
@@ -547,9 +602,7 @@ $('undo').onclick = async () => {
             return;
         }
 
-        mask.src = cacheBust(
-            data.overlay_url
-        );
+        mask.src = cacheBust(data.overlay_url);
 
         status(
             `Returned to mask revision ${data.revision}.`
@@ -565,175 +618,304 @@ $('undo').onclick = async () => {
 
 
 /* ============================================================
-   AUTHORISE MASK / RUN NOTEBOOK 87 A1 + A5-N88
+   ASYNCHRONOUS CORRECTION STATUS
+   ============================================================ */
+
+async function waitForCorrection(
+    statusUrl,
+    options = {}
+) {
+    const pollMilliseconds =
+        options.pollMilliseconds ?? 500;
+
+    const maximumPolls =
+        options.maximumPolls ?? 1200;
+
+    const signal = options.signal;
+
+    for (
+        let attempt = 1;
+        attempt <= maximumPolls;
+        attempt += 1
+    ) {
+        if (signal?.aborted) {
+            throw new DOMException(
+                'Correction polling was cancelled.',
+                'AbortError'
+            );
+        }
+
+        const response = await fetch(
+            cacheBust(statusUrl),
+            {
+                method: 'GET',
+                cache: 'no-store',
+                signal: signal
+            }
+        );
+
+        const data = await readResponse(response);
+
+        if (!response.ok) {
+            throw new Error(
+                'Correction status request failed: ' +
+                describeError(
+                    data,
+                    `HTTP ${response.status}`
+                )
+            );
+        }
+
+        const correctionStatus =
+            data.correction_status;
+
+        if (correctionStatus === 'SUCCEEDED') {
+            if (
+                !data.original_url ||
+                !data.corrected_url ||
+                !data.a5_n88_url
+            ) {
+                throw new Error(
+                    'Correction completed, but the server ' +
+                    'returned incomplete A5-N88 result URLs.'
+                );
+            }
+
+            return data;
+        }
+
+        if (correctionStatus === 'FAILED') {
+            const stageName =
+                data.last_error_stage ||
+                'CORRECTION';
+
+            const errorType =
+                data.last_error_type ||
+                'CorrectionError';
+
+            const message =
+                data.last_error_message ||
+                'Background correction failed.';
+
+            throw new Error(
+                `${stageName}: ${errorType}: ${message}`
+            );
+        }
+
+        if (
+            correctionStatus !== 'PENDING' &&
+            correctionStatus !== 'RUNNING'
+        ) {
+            throw new Error(
+                'Server returned an unexpected ' +
+                `correction status: ${correctionStatus}`
+            );
+        }
+
+        status(
+            correctionStatus === 'RUNNING'
+                ? (
+                    'Running Notebook 87 A1 and ' +
+                    'A5-N88 cleanup...' +
+                    '<div class="loader"></div>'
+                )
+                : (
+                    'A5-N88 correction is queued...' +
+                    '<div class="loader"></div>'
+                ),
+            { html: true }
+        );
+
+        await sleep(
+            pollMilliseconds,
+            signal
+        );
+    }
+
+    throw new Error(
+        'Correction status polling limit was reached.'
+    );
+}
+
+
+function showCorrectionResult(data) {
+    markCompleted($('authorise'));
+    showStage('whole');
+
+    $('original').src =
+        cacheBust(data.original_url);
+
+    $('corrected').src =
+        cacheBust(data.corrected_url);
+
+    const diagnostics = [
+        [
+            'a1',
+            'Notebook 87 A1 corrected'
+        ],
+        [
+            'a5_n88',
+            'A5-N88 corrected'
+        ],
+        [
+            'operational',
+            'Operational corrected'
+        ],
+        [
+            'decisions',
+            'A5-N88 decision overlay'
+        ]
+    ];
+
+    $('diaglinks').innerHTML =
+        diagnostics
+            .map(
+                ([key, label]) =>
+                    `<a target="_blank" ` +
+                    `rel="noopener" ` +
+                    `href="/api/session/${sid}` +
+                    `/diagnostic/${key}">` +
+                    `${label}</a>`
+            )
+            .join(' · ');
+
+    const d = data.diagnostics || {};
+
+    const prepared =
+        d.prepared_mask_pixels ?? '?';
+
+    const ambiguous =
+        d.ambiguous_pixels ?? '?';
+
+    const eligible =
+        d.a5_n88_eligible_pixels ?? '?';
+
+    const clean =
+        d.a5_n88_clean_pixels ?? '?';
+
+    const changed =
+        d.a5_n88_changed_from_a1 ?? '?';
+
+    const drift =
+        d.outside_mask_drift ?? '?';
+
+    const regression =
+        d.non_clean_a1_regression ?? '?';
+
+    const operationalStage =
+        data.operational_stage ||
+        'A5_N88';
+
+    status(
+        `A5-N88 complete. ` +
+        `Operational stage ${operationalStage}; ` +
+        `prepared mask ${prepared} px; ` +
+        `V7.8 ambiguous ${ambiguous} px; ` +
+        `A5-N88 eligible ${eligible} px; ` +
+        `CLEAN ${clean} px; ` +
+        `changed from A1 ${changed} px; ` +
+        `outside-mask drift ${drift} px; ` +
+        `non-CLEAN A1 regression ${regression} px.`
+    );
+
+    $('whole').scrollIntoView({
+        behavior: 'smooth'
+    });
+}
+
+
+/* ============================================================
+   AUTHORISE MASK / QUEUE NOTEBOOK 87 A1 + A5-N88
    ============================================================ */
 
 $('authorise').onclick = async () => {
-    clearActionState(
-        $('authorise')
-    );
+    if (!sid) {
+        status('Create a session before authorising the mask.');
+        return;
+    }
 
-    clearActionState(
-        $('package')
-    );
+    cancelCorrectionPolling();
 
-    $('download').classList.remove(
-        'completed'
-    );
+    clearActionState($('authorise'));
+    clearActionState($('package'));
+
+    $('download').classList.remove('completed');
 
     document
         .querySelectorAll('[data-decision]')
         .forEach(clearActionState);
 
     status(
-        'Running Notebook 87 A1 and A5-N88 cleanup...' +
+        'Authorising mask and queueing ' +
+        'Notebook 87 A1 / A5-N88 cleanup...' +
         '<div class="loader"></div>',
         { html: true }
     );
 
-    /*
-     * Any previously packaged ZIP belongs to the previous
-     * correction/review state and must not remain exposed.
-     */
     $('download').hidden = true;
-    $('download').removeAttribute(
-        'href'
-    );
+    $('download').removeAttribute('href');
+    $('authorise').disabled = true;
+
+    correctionPollController =
+        new AbortController();
 
     try {
         const response = await fetch(
-            `/api/session/${sid}/authorise`,
+            `/api/session/${sid}/authorise-mask`,
             {
-                method: 'POST'
+                method: 'POST',
+                signal:
+                    correctionPollController.signal
             }
         );
 
-        const data = await readResponse(
-            response
-        );
+        const queued = await readResponse(response);
 
         if (!response.ok) {
             status(
-                'Correction failed: ' +
+                'Correction authorisation failed: ' +
                 describeError(
-                    data,
+                    queued,
                     `HTTP ${response.status}`
                 )
             );
             return;
         }
 
-        if (
-            !data.original_url ||
-            !data.corrected_url ||
-            !data.a5_n88_url
-        ) {
-            status(
-                'Correction failed: server returned ' +
-                'incomplete A5-N88 result URLs.'
+        const statusUrl =
+            queued.status_url ||
+            `/api/session/${sid}/status`;
+
+        status(
+            'A5-N88 correction is queued...' +
+            '<div class="loader"></div>',
+            { html: true }
+        );
+
+        const completed =
+            await waitForCorrection(
+                statusUrl,
+                {
+                    signal:
+                        correctionPollController.signal
+                }
             );
+
+        showCorrectionResult(completed);
+
+    } catch (error) {
+        if (error.name === 'AbortError') {
             return;
         }
 
-        markCompleted(
-            $('authorise')
-        );
-
-        showStage('whole');
-
-        $('original').src =
-            cacheBust(
-                data.original_url
-            );
-
-        /*
-         * corrected_url is /result and therefore displays
-         * operational_corrected.png. In this Alpha build,
-         * operational_stage should be A5_N88.
-         */
-        $('corrected').src =
-            cacheBust(
-                data.corrected_url
-            );
-
-        const diagnostics = [
-            [
-                'a1',
-                'Notebook 87 A1 corrected'
-            ],
-            [
-                'a5_n88',
-                'A5-N88 corrected'
-            ],
-            [
-                'operational',
-                'Operational corrected'
-            ],
-            [
-                'decisions',
-                'A5-N88 decision overlay'
-            ]
-        ];
-
-        $('diaglinks').innerHTML =
-            diagnostics
-                .map(
-                    ([key, label]) =>
-                        `<a target="_blank" ` +
-                        `rel="noopener" ` +
-                        `href="/api/session/${sid}/diagnostic/${key}">` +
-                        `${label}</a>`
-                )
-                .join(' · ');
-
-        const d =
-            data.diagnostics || {};
-
-        const prepared =
-            d.prepared_mask_pixels ?? '?';
-
-        const ambiguous =
-            d.ambiguous_pixels ?? '?';
-
-        const eligible =
-            d.a5_n88_eligible_pixels ?? '?';
-
-        const clean =
-            d.a5_n88_clean_pixels ?? '?';
-
-        const changed =
-            d.a5_n88_changed_from_a1 ?? '?';
-
-        const drift =
-            d.outside_mask_drift ?? '?';
-
-        const regression =
-            d.non_clean_a1_regression ?? '?';
-
-        const operationalStage =
-            data.operational_stage || 'unknown';
-
-        status(
-            `A5-N88 complete. ` +
-            `Operational stage ${operationalStage}; ` +
-            `prepared mask ${prepared} px; ` +
-            `V7.8 ambiguous ${ambiguous} px; ` +
-            `A5-N88 eligible ${eligible} px; ` +
-            `CLEAN ${clean} px; ` +
-            `changed from A1 ${changed} px; ` +
-            `outside-mask drift ${drift} px; ` +
-            `non-CLEAN A1 regression ${regression} px.`
-        );
-
-        $('whole').scrollIntoView({
-            behavior: 'smooth'
-        });
-
-    } catch (error) {
         status(
             'Correction failed: ' +
             error.message
         );
+
+    } finally {
+        $('authorise').disabled = false;
+        correctionPollController = null;
     }
 };
 
@@ -747,17 +929,18 @@ document
     .forEach(
         button => {
             button.onclick = async () => {
+                if (!sid) {
+                    status(
+                        'Create a session before saving a review decision.'
+                    );
+                    return;
+                }
+
                 const decision =
                     button.dataset.decision;
 
-                /*
-                 * A new review decision invalidates any download
-                 * link from an earlier package.
-                 */
                 $('download').hidden = true;
-                $('download').removeAttribute(
-                    'href'
-                );
+                $('download').removeAttribute('href');
 
                 status(
                     `Saving whole-page decision: ${decision}...` +
@@ -768,47 +951,38 @@ document
                 const approved =
                     decision === 'approved';
 
-                try {
-                    const response =
-                        await fetch(
-                            `/api/session/${sid}/approval`,
-                            {
-                                method: 'POST',
-                                headers: {
-                                    'Content-Type':
-                                        'application/json'
-                                },
-                                body: JSON.stringify({
-                                    status: decision,
-                                    note: $('note').value,
+                button.disabled = true;
 
-                                    /*
-                                     * The current UI makes one whole-page
-                                     * decision. An approval explicitly approves
-                                     * the reviewed mask, A1 result and A5-N88
-                                     * operational result. Other decisions reject
-                                     * them for packaging.
-                                     */
-                                    mask_status:
-                                        approved
-                                            ? 'approved'
-                                            : 'rejected',
-                                    a1_status:
-                                        approved
-                                            ? 'approved'
-                                            : 'rejected',
-                                    a5_n88_status:
-                                        approved
-                                            ? 'approved'
-                                            : 'rejected'
-                                })
-                            }
-                        );
+                try {
+                    const response = await fetch(
+                        `/api/session/${sid}/approval`,
+                        {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type':
+                                    'application/json'
+                            },
+                            body: JSON.stringify({
+                                status: decision,
+                                note: $('note').value,
+                                mask_status:
+                                    approved
+                                        ? 'approved'
+                                        : 'rejected',
+                                a1_status:
+                                    approved
+                                        ? 'approved'
+                                        : 'rejected',
+                                a5_n88_status:
+                                    approved
+                                        ? 'approved'
+                                        : 'rejected'
+                            })
+                        }
+                    );
 
                     const data =
-                        await readResponse(
-                            response
-                        );
+                        await readResponse(response);
 
                     if (!response.ok) {
                         status(
@@ -821,6 +995,63 @@ document
                         return;
                     }
 
+                    if (decision === 'return_to_mask') {
+                        const transitionResponse =
+                            await fetch(
+                                data.return_to_mask_url ||
+                                `/api/session/${sid}/return-to-mask`,
+                                {
+                                    method: 'POST'
+                                }
+                            );
+
+                        const transition =
+                            await readResponse(
+                                transitionResponse
+                            );
+
+                        if (!transitionResponse.ok) {
+                            status(
+                                'Return to mask failed: ' +
+                                describeError(
+                                    transition,
+                                    `HTTP ${transitionResponse.status}`
+                                )
+                            );
+                            return;
+                        }
+
+                        if (transition.overlay_url) {
+                            mask.src = cacheBust(
+                                transition.overlay_url
+                            );
+                        }
+
+                        clearActionState($('authorise'));
+                        clearActionState($('package'));
+
+                        $('download').classList.remove(
+                            'completed'
+                        );
+
+                        document
+                            .querySelectorAll('[data-decision]')
+                            .forEach(clearActionState);
+
+                        showStage('review');
+
+                        status(
+                            'Correction invalidated. ' +
+                            'The mask is unlocked for further review.'
+                        );
+
+                        $('review').scrollIntoView({
+                            behavior: 'smooth'
+                        });
+
+                        return;
+                    }
+
                     markDecision(
                         button,
                         decision
@@ -830,34 +1061,14 @@ document
                         `Whole-page decision saved: ${data.status}.`
                     );
 
-                    if (
-                        decision ===
-                        'return_to_mask'
-                    ) {
-                        clearActionState(
-                            $('authorise')
-                        );
-
-                        clearActionState(
-                            $('package')
-                        );
-
-                        $('download').classList.remove(
-                            'completed'
-                        );
-
-                        showStage('review');
-
-                        $('review').scrollIntoView({
-                            behavior: 'smooth'
-                        });
-                    }
-
                 } catch (error) {
                     status(
                         'Whole-page decision failed: ' +
                         error.message
                     );
+
+                } finally {
+                    button.disabled = false;
                 }
             };
         }
@@ -869,28 +1080,24 @@ document
    ============================================================ */
 
 $('package').onclick = async () => {
-    clearActionState(
-        $('package')
-    );
+    if (!sid) {
+        status('Create a session before building a package.');
+        return;
+    }
 
-    $('download').classList.remove(
-        'completed'
-    );
+    clearActionState($('package'));
+    $('download').classList.remove('completed');
 
-    /*
-     * Never expose a stale download URL while a new evidence
-     * package is being constructed.
-     */
     $('download').hidden = true;
-    $('download').removeAttribute(
-        'href'
-    );
+    $('download').removeAttribute('href');
 
     status(
         'Building and uploading evidence package...' +
         '<div class="loader"></div>',
         { html: true }
     );
+
+    $('package').disabled = true;
 
     try {
         const response = await fetch(
@@ -900,9 +1107,7 @@ $('package').onclick = async () => {
             }
         );
 
-        const data = await readResponse(
-            response
-        );
+        const data = await readResponse(response);
 
         if (!response.ok) {
             status(
@@ -923,28 +1128,17 @@ $('package').onclick = async () => {
             return;
         }
 
-        /*
-         * The URL returned by FastAPI is authoritative.
-         * Do not rebuild or modify it here.
-         */
-        $('download').href =
-            data.download_url;
+        $('download').href = data.download_url;
+        $('download').hidden = false;
 
-        $('download').hidden =
-            false;
-
-        markCompleted(
-            $('package')
-        );
+        markCompleted($('package'));
 
         const filename =
             data.package_filename ||
             'hf_04_5_training_and_audit.zip';
 
         const packageBytes =
-            Number(
-                data.package_bytes
-            );
+            Number(data.package_bytes);
 
         const byteText =
             Number.isFinite(packageBytes)
@@ -961,6 +1155,9 @@ $('package').onclick = async () => {
             'Evidence packaging failed: ' +
             error.message
         );
+
+    } finally {
+        $('package').disabled = false;
     }
 };
 
@@ -972,13 +1169,8 @@ $('package').onclick = async () => {
 $('download').onclick = async event => {
     event.preventDefault();
 
-    /*
-     * Use the exact href supplied by /finish.
-     */
     const url =
-        $('download').getAttribute(
-            'href'
-        );
+        $('download').getAttribute('href');
 
     if (!url) {
         status(
@@ -994,14 +1186,10 @@ $('download').onclick = async event => {
     );
 
     try {
-        const response =
-            await fetch(url);
+        const response = await fetch(url);
 
         if (!response.ok) {
-            const data =
-                await readResponse(
-                    response
-                );
+            const data = await readResponse(response);
 
             status(
                 'Evidence download failed: ' +
@@ -1014,24 +1202,13 @@ $('download').onclick = async event => {
             return;
         }
 
-        /*
-         * FileResponse normally returns application/zip.
-         * Do not fail solely because a proxy/browser reports
-         * application/octet-stream instead.
-         */
         const contentType =
-            response.headers.get(
-                'content-type'
-            ) || '';
+            response.headers.get('content-type') || '';
 
         if (
             contentType &&
-            !contentType.includes(
-                'application/zip'
-            ) &&
-            !contentType.includes(
-                'application/octet-stream'
-            )
+            !contentType.includes('application/zip') &&
+            !contentType.includes('application/octet-stream')
         ) {
             status(
                 'Evidence download failed: ' +
@@ -1040,12 +1217,9 @@ $('download').onclick = async event => {
             return;
         }
 
-        const blob =
-            await response.blob();
+        const blob = await response.blob();
 
-        if (
-            blob.size === 0
-        ) {
+        if (blob.size === 0) {
             status(
                 'Evidence download failed: ' +
                 'server returned an empty file.'
@@ -1054,23 +1228,15 @@ $('download').onclick = async event => {
         }
 
         const objectUrl =
-            URL.createObjectURL(
-                blob
-            );
+            URL.createObjectURL(blob);
 
         const temporaryLink =
-            document.createElement(
-                'a'
-            );
+            document.createElement('a');
 
-        temporaryLink.href =
-            objectUrl;
-
+        temporaryLink.href = objectUrl;
         temporaryLink.download =
             'hf_04_5_training_and_audit.zip';
-
-        temporaryLink.style.display =
-            'none';
+        temporaryLink.style.display = 'none';
 
         document.body.appendChild(
             temporaryLink
@@ -1079,22 +1245,14 @@ $('download').onclick = async event => {
         temporaryLink.click();
         temporaryLink.remove();
 
-        /*
-         * Delay revocation long enough for the browser to start
-         * consuming the object URL.
-         */
         setTimeout(
             () => {
-                URL.revokeObjectURL(
-                    objectUrl
-                );
+                URL.revokeObjectURL(objectUrl);
             },
             1000
         );
 
-        markCompleted(
-            $('download')
-        );
+        markCompleted($('download'));
 
         status(
             `Evidence package downloaded ` +
@@ -1115,18 +1273,17 @@ $('download').onclick = async event => {
    ============================================================ */
 
 setMode('pan');
-
 showStage('upload');
 
 $('download').hidden = true;
-$('download').removeAttribute(
-    'href'
-);
+$('download').removeAttribute('href');
+
 
 /* ============================================================
    PRESENTATION ENHANCEMENTS
    These listeners do not alter endpoint paths, payloads or response handling.
    ============================================================ */
+
 (() => {
     const fileInput = document.getElementById('file');
     const fileName = document.getElementById('file-name');
@@ -1137,7 +1294,9 @@ $('download').removeAttribute(
 
     if (fileInput && fileName) {
         fileInput.addEventListener('change', () => {
-            const selected = fileInput.files && fileInput.files[0];
+            const selected =
+                fileInput.files && fileInput.files[0];
+
             fileName.textContent = selected
                 ? `${selected.name} · ${(selected.size / 1048576).toFixed(2)} MB`
                 : 'PDF, PNG, JPG, TIFF or other supported image';
@@ -1145,28 +1304,80 @@ $('download').removeAttribute(
     }
 
     if (brush && brushValue) {
-        const updateBrush = () => { brushValue.value = brush.value; };
-        brush.addEventListener('input', updateBrush);
+        const updateBrush = () => {
+            brushValue.value = brush.value;
+        };
+
+        brush.addEventListener(
+            'input',
+            updateBrush
+        );
+
         updateBrush();
     }
 
     const syncPresentation = () => {
         if (statusElement) {
-            const busy = Boolean(statusElement.querySelector('.loader'));
-            statusElement.classList.toggle('is-busy', busy);
+            const busy = Boolean(
+                statusElement.querySelector('.loader')
+            );
+
+            statusElement.classList.toggle(
+                'is-busy',
+                busy
+            );
         }
+
         const review = document.getElementById('review');
         const whole = document.getElementById('whole');
+        const download = document.getElementById('download');
+
         let active = 0;
-        if (review && !review.hidden) active = 1;
-        if (whole && !whole.hidden) active = 2;
-        if (document.getElementById('download') && !document.getElementById('download').hidden) active = 3;
-        steps.forEach((step, index) => step.classList.toggle('step--active', index === active));
+
+        if (review && !review.hidden) {
+            active = 1;
+        }
+
+        if (whole && !whole.hidden) {
+            active = 2;
+        }
+
+        if (download && !download.hidden) {
+            active = 3;
+        }
+
+        steps.forEach(
+            (step, index) =>
+                step.classList.toggle(
+                    'step--active',
+                    index === active
+                )
+        );
     };
 
     if (statusElement) {
-        new MutationObserver(syncPresentation).observe(statusElement, { childList: true, subtree: true, characterData: true });
+        new MutationObserver(
+            syncPresentation
+        ).observe(
+            statusElement,
+            {
+                childList: true,
+                subtree: true,
+                characterData: true
+            }
+        );
     }
-    new MutationObserver(syncPresentation).observe(document.body, { attributes: true, subtree: true, attributeFilter: ['hidden'] });
+
+    new MutationObserver(
+        syncPresentation
+    ).observe(
+        document.body,
+        {
+            attributes: true,
+            subtree: true,
+            attributeFilter: ['hidden']
+        }
+    );
+
     syncPresentation();
 })();
