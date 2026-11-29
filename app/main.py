@@ -25,6 +25,7 @@ from .a1_operator import A1Operator
 from .a5_n88_operator import A5N88Config, run_a5_n88
 from .final_evidence_upload import commit_final_approval_evidence
 from .pdf_upload import pdf_page_to_image
+from .hf045_batch import BatchFailure, run_batch
 
 
 # ---------------------------------------------------------------------------
@@ -1726,17 +1727,79 @@ def startup_evidence_status():
 
 
 # ---------------------------------------------------------------------------
-# HF-04.5.1 batch
+# HF-04.7 A5-N88 batch
 # ---------------------------------------------------------------------------
 
-@app.post("/batch-v89-a1-a5-n88", response_class=FileResponse)
-async def batch_v89_a1_a5_n88(file: UploadFile = File(...)):
-    await file.close()
-    raise HTTPException(
-        status_code=501,
-        detail=(
-            "Batch processing is disabled in the first A5-N88 Alpha build. "
-            "hf045_batch.py still implements the legacy operator contract "
-            "and must be converted separately before this endpoint is enabled."
-        ),
+@app.post(
+    "/batch-v89-a1-a5-n88",
+    response_class=FileResponse,
+)
+async def batch_v89_a1_a5_n88(
+    file: UploadFile = File(...),
+):
+    try:
+        upload = await file.read()
+
+        if not upload:
+            raise HTTPException(
+                status_code=400,
+                detail="Uploaded batch ZIP is empty.",
+            )
+
+        output = run_batch(
+            upload=upload,
+            a1_operator=get_a1_operator(),
+            a5_n88_config=get_a5_n88_config(),
+            output_root=BATCH_OUTPUT_ROOT,
+        )
+
+    except BatchFailure as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "A5-N88 batch processing failed: "
+                f"{exc}"
+            ),
+        ) from exc
+
+    except HTTPException:
+        raise
+
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "Unexpected A5-N88 batch failure: "
+                f"{type(exc).__name__}: {exc}"
+            ),
+        ) from exc
+
+    finally:
+        await file.close()
+
+    if not output.is_file():
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "A5-N88 batch processing completed "
+                "without producing a ZIP file."
+            ),
+        )
+
+    if output.stat().st_size == 0:
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "A5-N88 batch processing produced "
+                "an empty ZIP file."
+            ),
+        )
+
+    return FileResponse(
+        path=str(output),
+        media_type="application/zip",
+        filename=output.name,
+        headers={
+            "Cache-Control": "no-store",
+        },
     )
