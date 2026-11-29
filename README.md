@@ -8,13 +8,17 @@ app_port: 7860
 license: mit
 ---
 
-# Music Annotation Removal Tool — HF-04.8 Alpha
+# Music Annotation Removal Tool — HF-04.9 Alpha
+
+Add in multi-page document consumption
+
+# Music Annotation Removal Tool — HF-04.8 Beta
 
 HF-04.8 Alpha is an experimental Hugging Face deployment, building on HF-04.7 Alpha to add in pdf uploads/downloads, change the UI styling to match more closely to https://library.bandsync.co.uk.
 
 Currently pdf upload only 'sees' page 1 of the pdf file - multi-page pdf to follow in a later release.
 
-# Music Annotation Removal Tool — HF-04.7 Alpha
+# Music Annotation Removal Tool — HF-04.7 Beta
 
 HF-04.7 Alpha is an experimental Hugging Face deployment for testing the **Notebook 88 A5 contextual safe-cleanup lineage** against the existing Notebook 87 A1 correction path.
 
