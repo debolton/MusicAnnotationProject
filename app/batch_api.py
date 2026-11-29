@@ -310,7 +310,7 @@ def create_batch_router(
 
 
     @router.get(
-        "/api/batches"
+        "/api/list_batches"
     )
     def list_batches(
         active_only: bool = True,

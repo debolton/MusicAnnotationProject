@@ -13,7 +13,7 @@
   <header class="site-header">
     <div class="site-header__inner">
       <a class="brand" href="#top" aria-label="Music Library home">
-          <img class="bandsync-logo" src="/static/icons/bandsync-horizontal.svg" alt="Music Library Annotation Restoration">
+        <img class="bandsync-logo" src="/static/icons/bandsync-horizontal.svg" alt="Music Library Annotation Restoration">
       </a>
       <div class="header-badge">HF-04.10 ALPHA</div>
     </div>
@@ -26,32 +26,57 @@
         <h1>Music Annotation Removal Tool</h1>
         <p class="intro">Upload an annotated score, review the detected markings and approve the corrected page.</p>
       </div>
+
       <div class="hero-note">
         <span class="hero-note__icon" aria-hidden="true">♪</span>
-        <div><strong>Supervised restoration</strong><span>Every mask and corrected page remains subject to human review.</span></div>
+        <div>
+          <strong>Supervised restoration</strong>
+          <span>Every mask and corrected page remains subject to human review.</span>
+        </div>
       </div>
     </section>
 
     <nav class="steps" aria-label="Workflow">
-      <div class="step step--active"><span>1</span><div><strong>Upload</strong><small>Select a page</small></div></div>
-      <div class="step"><span>2</span><div><strong>Review mask</strong><small>Add or erase</small></div></div>
-      <div class="step"><span>3</span><div><strong>Approve</strong><small>Review correction</small></div></div>
-      <div class="step"><span>4</span><div><strong>Package</strong><small>Download evidence</small></div></div>
+      <div class="step step--active">
+        <span>1</span>
+        <div><strong>Upload</strong><small>Select a page or batch</small></div>
+      </div>
+      <div class="step">
+        <span>2</span>
+        <div><strong>Review mask</strong><small>Add or erase</small></div>
+      </div>
+      <div class="step">
+        <span>3</span>
+        <div><strong>Approve</strong><small>Review correction</small></div>
+      </div>
+      <div class="step">
+        <span>4</span>
+        <div><strong>Continue</strong><small>Next page or CLEAN PDF</small></div>
+      </div>
     </nav>
 
-    <div id="status" class="status-banner" role="status" aria-live="polite">Upload an annotated page.</div>
+    <div id="status" class="status-banner" role="status" aria-live="polite">Upload an annotated page or multi-page PDF.</div>
 
     <section id="upload" class="panel upload-panel">
       <div class="panel-heading">
         <div class="panel-number">01</div>
-        <div><p class="eyebrow">START HERE</p><h2>Upload annotated page</h2><p>Select an image or PDF containing the player annotations to remove.</p></div>
+        <div>
+          <p class="eyebrow">START HERE</p>
+          <h2>Upload annotated score</h2>
+          <p>Select an image or PDF containing the player annotations to remove. Multi-page PDFs are processed as one batch.</p>
+        </div>
       </div>
+
       <div class="upload-box">
         <label class="file-picker" for="file">
           <span class="file-picker__icon" aria-hidden="true">⇧</span>
-          <span><strong>Choose a score page</strong><small id="file-name">PDF, PNG, JPG, TIFF or other supported image</small></span>
+          <span>
+            <strong>Choose a score or page</strong>
+            <small id="file-name">PDF, PNG, JPG, TIFF or other supported image</small>
+          </span>
         </label>
-        <input id="file" class="native-file" type="file" accept=".pdf,image/*">
+
+        <input id="file" class="native-file" type="file" accept=".pdf,.zip,image/*">
         <button id="generate" class="button button--primary">Generate draft mask <span aria-hidden="true">→</span></button>
       </div>
     </section>
@@ -59,8 +84,13 @@
     <section id="review" class="panel" hidden>
       <div class="panel-heading">
         <div class="panel-number">02</div>
-        <div><p class="eyebrow">MASK REVIEW</p><h2>Review annotation mask</h2><p>Red areas will be considered for cleanup. Add missed annotation or erase incorrectly selected notation.</p></div>
+        <div>
+          <p class="eyebrow">MASK REVIEW</p>
+          <h2>Review annotation mask</h2>
+          <p>Red areas will be considered for cleanup. Add missed annotation or erase incorrectly selected notation.</p>
+        </div>
       </div>
+
       <div class="workspace-shell">
         <div class="toolbar" aria-label="Mask tools">
           <div class="tool-group tool-group--modes">
@@ -68,44 +98,94 @@
             <button data-mode="add" title="Add to the annotation mask">ADD</button>
             <button data-mode="erase" title="Remove from the annotation mask">ERASE</button>
           </div>
+
           <div class="tool-divider"></div>
           <button id="undo">UNDO</button>
-          <label class="brush-control">Brush <input id="brush" type="range" min="3" max="60" value="14"><output id="brush-value">14</output></label>
+
+          <label class="brush-control">
+            Brush
+            <input id="brush" type="range" min="3" max="60" value="14">
+            <output id="brush-value">14</output>
+          </label>
+
           <div class="tool-divider"></div>
           <button id="fit">FIT</button>
           <button id="zin" aria-label="Zoom in">＋</button>
           <button id="zout" aria-label="Zoom out">−</button>
         </div>
-        <div id="viewport"><div id="stage"><img id="page" alt="Uploaded annotated page"><img id="mask" alt="Annotation mask overlay"><canvas id="draw"></canvas></div></div>
+
+        <div id="viewport">
+          <div id="stage">
+            <img id="page" alt="Uploaded annotated page">
+            <img id="mask" alt="Annotation mask overlay">
+            <canvas id="draw"></canvas>
+          </div>
+        </div>
       </div>
-      <div class="panel-footer"><p>The authorised mask is the boundary of permissible correction.</p><button id="authorise" class="button button--primary">Authorise mask + run cleanup <span aria-hidden="true">→</span></button></div>
+
+      <div class="panel-footer">
+        <p>The authorised mask is the boundary of permissible correction.</p>
+        <button id="authorise" class="button button--primary">Authorise mask + run cleanup <span aria-hidden="true">→</span></button>
+      </div>
     </section>
 
     <section id="whole" class="panel" hidden>
       <div class="panel-heading">
         <div class="panel-number">03</div>
-        <div><p class="eyebrow">PAGE REVIEW</p><h2>Whole-page result</h2><p>Compare the original and corrected pages before recording a decision.</p></div>
+        <div>
+          <p class="eyebrow">PAGE REVIEW</p>
+          <h2>Whole-page result</h2>
+          <p>Compare the original and corrected pages before recording the page decision.</p>
+        </div>
       </div>
+
       <div class="pair">
-        <article class="image-card"><header><span class="comparison-tag">BEFORE</span><h3>Original annotated</h3></header><div class="image-frame"><img id="original" alt="Original annotated page"></div></article>
-        <article class="image-card image-card--corrected"><header><span class="comparison-tag comparison-tag--after">AFTER</span><h3>A5-N88 corrected (Alpha)</h3></header><div class="image-frame"><img id="corrected" alt="Corrected page"></div></article>
+        <article class="image-card">
+          <header>
+            <span class="comparison-tag">BEFORE</span>
+            <h3>Original annotated</h3>
+          </header>
+          <div class="image-frame">
+            <img id="original" alt="Original annotated page">
+          </div>
+        </article>
+
+        <article class="image-card image-card--corrected">
+          <header>
+            <span class="comparison-tag comparison-tag--after">AFTER</span>
+            <h3>Corrected page</h3>
+          </header>
+          <div class="image-frame">
+            <img id="corrected" alt="Corrected page">
+          </div>
+        </article>
       </div>
-      <details class="diagnostics"><summary>Technical diagnostics</summary><div id="diaglinks"></div></details>
+
+      <details class="diagnostics">
+        <summary>Technical diagnostics</summary>
+        <div id="diaglinks"></div>
+      </details>
+
       <label class="note-label" for="note">Review note <span>Optional</span></label>
       <textarea id="note" placeholder="Add a page-level review note"></textarea>
+
       <div class="actions decision-actions">
-        <button data-decision="approved" class="button button--approve">Approve A5-N88 page</button>
+        <button data-decision="approved" class="button button--approve">Approve page</button>
         <button data-decision="return_to_mask" class="button">Return to mask review</button>
         <button data-decision="flag_failure" class="button button--danger">Flag correction failure</button>
       </div>
-      <div class="package-panel">
-        <div><strong>Evidence package</strong><span>Package the approved mask, corrected page and audit evidence.</span></div>
-        <div class="package-actions"><button id="package" class="button button--primary">Package evidence</button><a id="download" class="button button--download" hidden>Download ZIP</a></div>
+
+      <div id="completion-actions" class="actions completion-actions">
+        <button id="next-page" type="button" class="button button--primary" hidden>Next page</button>
       </div>
     </section>
   </main>
 
-  <footer class="site-footer"><span>Music Library</span><span>Human-supervised digital restoration</span></footer>
+  <footer class="site-footer">
+    <span>Music Library</span>
+    <span>Human-supervised digital restoration</span>
+  </footer>
+
   <script src="/static/app.js"></script>
 </body>
 </html>
