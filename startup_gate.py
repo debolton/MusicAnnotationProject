@@ -19,9 +19,9 @@ from app.commissioning_evidence import write_commissioning_evidence
 ROOT = Path(__file__).resolve().parent
 
 APP_VERSION = "4.8.0"
-HF_VERSION = "HF-04.8.0"
+HF_VERSION = f"HF-0{APP_VERSION}"
 
-A5_BUNDLE = ROOT / "frozen" / "a5_notebook88"
+A5_BUNDLE = ROOT / "frozen" / "a5_v1"
 STARTUP_EVIDENCE = ROOT / "startup_evidence"
 
 A1_POLICY_ID = "NOTEBOOK87_A1_FROM_FROZEN_V8_9"
