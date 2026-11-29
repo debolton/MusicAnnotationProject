@@ -89,6 +89,16 @@ HF_S3_BUCKET_ENV = "HF_S3_BUCKET"
 HF_S3_ENDPOINT_ENV = "HF_S3_ENDPOINT_URL"
 HF_S3_REGION = "us-east-1"
 
+print(
+    "HF S3 environment:",
+    {
+        "HF_S3_NAMESPACE": bool(os.environ.get("HF_S3_NAMESPACE")),
+        "HF_S3_BUCKET": bool(os.environ.get("HF_S3_BUCKET")),
+        "AWS_ACCESS_KEY_ID": bool(os.environ.get("AWS_ACCESS_KEY_ID")),
+        "AWS_SECRET_ACCESS_KEY": bool(os.environ.get("AWS_SECRET_ACCESS_KEY")),
+    }
+)
+
 
 def _required_environment(name: str) -> str:
     value = os.environ.get(name, "").strip()
