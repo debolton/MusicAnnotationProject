@@ -113,15 +113,12 @@ button:disabled{opacity:.64;cursor:wait}
 .image-frame{padding:12px;background:#e8e9e7}
 .pair img{display:block;width:100%;height:auto;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.12)}
 
-.diagnostics{margin:0 24px 18px;border:1px solid var(--line);background:#f8f9fa}
-.diagnostics summary{padding:12px 15px;cursor:pointer;font-weight:750;color:var(--navy)}
-#diaglinks{display:flex;flex-wrap:wrap;gap:8px;padding:0 15px 15px}
-#diaglinks a{min-height:auto;padding:6px 9px;font-size:.82rem;color:var(--blue)}
 .note-label{display:flex;justify-content:space-between;margin:0 24px 7px;font-weight:750}
 .note-label span{color:var(--muted);font-size:.82rem;font-weight:500}
 textarea{display:block;width:calc(100% - 48px);min-height:82px;margin:0 24px;padding:12px;border:1px solid #aab4c0;border-radius:3px;resize:vertical;background:#fff}
 textarea:focus{outline:3px solid rgba(23,105,170,.16);border-color:var(--blue)}
 
+.phase-banner{margin:0 24px 18px;padding:12px 15px;border-left:4px solid var(--blue);background:#eef5fb;color:#244765;font-weight:750}
 .decision-actions{padding:15px 24px 12px}
 .decision-actions .button{flex:1 1 220px}
 

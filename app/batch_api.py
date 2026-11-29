@@ -207,7 +207,7 @@ def create_batch_router(
                     batch_id=batch_id,
                     page_id=sid,
                     stage=JobStage.YOLO,
-                    priority=30 + offset,
+                    priority=10 + offset,
                 )
 
             queue_store.update_batch(

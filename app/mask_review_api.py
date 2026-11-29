@@ -455,7 +455,7 @@ def create_mask_review_router(queue_store):
             batch_id=page["batch_id"],
             page_id=sid,
             stage=JobStage.CORRECTION,
-            priority=10 + int(page["page_index"]),
+            priority=30 + int(page["page_index"]),
         )
         return {
             "ok": True,

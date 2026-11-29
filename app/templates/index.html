@@ -31,7 +31,7 @@
         <span class="hero-note__icon" aria-hidden="true">♪</span>
         <div>
           <strong>Supervised restoration</strong>
-          <span>Every mask and corrected page remains subject to human review.</span>
+          <span>Review every mask first, then review every corrected page.</span>
         </div>
       </div>
     </section>
@@ -43,15 +43,15 @@
       </div>
       <div class="step">
         <span>2</span>
-        <div><strong>Review mask</strong><small>Add or erase</small></div>
+        <div><strong>Review masks</strong><small>Complete the batch first</small></div>
       </div>
       <div class="step">
         <span>3</span>
-        <div><strong>Approve</strong><small>Review correction</small></div>
+        <div><strong>Review cleanup</strong><small>Approve corrected pages</small></div>
       </div>
       <div class="step">
         <span>4</span>
-        <div><strong>Continue</strong><small>Next page or CLEAN PDF</small></div>
+        <div><strong>Finish</strong><small>Download one CLEAN PDF</small></div>
       </div>
     </nav>
 
@@ -124,8 +124,8 @@
       </div>
 
       <div class="panel-footer">
-        <p>The authorised mask is the boundary of permissible correction.</p>
-        <button id="authorise" class="button button--primary">Authorise mask + run cleanup <span aria-hidden="true">→</span></button>
+        <p>The authorised mask is the boundary of permissible correction. Batch review advances through all masks before showing correction results.</p>
+        <button id="authorise" class="button button--primary">Authorise mask & next page <span aria-hidden="true">→</span></button>
       </div>
     </section>
 
@@ -161,10 +161,7 @@
         </article>
       </div>
 
-      <details class="diagnostics">
-        <summary>Technical diagnostics</summary>
-        <div id="diaglinks"></div>
-      </details>
+
 
       <label class="note-label" for="note">Review note <span>Optional</span></label>
       <textarea id="note" placeholder="Add a page-level review note"></textarea>

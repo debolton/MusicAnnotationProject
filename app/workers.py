@@ -10,15 +10,14 @@ log = logging.getLogger(__name__)
 
 
 class StageWorker:
-    """
-    Single durable background stage worker.
+    """Durable background stage-worker pool.
 
-    A single worker prevents YOLO and correction from attempting to
-    use the same GPU simultaneously.
+    QueueStore remains responsible for atomically claiming jobs in priority
+    order. Multiple worker threads may prepare different pages concurrently.
 
-    Jobs are selected by QueueStore priority. A failure affects only
-    the claimed job and page; the worker continues processing later
-    jobs.
+    Correction is serialised by default because the A1/A5 runtime objects may
+    be shared and have not yet been demonstrated to be safe for concurrent
+    calls. YOLO jobs are not serialised.
     """
 
     def __init__(
@@ -27,31 +26,42 @@ class StageWorker:
         run_yolo,
         run_correction,
         poll_seconds: float = 0.25,
+        worker_count: int = 2,
+        serialise_correction: bool = True,
+        shutdown_timeout: float = 10.0,
     ):
         if poll_seconds <= 0:
             raise ValueError(
                 "poll_seconds must be greater than zero"
             )
 
+        if worker_count < 1:
+            raise ValueError(
+                "worker_count must be at least 1"
+            )
+
+        if shutdown_timeout <= 0:
+            raise ValueError(
+                "shutdown_timeout must be greater than zero"
+            )
+
         self.queue_store = queue_store
         self.run_yolo = run_yolo
         self.run_correction = run_correction
         self.poll_seconds = poll_seconds
+        self.worker_count = worker_count
+        self.serialise_correction = serialise_correction
+        self.shutdown_timeout = shutdown_timeout
 
         self.stop_event = threading.Event()
-
-        self.thread: threading.Thread | None = None
+        self.correction_lock = threading.Lock()
+        self.threads: list[threading.Thread] = []
 
     def start(self) -> None:
-        """
-        Recover interrupted jobs and start the worker thread.
-
-        Calling start() while the worker is already running has no
-        effect.
-        """
-        if (
-            self.thread is not None
-            and self.thread.is_alive()
+        """Recover interrupted jobs and start the configured worker pool."""
+        if any(
+            thread.is_alive()
+            for thread in self.threads
         ):
             return
 
@@ -67,51 +77,62 @@ class StageWorker:
                 recovered,
             )
 
-        self.thread = threading.Thread(
-            target=self._loop,
-            name="stage-worker",
-            daemon=True,
-        )
+        self.threads = []
 
-        self.thread.start()
+        for number in range(
+            1,
+            self.worker_count + 1,
+        ):
+            thread = threading.Thread(
+                target=self._loop,
+                name=f"stage-worker-{number}",
+                daemon=True,
+            )
+
+            thread.start()
+            self.threads.append(thread)
 
         log.info(
-            "Stage worker started."
+            "Started %s stage worker(s); "
+            "correction serialisation=%s.",
+            self.worker_count,
+            self.serialise_correction,
         )
 
     def stop(self) -> None:
-        """
-        Request shutdown and wait briefly for the worker thread.
-
-        A currently running model call cannot be interrupted safely.
-        The thread exits after that call finishes or fails.
-        """
+        """Request shutdown and wait briefly for all worker threads."""
         self.stop_event.set()
 
-        if self.thread is not None:
-            self.thread.join(
-                timeout=10
+        for thread in self.threads:
+            thread.join(
+                timeout=self.shutdown_timeout
             )
 
-            if self.thread.is_alive():
-                log.warning(
-                    "Stage worker did not stop within "
-                    "the shutdown timeout."
-                )
-            else:
-                log.info(
-                    "Stage worker stopped."
-                )
+        alive = [
+            thread.name
+            for thread in self.threads
+            if thread.is_alive()
+        ]
 
-        self.thread = None
+        if alive:
+            log.warning(
+                "Stage workers did not stop within the shutdown "
+                "timeout: %s",
+                alive,
+            )
+        elif self.threads:
+            log.info(
+                "All stage workers stopped."
+            )
+
+        self.threads = []
 
     def _loop(self) -> None:
-        """
-        Claim and execute jobs until shutdown is requested.
+        """Claim and execute jobs until shutdown is requested."""
+        worker_name = (
+            threading.current_thread().name
+        )
 
-        Queue claim failures are logged and retried after the polling
-        delay rather than terminating the worker thread.
-        """
         while not self.stop_event.is_set():
             try:
                 job = (
@@ -120,7 +141,8 @@ class StageWorker:
 
             except Exception:
                 log.exception(
-                    "Could not claim the next queue job."
+                    "%s could not claim the next queue job.",
+                    worker_name,
                 )
 
                 self.stop_event.wait(
@@ -142,12 +164,7 @@ class StageWorker:
         self,
         job: dict,
     ) -> None:
-        """
-        Execute one already-claimed queue job.
-
-        The job must have been changed to RUNNING atomically by
-        QueueStore.claim_next().
-        """
+        """Execute one job already claimed atomically by QueueStore."""
         job_id = str(
             job["job_id"]
         )
@@ -160,8 +177,13 @@ class StageWorker:
             job["stage"]
         )
 
+        worker_name = (
+            threading.current_thread().name
+        )
+
         log.info(
-            "Starting job %s: stage=%s page=%s attempt=%s",
+            "%s starting job %s: stage=%s page=%s attempt=%s",
+            worker_name,
             job_id,
             stage,
             page_id,
@@ -192,7 +214,8 @@ class StageWorker:
             )
 
             log.info(
-                "Completed job %s: stage=%s page=%s",
+                "%s completed job %s: stage=%s page=%s",
+                worker_name,
                 job_id,
                 stage,
                 page_id,
@@ -200,8 +223,9 @@ class StageWorker:
 
         except Exception as exc:
             log.exception(
-                "Background stage failed: "
+                "%s background stage failed: "
                 "job=%s stage=%s page=%s",
+                worker_name,
                 job_id,
                 stage,
                 page_id,
@@ -216,9 +240,7 @@ class StageWorker:
         self,
         page_id: str,
     ) -> None:
-        """
-        Run the YOLO preparation stage for one page.
-        """
+        """Run YOLO preparation for one page without a global model lock."""
         self.queue_store.update_page(
             page_id,
             yolo_status="RUNNING",
@@ -245,12 +267,7 @@ class StageWorker:
         self,
         page_id: str,
     ) -> None:
-        """
-        Run correction from the frozen authoritative reviewed mask.
-
-        run_correction() is responsible for reading the frozen mask
-        artefact rather than the mutable working mask.
-        """
+        """Run correction from the frozen authoritative reviewed mask."""
         page = self.queue_store.get_page(
             page_id
         )
@@ -288,9 +305,15 @@ class StageWorker:
             last_error_message=None,
         )
 
-        self.run_correction(
-            page_id
-        )
+        if self.serialise_correction:
+            with self.correction_lock:
+                self.run_correction(
+                    page_id
+                )
+        else:
+            self.run_correction(
+                page_id
+            )
 
         self.queue_store.update_page(
             page_id,
@@ -307,10 +330,7 @@ class StageWorker:
         job: dict,
         exc: Exception,
     ) -> None:
-        """
-        Persist the job and page failure without allowing a secondary
-        persistence error to terminate the worker thread.
-        """
+        """Persist a job/page failure without terminating the worker pool."""
         job_id = str(
             job["job_id"]
         )

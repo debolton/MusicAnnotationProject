@@ -5,6 +5,9 @@ let batchId = null;
 let pageIndex = 0;
 let pageCount = 1;
 let sourceFilename = null;
+let workflowPhase = 'upload';
+let maskSessionIds = [];
+let correctionReviewIndex = -1;
 let mode = 'pan';
 let zoom = 1;
 let drawing = false;
@@ -40,6 +43,7 @@ function status(message, options = {}) {
 
 
 function showStage(stageName) {
+    workflowPhase = stageName;
     $('upload').hidden =
         stageName !== 'upload';
 
@@ -301,6 +305,8 @@ $('generate').onclick = async () => {
         pageIndex = 0;
         pageCount = data.page_count || 1;
         sourceFilename = file.name;
+        maskSessionIds = [sid];
+        correctionReviewIndex = -1;
 
         clearActionState($('authorise'));
         if ($('package')) clearActionState($('package'));
@@ -332,7 +338,9 @@ $('generate').onclick = async () => {
         showStage('review');
 
         status(
-            'Review the cleanup mask with ADD / ERASE.'
+            pageCount > 1
+                ? `Mask review 1 of ${pageCount}. Review with ADD / ERASE.`
+                : 'Review the cleanup mask with ADD / ERASE.'
         );
 
     } catch (error) {
@@ -749,88 +757,59 @@ async function waitForCorrection(
 function showCorrectionResult(data) {
     markCompleted($('authorise'));
     showStage('whole');
-
-    $('original').src =
-        cacheBust(data.original_url);
-
-    $('corrected').src =
-        cacheBust(data.corrected_url);
-
-    const diagnostics = [
-        [
-            'a1',
-            'Notebook 87 A1 corrected'
-        ],
-        [
-            'a5_n88',
-            'A5-N88 corrected'
-        ],
-        [
-            'operational',
-            'Operational corrected'
-        ],
-        [
-            'decisions',
-            'A5-N88 decision overlay'
-        ]
-    ];
-
-    $('diaglinks').innerHTML =
-        diagnostics
-            .map(
-                ([key, label]) =>
-                    `<a target="_blank" ` +
-                    `rel="noopener" ` +
-                    `href="/api/session/${sid}` +
-                    `/diagnostic/${key}">` +
-                    `${label}</a>`
-            )
-            .join(' · ');
-
-    const d = data.diagnostics || {};
-
-    const prepared =
-        d.prepared_mask_pixels ?? '?';
-
-    const ambiguous =
-        d.ambiguous_pixels ?? '?';
-
-    const eligible =
-        d.a5_n88_eligible_pixels ?? '?';
-
-    const clean =
-        d.a5_n88_clean_pixels ?? '?';
-
-    const changed =
-        d.a5_n88_changed_from_a1 ?? '?';
-
-    const drift =
-        d.outside_mask_drift ?? '?';
-
-    const regression =
-        d.non_clean_a1_regression ?? '?';
-
-    const operationalStage =
-        data.operational_stage ||
-        'A5_N88';
-
+    $('original').src = cacheBust(data.original_url);
+    $('corrected').src = cacheBust(data.corrected_url);
+    document.querySelectorAll('[data-decision]').forEach(clearActionState);
+    ensureNextPageButton().hidden = true;
     status(
-        `A5-N88 complete. ` +
-        `Operational stage ${operationalStage}; ` +
-        `prepared mask ${prepared} px; ` +
-        `V7.8 ambiguous ${ambiguous} px; ` +
-        `A5-N88 eligible ${eligible} px; ` +
-        `CLEAN ${clean} px; ` +
-        `changed from A1 ${changed} px; ` +
-        `outside-mask drift ${drift} px; ` +
-        `non-CLEAN A1 regression ${regression} px.`
+        pageCount > 1
+            ? `Cleanup review ${correctionReviewIndex + 1} of ${pageCount}.`
+            : 'Cleanup complete. Review the corrected page.'
     );
-
-    $('whole').scrollIntoView({
-        behavior: 'smooth'
-    });
+    $('whole').scrollIntoView({ behavior: 'smooth' });
 }
 
+async function correctionStatusFor(sessionId, options = {}) {
+    return await waitForCorrection(
+        `/api/session/${sessionId}/status`,
+        options
+    );
+}
+
+async function loadCorrectionAt(index) {
+    if (index < 0 || index >= maskSessionIds.length) {
+        throw new Error('No correction page is available at that position.');
+    }
+    cancelCorrectionPolling();
+    correctionReviewIndex = index;
+    sid = maskSessionIds[index];
+    correctionPollController = new AbortController();
+    status(
+        `Preparing cleanup review ${index + 1} of ${pageCount}...` +
+        '<div class="loader"></div>',
+        { html: true }
+    );
+    try {
+        const completed = await correctionStatusFor(sid, {
+            signal: correctionPollController.signal
+        });
+        showCorrectionResult(completed);
+    } finally {
+        correctionPollController = null;
+    }
+}
+
+async function beginCorrectionReview() {
+    if (!maskSessionIds.length) {
+        throw new Error('The batch contains no reviewed masks.');
+    }
+    status(
+        'All masks are authorised. Preparing the first cleanup review...' +
+        '<div class="loader"></div>',
+        { html: true }
+    );
+    await loadCorrectionAt(0);
+}
 
 /* ============================================================
    AUTHORISE MASK / QUEUE NOTEBOOK 87 A1 + A5-N88
@@ -841,92 +820,46 @@ $('authorise').onclick = async () => {
         status('Create a session before authorising the mask.');
         return;
     }
-
     cancelCorrectionPolling();
-
     clearActionState($('authorise'));
-    if ($('package')) clearActionState($('package'));
-
-    if ($('download')) $('download').classList.remove('completed');
-
-    document
-        .querySelectorAll('[data-decision]')
-        .forEach(clearActionState);
-
+    document.querySelectorAll('[data-decision]').forEach(clearActionState);
+    $('authorise').disabled = true;
     status(
-        'Authorising mask and queueing ' +
-        'Notebook 87 A1 / A5-N88 cleanup...' +
-        '<div class="loader"></div>',
+        pageCount > 1
+            ? `Authorising mask ${pageIndex + 1} of ${pageCount} and queueing cleanup...<div class="loader"></div>`
+            : 'Authorising mask and queueing cleanup...<div class="loader"></div>',
         { html: true }
     );
-
-    if ($('download')) $('download').hidden = true;
-    if ($('download')) $('download').removeAttribute('href');
-    $('authorise').disabled = true;
-
-    correctionPollController =
-        new AbortController();
-
     try {
         const response = await fetch(
             `/api/session/${sid}/authorise-mask`,
-            {
-                method: 'POST',
-                signal:
-                    correctionPollController.signal
-            }
+            { method: 'POST' }
         );
-
         const queued = await readResponse(response);
-
         if (!response.ok) {
             status(
                 'Correction authorisation failed: ' +
-                describeError(
-                    queued,
-                    `HTTP ${response.status}`
-                )
+                describeError(queued, `HTTP ${response.status}`)
             );
             return;
         }
-
-        const statusUrl =
-            queued.status_url ||
-            `/api/session/${sid}/status`;
-
-        status(
-            'A5-N88 correction is queued...' +
-            '<div class="loader"></div>',
-            { html: true }
-        );
-
-        const completed =
-            await waitForCorrection(
-                statusUrl,
-                {
-                    signal:
-                        correctionPollController.signal
-                }
-            );
-
-        showCorrectionResult(completed);
-
+        markCompleted($('authorise'));
+        if (pageCount === 1) {
+            await loadCorrectionAt(0);
+            return;
+        }
+        const hasNextMask = await loadNextMaskAutomatically();
+        if (!hasNextMask) {
+            await beginCorrectionReview();
+        }
     } catch (error) {
-        if (error.name === 'AbortError') {
-            return;
+        if (error.name !== 'AbortError') {
+            status('Mask authorisation failed: ' + error.message);
         }
-
-        status(
-            'Correction failed: ' +
-            error.message
-        );
-
     } finally {
         $('authorise').disabled = false;
-        correctionPollController = null;
     }
 };
-
 
 /* ============================================================
    WHOLE-PAGE REVIEW DECISION
@@ -1038,9 +971,7 @@ document
                         clearActionState($('authorise'));
                         if ($('package')) clearActionState($('package'));
 
-                        $('download').classList.remove(
-                            'completed'
-                        );
+                        if ($('download')) $('download').classList.remove('completed');
 
                         document
                             .querySelectorAll('[data-decision]')
@@ -1074,7 +1005,7 @@ document
                         nextButton.textContent = data.batch_complete ? 'Next batch' : 'Next page';
                         nextButton.hidden = false;
                         if (data.batch_complete) nextButton.onclick = resetForNextUpload;
-                        else nextButton.onclick = loadNextPage;
+                        else nextButton.onclick = loadNextCorrection;
                     } else {
                         status(`Whole-page decision saved: ${data.status}.`);
                     }
@@ -1107,7 +1038,7 @@ function ensureNextPageButton() {
     button.hidden = true;
     const host = $('whole') || document.body;
     host.appendChild(button);
-    button.onclick = loadNextPage;
+    button.onclick = loadNextCorrection;
     return button;
 }
 
@@ -1133,6 +1064,9 @@ async function downloadCleanPdf(url, filename) {
 function loadSessionPage(data) {
     sid = data.page_id || data.session_id;
     pageIndex = Number(data.page_index ?? pageIndex);
+    if (!maskSessionIds.includes(sid)) {
+        maskSessionIds.push(sid);
+    }
     clearActionState($('authorise'));
     document.querySelectorAll('[data-decision]').forEach(clearActionState);
     page.onload = () => {
@@ -1142,33 +1076,52 @@ function loadSessionPage(data) {
         cv.style.height = page.naturalHeight + 'px';
         fit();
     };
-    page.src = cacheBust(`/api/session/${sid}/image`);
-    mask.src = cacheBust(`/api/session/${sid}/overlay?rev=0`);
+    page.src = cacheBust(data.image_url || `/api/session/${sid}/image`);
+    mask.src = cacheBust(data.overlay_url || `/api/session/${sid}/overlay?rev=0`);
     showStage('review');
-    status(`Page ${pageIndex + 1} of ${pageCount}: review the cleanup mask.`);
+    status(`Mask review ${pageIndex + 1} of ${pageCount}.`);
     $('review').scrollIntoView({ behavior: 'smooth' });
 }
 
-async function loadNextPage() {
-    if (!batchId) {
-        resetForNextUpload();
-        return;
-    }
-    const response = await fetch(
-        `/api/batch/${batchId}/next-mask?after_index=${pageIndex}`,
-        { cache: 'no-store' }
+async function loadNextMaskAutomatically() {
+    if (!batchId) return false;
+    status(
+        `Mask ${pageIndex + 1} of ${pageCount} authorised. Preparing the next mask...` +
+        '<div class="loader"></div>',
+        { html: true }
     );
-    const data = await readResponse(response);
-    if (!response.ok) {
-        status('Next page failed: ' + describeError(data, `HTTP ${response.status}`));
-        return;
+    for (let attempt = 0; attempt < 1200; attempt += 1) {
+        const response = await fetch(
+            `/api/batch/${batchId}/next-mask?after_index=${pageIndex}`,
+            { cache: 'no-store' }
+        );
+        const data = await readResponse(response);
+        if (!response.ok) {
+            throw new Error(
+                'Next mask failed: ' +
+                describeError(data, `HTTP ${response.status}`)
+            );
+        }
+        if (data.page) {
+            loadSessionPage(data.page);
+            return true;
+        }
+        if (maskSessionIds.length >= pageCount || pageIndex + 1 >= pageCount) {
+            return false;
+        }
+        await sleep(500);
     }
-    if (!data.page) {
-        status('The next page is still processing. Try Next page again shortly.');
+    throw new Error('The next mask did not become ready.');
+}
+
+async function loadNextCorrection() {
+    const nextIndex = correctionReviewIndex + 1;
+    if (nextIndex >= maskSessionIds.length) {
+        status('All corrected pages have been reviewed.');
         return;
     }
     ensureNextPageButton().hidden = true;
-    loadSessionPage(data.page);
+    await loadCorrectionAt(nextIndex);
 }
 
 function resetForNextUpload() {
@@ -1178,13 +1131,15 @@ function resetForNextUpload() {
     pageIndex = 0;
     pageCount = 1;
     sourceFilename = null;
+    workflowPhase = 'upload';
+    maskSessionIds = [];
+    correctionReviewIndex = -1;
     $('file').value = '';
     page.removeAttribute('src');
     mask.removeAttribute('src');
     $('original').removeAttribute('src');
     $('corrected').removeAttribute('src');
     $('note').value = '';
-    $('diaglinks').innerHTML = '';
     ensureNextPageButton().hidden = true;
     document.querySelectorAll('[data-decision]').forEach(clearActionState);
     clearActionState($('authorise'));
@@ -1254,7 +1209,7 @@ if ($('download')) $('download').removeAttribute('href');
 
         const review = document.getElementById('review');
         const whole = document.getElementById('whole');
-        const download = document.getElementById('next-page');
+        const nextButton = document.getElementById('next-page');
 
         let active = 0;
 
@@ -1266,7 +1221,10 @@ if ($('download')) $('download').removeAttribute('href');
             active = 2;
         }
 
-        if (download && !download.hidden) {
+        if (workflowPhase === 'whole') {
+            active = 2;
+        }
+        if (nextButton && !nextButton.hidden && nextButton.textContent === 'Next batch') {
             active = 3;
         }
 
