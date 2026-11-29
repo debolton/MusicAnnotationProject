@@ -1,9 +1,15 @@
-# First test
-1. Page 28: generate YOLO draft.
-2. Complete normal ADD/ERASE mask review.
-3. Authorise and run frozen V8.9.
-4. Confirm the whole-page Original Annotated and V8.9 Corrected images appear.
-5. Open diagnostics only if needed.
-6. Choose Approve, Return to mask, or Flag failure.
-7. Package evidence.
-8. Verify `operator_audit.json` reports zero outside-mask drift.
+# HF-04.9 Alpha 
+## Run focused tests for:
+
+- Single-image upload.
+- Multipage PDF upload.
+- ZIP upload.
+- Page 1 immediately reaches mask_review_status="READY".
+- Pages 2 onward are queued.
+- Stroke and undo work before authorisation.
+- Authorisation freezes the reviewed mask and locks amendments.
+- Correction worker reads the frozen mask.
+- Return-to-mask unlocks review and invalidates old correction artefacts.
+- Approval then packaging produces a non-empty ZIP.
+- A correction exception remains recorded as CORRECTION, not INGESTION.
+- No outside-mask pixels are changed.
