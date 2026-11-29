@@ -32,9 +32,10 @@ HF_S3_NAMESPACE = os.environ.get(
 
 # Bare bucket name only, for example: MusicAnnotationProject-storage
 # Do not include the namespace and do not use s3://.
-HF_EVIDENCE_BUCKET = os.environ.get(
-    "HF_EVIDENCE_BUCKET",
-    "MusicAnnotationProject-storage",
+HF_EVIDENCE_BUCKET = (
+    os.environ.get("HF_EVIDENCE_BUCKET")
+    or os.environ.get("HF_S3_BUCKET")
+    or "MusicAnnotationProject-storage"
 ).strip()
 
 # S3 credentials generated from the dropdown for a write-enabled HF token.

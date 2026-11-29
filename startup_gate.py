@@ -19,7 +19,7 @@ from app.commissioning_evidence import write_commissioning_evidence
 ROOT = Path(__file__).resolve().parent
 
 APP_VERSION = "4.8.0"
-HF_VERSION = "HF-04.7.0"
+HF_VERSION = "HF-04.8.0"
 
 A5_BUNDLE = ROOT / "frozen" / "a5_notebook88"
 STARTUP_EVIDENCE = ROOT / "startup_evidence"
@@ -899,17 +899,17 @@ if not isinstance(STARTUP_VERDICT, dict):
     )
 if STARTUP_VERDICT.get("passed") is not True:
     raise RuntimeError(
-        "HF-04.5.1 commissioning evidence did not return a passing "
+        f"{HF_VERSION} commissioning evidence did not return a passing "
         "integrity verdict: "
         f"{json.dumps(STARTUP_VERDICT, default=str)}"
     )
 if STARTUP_VERDICT.get("integrity_gate_passed") is not True:
     raise RuntimeError(
-        "HF-04.5.1 commissioning evidence did not confirm the integrity gate"
+        f"{HF_VERSION} commissioning evidence did not confirm the integrity gate"
     )
 if STARTUP_VERDICT.get("runtime_replay_passed") is not True:
     raise RuntimeError(
-        "HF-04.5.1 commissioning evidence did not confirm runtime replay"
+        f"{HF_VERSION} commissioning evidence did not confirm runtime replay"
     )
 
 print(
