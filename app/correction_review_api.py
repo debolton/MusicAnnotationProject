@@ -11,6 +11,7 @@ from .mask_review_api import png
 from .correction_pipeline import (
     A5_N88_APPLY_TO_OPERATIONAL_OUTPUT,
 )
+from .packaging_api import finalise_approved_page
 import cv2
 
 
@@ -40,7 +41,13 @@ def read_session_png(
     return image
 
 
-def create_correction_review_router(queue_store):
+def create_correction_review_router(
+    queue_store,
+    *,
+    get_a1_operator=None,
+    get_a5_n88_config=None,
+    a5_n88_bundle_dir=None,
+):
     router = APIRouter()
 
     @router.get("/api/session/{sid}/result")
@@ -159,14 +166,29 @@ def create_correction_review_router(queue_store):
                 last_error_message=value.note,
             )
 
+        output = {}
+        if value.status == "approved" and all_approved:
+            try:
+                output = finalise_approved_page(
+                    queue_store=queue_store,
+                    sid=sid,
+                    get_a1_operator=get_a1_operator,
+                    get_a5_n88_config=get_a5_n88_config,
+                    a5_n88_bundle_dir=a5_n88_bundle_dir,
+                )
+            except Exception as exc:
+                queue_store.update_page(
+                    sid,
+                    last_error_stage="APPROVAL_OUTPUT",
+                    last_error_type=type(exc).__name__,
+                    last_error_message=str(exc),
+                )
+                raise HTTPException(500, f"Approval output failed: {type(exc).__name__}: {exc}") from exc
         return {
             "ok": True,
             "status": value.status,
-            "finish_url": (
-                str(request.url_for("finish_session", sid=sid))
-                if value.status == "approved" and all_approved
-                else None
-            ),
+            **output,
+            "finish_url": None,
             "return_to_mask_url": (
                 f"/api/session/{sid}/return-to-mask"
                 if value.status == "return_to_mask"

@@ -297,15 +297,15 @@ def create_batch_router(
     async def create_session_compatibility(
         file: UploadFile = File(...),
     ):
-        """Compatibility endpoint for the existing single-page UI.
+        """Compatibility endpoint for the existing UI.
 
-        A session is now the first page of a one-page durable batch. The
-        response retains the legacy session_id/image_url/overlay_url fields
-        while also returning the batch navigation fields.
+        It now accepts both single-page and multi-page inputs. The response
+        retains the legacy first-session fields and adds durable batch
+        navigation metadata.
         """
         return await _create_uploaded_batch(
             file,
-            require_single_page=True,
+            require_single_page=False,
         )
 
     @router.get(

@@ -1,5 +1,5 @@
 ---
-title: Music Annotation HF-04.9 (ALPHA version)
+title: Music Annotation HF-04.10 (ALPHA version)
 emoji: 🎼
 colorFrom: blue
 colorTo: green
@@ -7,6 +7,10 @@ sdk: docker
 app_port: 7860
 license: mit
 ---
+
+# Music Annotation Removal Tool — HF-04.10 Alpha
+
+Output clean files as pdfs.  Output batch inputs as single batch outputs (rather than individual files).
 
 # Music Annotation Removal Tool — HF-04.9 Alpha
 

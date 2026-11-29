@@ -1,6 +1,10 @@
 const $ = x => document.getElementById(x);
 
 let sid = null;
+let batchId = null;
+let pageIndex = 0;
+let pageCount = 1;
+let sourceFilename = null;
 let mode = 'pan';
 let zoom = 1;
 let drawing = false;
@@ -293,12 +297,16 @@ $('generate').onclick = async () => {
         }
 
         sid = data.session_id;
+        batchId = data.batch_id || null;
+        pageIndex = 0;
+        pageCount = data.page_count || 1;
+        sourceFilename = file.name;
 
         clearActionState($('authorise'));
-        clearActionState($('package'));
-        $('download').classList.remove('completed');
-        $('download').hidden = true;
-        $('download').removeAttribute('href');
+        if ($('package')) clearActionState($('package'));
+        if ($('download')) $('download').classList.remove('completed');
+        if ($('download')) $('download').hidden = true;
+        if ($('download')) $('download').removeAttribute('href');
 
         document
             .querySelectorAll('[data-decision]')
@@ -837,9 +845,9 @@ $('authorise').onclick = async () => {
     cancelCorrectionPolling();
 
     clearActionState($('authorise'));
-    clearActionState($('package'));
+    if ($('package')) clearActionState($('package'));
 
-    $('download').classList.remove('completed');
+    if ($('download')) $('download').classList.remove('completed');
 
     document
         .querySelectorAll('[data-decision]')
@@ -852,8 +860,8 @@ $('authorise').onclick = async () => {
         { html: true }
     );
 
-    $('download').hidden = true;
-    $('download').removeAttribute('href');
+    if ($('download')) $('download').hidden = true;
+    if ($('download')) $('download').removeAttribute('href');
     $('authorise').disabled = true;
 
     correctionPollController =
@@ -939,8 +947,8 @@ document
                 const decision =
                     button.dataset.decision;
 
-                $('download').hidden = true;
-                $('download').removeAttribute('href');
+                if ($('download')) $('download').hidden = true;
+                if ($('download')) $('download').removeAttribute('href');
 
                 status(
                     `Saving whole-page decision: ${decision}...` +
@@ -1028,7 +1036,7 @@ document
                         }
 
                         clearActionState($('authorise'));
-                        clearActionState($('package'));
+                        if ($('package')) clearActionState($('package'));
 
                         $('download').classList.remove(
                             'completed'
@@ -1052,14 +1060,24 @@ document
                         return;
                     }
 
-                    markDecision(
-                        button,
-                        decision
-                    );
+                    markDecision(button, decision);
 
-                    status(
-                        `Whole-page decision saved: ${data.status}.`
-                    );
+                    if (decision === 'approved') {
+                        if (data.pdf_url) {
+                            status('Approved. Evidence saved. Downloading CLEAN PDF...<div class="loader"></div>', { html: true });
+                            await downloadCleanPdf(data.pdf_url, data.pdf_filename);
+                            status(`Approved. Evidence saved and ${data.pdf_filename} downloaded.`);
+                        } else {
+                            status(`Approved. Evidence saved. ${data.approved_page_count || 1} of ${data.page_count || pageCount} pages approved.`);
+                        }
+                        const nextButton = ensureNextPageButton();
+                        nextButton.textContent = data.batch_complete ? 'Next batch' : 'Next page';
+                        nextButton.hidden = false;
+                        if (data.batch_complete) nextButton.onclick = resetForNextUpload;
+                        else nextButton.onclick = loadNextPage;
+                    } else {
+                        status(`Whole-page decision saved: ${data.status}.`);
+                    }
 
                 } catch (error) {
                     status(
@@ -1076,197 +1094,103 @@ document
 
 
 /* ============================================================
-   BUILD EVIDENCE PACKAGE
+   CLEAN PDF DOWNLOAD / NEXT PAGE
    ============================================================ */
 
-$('package').onclick = async () => {
-    if (!sid) {
-        status('Create a session before building a package.');
-        return;
-    }
+function ensureNextPageButton() {
+    let button = $('next-page');
+    if (button) return button;
+    button = document.createElement('button');
+    button.id = 'next-page';
+    button.type = 'button';
+    button.textContent = 'Next page';
+    button.hidden = true;
+    const host = $('whole') || document.body;
+    host.appendChild(button);
+    button.onclick = loadNextPage;
+    return button;
+}
 
-    clearActionState($('package'));
-    $('download').classList.remove('completed');
-
-    $('download').hidden = true;
-    $('download').removeAttribute('href');
-
-    status(
-        'Building and uploading evidence package...' +
-        '<div class="loader"></div>',
-        { html: true }
-    );
-
-    $('package').disabled = true;
-
-    try {
-        const response = await fetch(
-            `/api/session/${sid}/finish`,
-            {
-                method: 'POST'
-            }
-        );
-
+async function downloadCleanPdf(url, filename) {
+    const response = await fetch(url, { cache: 'no-store' });
+    if (!response.ok) {
         const data = await readResponse(response);
-
-        if (!response.ok) {
-            status(
-                'Evidence packaging failed: ' +
-                describeError(
-                    data,
-                    `HTTP ${response.status}`
-                )
-            );
-            return;
-        }
-
-        if (!data.download_url) {
-            status(
-                'Evidence packaging failed: ' +
-                'server returned no download URL.'
-            );
-            return;
-        }
-
-        $('download').href = data.download_url;
-        $('download').hidden = false;
-
-        markCompleted($('package'));
-
-        const filename =
-            data.package_filename ||
-            'hf_04_5_training_and_audit.zip';
-
-        const packageBytes =
-            Number(data.package_bytes);
-
-        const byteText =
-            Number.isFinite(packageBytes)
-                ? ` (${packageBytes.toLocaleString()} bytes)`
-                : '';
-
-        status(
-            `Evidence package ready: ` +
-            `${filename}${byteText}.`
-        );
-
-    } catch (error) {
-        status(
-            'Evidence packaging failed: ' +
-            error.message
-        );
-
-    } finally {
-        $('package').disabled = false;
+        throw new Error(describeError(data, `HTTP ${response.status}`));
     }
-};
+    const blob = await response.blob();
+    if (!blob.size) throw new Error('The CLEAN PDF is empty.');
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = filename || 'cleaned_pages_CLEAN.pdf';
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+}
 
+function loadSessionPage(data) {
+    sid = data.page_id || data.session_id;
+    pageIndex = Number(data.page_index ?? pageIndex);
+    clearActionState($('authorise'));
+    document.querySelectorAll('[data-decision]').forEach(clearActionState);
+    page.onload = () => {
+        cv.width = page.naturalWidth;
+        cv.height = page.naturalHeight;
+        cv.style.width = page.naturalWidth + 'px';
+        cv.style.height = page.naturalHeight + 'px';
+        fit();
+    };
+    page.src = cacheBust(`/api/session/${sid}/image`);
+    mask.src = cacheBust(`/api/session/${sid}/overlay?rev=0`);
+    showStage('review');
+    status(`Page ${pageIndex + 1} of ${pageCount}: review the cleanup mask.`);
+    $('review').scrollIntoView({ behavior: 'smooth' });
+}
 
-/* ============================================================
-   DOWNLOAD EVIDENCE PACKAGE
-   ============================================================ */
-
-$('download').onclick = async event => {
-    event.preventDefault();
-
-    const url =
-        $('download').getAttribute('href');
-
-    if (!url) {
-        status(
-            'No evidence package is available to download.'
-        );
+async function loadNextPage() {
+    if (!batchId) {
+        resetForNextUpload();
         return;
     }
-
-    status(
-        'Downloading evidence package...' +
-        '<div class="loader"></div>',
-        { html: true }
+    const response = await fetch(
+        `/api/batch/${batchId}/next-mask?after_index=${pageIndex}`,
+        { cache: 'no-store' }
     );
-
-    try {
-        const response = await fetch(url);
-
-        if (!response.ok) {
-            const data = await readResponse(response);
-
-            status(
-                'Evidence download failed: ' +
-                describeError(
-                    data,
-                    `HTTP ${response.status}`
-                )
-            );
-
-            return;
-        }
-
-        const contentType =
-            response.headers.get('content-type') || '';
-
-        if (
-            contentType &&
-            !contentType.includes('application/zip') &&
-            !contentType.includes('application/octet-stream')
-        ) {
-            status(
-                'Evidence download failed: ' +
-                `unexpected content type ${contentType}.`
-            );
-            return;
-        }
-
-        const blob = await response.blob();
-
-        if (blob.size === 0) {
-            status(
-                'Evidence download failed: ' +
-                'server returned an empty file.'
-            );
-            return;
-        }
-
-        const objectUrl =
-            URL.createObjectURL(blob);
-
-        const temporaryLink =
-            document.createElement('a');
-
-        temporaryLink.href = objectUrl;
-        temporaryLink.download =
-            'hf_04_5_training_and_audit.zip';
-        temporaryLink.style.display = 'none';
-
-        document.body.appendChild(
-            temporaryLink
-        );
-
-        temporaryLink.click();
-        temporaryLink.remove();
-
-        setTimeout(
-            () => {
-                URL.revokeObjectURL(objectUrl);
-            },
-            1000
-        );
-
-        markCompleted($('download'));
-
-        status(
-            `Evidence package downloaded ` +
-            `(${blob.size.toLocaleString()} bytes).`
-        );
-
-    } catch (error) {
-        status(
-            'Evidence download failed: ' +
-            error.message
-        );
+    const data = await readResponse(response);
+    if (!response.ok) {
+        status('Next page failed: ' + describeError(data, `HTTP ${response.status}`));
+        return;
     }
-};
+    if (!data.page) {
+        status('The next page is still processing. Try Next page again shortly.');
+        return;
+    }
+    ensureNextPageButton().hidden = true;
+    loadSessionPage(data.page);
+}
 
+function resetForNextUpload() {
+    cancelCorrectionPolling();
+    sid = null;
+    batchId = null;
+    pageIndex = 0;
+    pageCount = 1;
+    sourceFilename = null;
+    $('file').value = '';
+    page.removeAttribute('src');
+    mask.removeAttribute('src');
+    $('original').removeAttribute('src');
+    $('corrected').removeAttribute('src');
+    $('note').value = '';
+    $('diaglinks').innerHTML = '';
+    ensureNextPageButton().hidden = true;
+    document.querySelectorAll('[data-decision]').forEach(clearActionState);
+    clearActionState($('authorise'));
+    showStage('upload');
+    status('Select the next file or batch.');
+}
 
 /* ============================================================
    INITIAL UI STATE
@@ -1275,8 +1199,8 @@ $('download').onclick = async event => {
 setMode('pan');
 showStage('upload');
 
-$('download').hidden = true;
-$('download').removeAttribute('href');
+if ($('download')) $('download').hidden = true;
+if ($('download')) $('download').removeAttribute('href');
 
 
 /* ============================================================
@@ -1330,7 +1254,7 @@ $('download').removeAttribute('href');
 
         const review = document.getElementById('review');
         const whole = document.getElementById('whole');
-        const download = document.getElementById('download');
+        const download = document.getElementById('next-page');
 
         let active = 0;
 

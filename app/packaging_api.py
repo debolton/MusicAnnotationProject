@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import json
-import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 
 from . import store
+from .clean_pdf import build_clean_pdf, clean_pdf_filename
 from .correction_pipeline import (
     A1_POLICY_ID,
     A5_N88_APPLY_TO_OPERATIONAL_OUTPUT,
@@ -17,12 +17,14 @@ from .correction_pipeline import (
     APP_VERSION,
     CORRECTION_CONTRACT,
     V78_POLICY_ID,
-    write_png,
 )
 from .final_evidence_upload import commit_final_approval_evidence
 
 
-FINAL_PACKAGE_FILES = (
+_OUTPUT_CONFIG = {}
+
+
+REQUIRED_APPROVAL_EVIDENCE = (
     "annotated_page.png",
     "reviewed_authoritative_seed_mask.png",
     "a1_corrected.png",
@@ -34,13 +36,140 @@ FINAL_PACKAGE_FILES = (
     "a5_n88_diagnostic_export_manifest.json",
     "operational_correction_audit.json",
     "whole_page_review.json",
-    "training_evidence_upload.json",
-    "package_manifest.json",
 )
 
 
-def evidence_zip_path(sid: str) -> Path:
-    return store.folder(sid) / "hf_04_5_training_and_audit.zip"
+def _operational_stage() -> str:
+    return "A5_N88" if A5_N88_APPLY_TO_OPERATIONAL_OUTPUT else "NOTEBOOK87_A1"
+
+
+def _batch_output_path(queue_store, batch_id: str) -> Path:
+    batch = queue_store.get_batch(batch_id)
+    pages = batch.get("pages") or []
+    if not pages:
+        raise RuntimeError(f"Batch has no pages: {batch_id}")
+    return store.folder(pages[0]["page_id"]) / clean_pdf_filename(batch["source_filename"])
+
+
+def _approval_manifest(*, get_a1_operator, get_a5_n88_config, a5_n88_bundle_dir: Path) -> dict:
+    a1_operator = get_a1_operator()
+    a5_config = get_a5_n88_config()
+    operational_stage = _operational_stage()
+    return {
+        "created_utc": datetime.now(timezone.utc).isoformat(),
+        "version": APP_VERSION,
+        "correction_contract": CORRECTION_CONTRACT,
+        "training_pair": [
+            "annotated_page.png",
+            "reviewed_authoritative_seed_mask.png",
+        ],
+        "raw_yolo_is_training_truth": False,
+        "v78_policy_id": V78_POLICY_ID,
+        "a1_policy_id": A1_POLICY_ID,
+        "v89_operator_sha256": getattr(a1_operator, "v89_operator_sha256", None),
+        "operational_output_policy_id": (
+            A5_N88_POLICY_ID if A5_N88_APPLY_TO_OPERATIONAL_OUTPUT else A1_POLICY_ID
+        ),
+        "operational_output_file": "operational_corrected.png",
+        "operational_output_stage": operational_stage,
+        "a5_n88_mode": True,
+        "a5_n88_applied_to_operational_output": bool(A5_N88_APPLY_TO_OPERATIONAL_OUTPUT),
+        "a5_n88_policy_id": getattr(a5_config, "a5_n88_policy_id", A5_N88_POLICY_ID),
+        "a5_n88_bundle_id": getattr(a5_config, "bundle_id", None) or Path(a5_n88_bundle_dir).name,
+        "a5_n88_channel_order": A5_N88_CHANNEL_ORDER,
+        "outside_authoritative_mask": "IMMUTABLE_OBSERVED",
+        "clean_image_used_at_runtime": False,
+    }
+
+
+def finalise_approved_page(
+    *,
+    queue_store,
+    sid: str,
+    get_a1_operator,
+    get_a5_n88_config,
+    a5_n88_bundle_dir: Path | None = None,
+) -> dict:
+    """Commit approved evidence and create a PDF only when the batch is complete."""
+    get_a1_operator = get_a1_operator or _OUTPUT_CONFIG.get("get_a1_operator")
+    get_a5_n88_config = get_a5_n88_config or _OUTPUT_CONFIG.get("get_a5_n88_config")
+    a5_n88_bundle_dir = a5_n88_bundle_dir or _OUTPUT_CONFIG.get("a5_n88_bundle_dir")
+    if get_a1_operator is None or get_a5_n88_config is None or a5_n88_bundle_dir is None:
+        raise RuntimeError("Approval output dependencies have not been configured.")
+    page = queue_store.get_page(sid)
+    if page["correction_review_status"] != "APPROVED":
+        raise RuntimeError("Correction review is not approved.")
+    directory = store.folder(sid)
+    missing = [name for name in REQUIRED_APPROVAL_EVIDENCE if not (directory / name).is_file()]
+    if missing:
+        raise RuntimeError(f"Approved correction evidence is incomplete: {missing}")
+    review = json.loads((directory / "whole_page_review.json").read_text(encoding="utf-8"))
+    manifest = _approval_manifest(
+        get_a1_operator=get_a1_operator,
+        get_a5_n88_config=get_a5_n88_config,
+        a5_n88_bundle_dir=a5_n88_bundle_dir,
+    )
+    evidence_review = {
+        "mask_status": review["mask_status"],
+        "correction_status": review.get("a5_n88_status"),
+        "a1_status": review.get("a1_status"),
+        "a5_n88_status": review.get("a5_n88_status"),
+        "failure_stage": review.get("a5_n88_failure_stage"),
+        "failure_type": review.get("a5_n88_failure_type"),
+        "notes": review.get("note", ""),
+        "operational_output_stage": _operational_stage(),
+        "a5_n88_applied_to_operational_output": bool(A5_N88_APPLY_TO_OPERATIONAL_OUTPUT),
+    }
+    receipt = commit_final_approval_evidence(
+        directory=directory,
+        sid=sid,
+        review=evidence_review,
+        approval_manifest=manifest,
+    )
+    manifest["training_evidence"] = receipt
+    manifest["files"] = [
+        {"name": path.name, "bytes": path.stat().st_size}
+        for path in sorted(directory.iterdir()) if path.is_file()
+    ]
+    (directory / "approval_manifest.json").write_text(
+        json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8"
+    )
+
+    batch = queue_store.get_batch(page["batch_id"])
+    pages = batch.get("pages") or []
+    approved = [p for p in pages if p["correction_review_status"] == "APPROVED"]
+    remaining = [p for p in pages if p["correction_review_status"] != "APPROVED"]
+    next_page = next((p for p in pages if p["page_index"] > page["page_index"]), None)
+    result = {
+        "evidence_committed": bool(receipt.get("stored")),
+        "training_evidence": receipt,
+        "batch_id": page["batch_id"],
+        "page_index": page["page_index"],
+        "page_count": len(pages),
+        "approved_page_count": len(approved),
+        "batch_complete": not remaining,
+        "next_page": next_page,
+        "next_page_url": (
+            f"/api/batch/{page['batch_id']}/next-mask?after_index={page['page_index']}"
+            if remaining else None
+        ),
+        "pdf_url": None,
+        "pdf_filename": None,
+    }
+    if not remaining:
+        image_paths = [
+            store.folder(p["page_id"]) / "operational_corrected.png"
+            for p in sorted(pages, key=lambda item: item["page_index"])
+        ]
+        output = _batch_output_path(queue_store, page["batch_id"])
+        build_clean_pdf(image_paths, output)
+        queue_store.update_batch(page["batch_id"], status="COMPLETED")
+        result.update({
+            "pdf_url": f"/api/batch/{page['batch_id']}/clean.pdf",
+            "pdf_filename": output.name,
+            "pdf_bytes": output.stat().st_size,
+        })
+    return result
 
 
 def create_packaging_router(
@@ -50,226 +179,46 @@ def create_packaging_router(
     get_a5_n88_config,
     a5_n88_bundle_dir: Path,
 ):
+    """Compatibility-named router. ZIP packaging has been removed."""
+    _OUTPUT_CONFIG.update({
+        "get_a1_operator": get_a1_operator,
+        "get_a5_n88_config": get_a5_n88_config,
+        "a5_n88_bundle_dir": a5_n88_bundle_dir,
+    })
     router = APIRouter()
 
-    @router.post(
-        "/api/session/{sid}/finish",
-        name="finish_session",
-    )
-    def finish(sid: str, request: Request):
-        page = queue_store.get_page(sid)
-        if page["correction_review_status"] != "APPROVED":
-            raise HTTPException(409, "Correction review is not approved")
-
-        directory = store.folder(sid)
-        session = store.load(sid)
-        review_path = directory / "whole_page_review.json"
-        if not review_path.is_file():
-            raise HTTPException(409, "Whole-page review is missing")
+    @router.get("/api/batch/{batch_id}/clean.pdf", name="download_clean_pdf")
+    def download_clean_pdf(batch_id: str):
         try:
-            review = json.loads(review_path.read_text(encoding="utf-8"))
-        except Exception as exc:
-            raise HTTPException(
-                500,
-                f"Whole-page review record is unreadable: {exc}",
-            ) from exc
-
-        required_approvals = {
-            "status": "approved",
-            "mask_status": "approved",
-            "a1_status": "approved",
-            "a5_n88_status": "approved",
-        }
-        failures = {
-            key: review.get(key)
-            for key, expected in required_approvals.items()
-            if review.get(key) != expected
-        }
-        if failures:
-            raise HTTPException(
-                409,
-                {"message": "Required approvals are incomplete", "failures": failures},
-            )
-
-        frozen_mask = directory / "reviewed_authoritative_seed_mask.png"
-        if not frozen_mask.is_file():
-            raise HTTPException(409, "Frozen authoritative mask is missing")
-        # Do not overwrite the frozen mask from the mutable working mask.
-
-        diagnostic_path = directory / "a5_n88_diagnostic_export_manifest.json"
-        try:
-            diagnostic = json.loads(diagnostic_path.read_text(encoding="utf-8"))
-            eligible_rows = int(diagnostic["eligible_rows"])
-            final_clean_rows = int(diagnostic["final_clean_rows"])
-        except Exception as exc:
-            raise HTTPException(
-                409,
-                f"A5-N88 diagnostic export is unavailable: {exc}",
-            ) from exc
-
-        required_before_upload = [
-            name
-            for name in FINAL_PACKAGE_FILES
-            if name not in {
-                "training_evidence_upload.json",
-                "package_manifest.json",
-            }
-        ]
-        missing = [
-            name
-            for name in required_before_upload
-            if not (directory / name).is_file()
-        ]
-        if missing:
-            raise HTTPException(
-                409,
-                {"message": "Correction package is incomplete", "missing": missing},
-            )
-
-        a1_operator = get_a1_operator()
-        a5_config = get_a5_n88_config()
-        operational_stage = (
-            "A5_N88"
-            if A5_N88_APPLY_TO_OPERATIONAL_OUTPUT
-            else "NOTEBOOK87_A1"
-        )
-        manifest = {
-            "created_utc": datetime.now(timezone.utc).isoformat(),
-            "version": APP_VERSION,
-            "correction_contract": CORRECTION_CONTRACT,
-            "training_pair": [
-                "annotated_page.png",
-                "reviewed_authoritative_seed_mask.png",
-            ],
-            "raw_yolo_is_training_truth": False,
-            "v78_policy_id": V78_POLICY_ID,
-            "a1_policy_id": A1_POLICY_ID,
-            "v89_operator_sha256": getattr(
-                a1_operator,
-                "v89_operator_sha256",
-                None,
-            ),
-            "operational_output_policy_id": (
-                A5_N88_POLICY_ID
-                if A5_N88_APPLY_TO_OPERATIONAL_OUTPUT
-                else A1_POLICY_ID
-            ),
-            "operational_output_file": "operational_corrected.png",
-            "operational_output_stage": operational_stage,
-            "a5_n88_mode": True,
-            "a5_n88_applied_to_operational_output": bool(
-                A5_N88_APPLY_TO_OPERATIONAL_OUTPUT
-            ),
-            "a5_n88_policy_id": getattr(
-                a5_config,
-                "a5_n88_policy_id",
-                A5_N88_POLICY_ID,
-            ),
-            "a5_n88_bundle_id": (
-                getattr(a5_config, "bundle_id", None)
-                or a5_n88_bundle_dir.name
-            ),
-            "a5_n88_channel_order": A5_N88_CHANNEL_ORDER,
-            "outside_authoritative_mask": "IMMUTABLE_OBSERVED",
-            "clean_image_used_at_runtime": False,
-            "files": [],
-        }
-
-        evidence_review = {
-            "mask_status": review["mask_status"],
-            "correction_status": review.get("a5_n88_status"),
-            "a1_status": review.get("a1_status"),
-            "a5_n88_status": review.get("a5_n88_status"),
-            "failure_stage": review.get("a5_n88_failure_stage"),
-            "failure_type": review.get("a5_n88_failure_type"),
-            "notes": review.get("note", ""),
-            "operational_output_stage": operational_stage,
-            "a5_n88_applied_to_operational_output": bool(
-                A5_N88_APPLY_TO_OPERATIONAL_OUTPUT
-            ),
-        }
-        training_evidence = commit_final_approval_evidence(
-            directory=directory,
-            sid=sid,
-            review=evidence_review,
-            package_manifest=manifest,
-        )
-
-        receipt = directory / "training_evidence_upload.json"
-        if not receipt.is_file():
-            raise HTTPException(
-                500,
-                "Evidence upload did not create training_evidence_upload.json",
-            )
-        manifest["training_evidence"] = training_evidence
-        manifest["files"] = []
-        for filename in FINAL_PACKAGE_FILES:
-            if filename == "package_manifest.json":
-                continue
-            path = directory / filename
-            if path.is_file():
-                manifest["files"].append(
-                    {"name": path.name, "bytes": path.stat().st_size}
-                )
-
-        manifest_path = directory / "package_manifest.json"
-        manifest_path.write_text(
-            json.dumps(manifest, indent=2, sort_keys=True),
-            encoding="utf-8",
-        )
-
-        missing_final = [
-            name
-            for name in FINAL_PACKAGE_FILES
-            if not (directory / name).is_file()
-        ]
-        if missing_final:
-            raise HTTPException(
-                409,
-                {"message": "Curated package is incomplete", "missing": missing_final},
-            )
-
-        output = evidence_zip_path(sid)
-        with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
-            for filename in FINAL_PACKAGE_FILES:
-                archive.write(directory / filename, filename)
-
-        if not output.is_file() or output.stat().st_size == 0:
-            raise HTTPException(500, "Evidence ZIP was not created correctly")
-
-        return {
-            "ok": True,
-            "package_created": True,
-            "package_filename": output.name,
-            "package_bytes": output.stat().st_size,
-            "operational_output_stage": operational_stage,
-            "training_evidence": training_evidence,
-            "a5_n88_eligible_diagnostic_rows": eligible_rows,
-            "a5_n88_final_clean_diagnostic_rows": final_clean_rows,
-            "download_url": str(
-                request.url_for("download_evidence_zip", sid=sid)
-            ),
-        }
-
-    @router.get(
-        "/api/session/{sid}/download.zip",
-        name="download_evidence_zip",
-    )
-    def download_evidence_zip(sid: str):
-        path = evidence_zip_path(sid)
+            path = _batch_output_path(queue_store, batch_id)
+        except KeyError as exc:
+            raise HTTPException(404, f"Unknown batch: {batch_id}") from exc
         if not path.is_file():
-            raise HTTPException(404, "Finish package has not been created")
-        if path.stat().st_size == 0:
-            raise HTTPException(500, "Evidence ZIP exists but is empty")
+            raise HTTPException(404, "The batch CLEAN PDF is not ready.")
         return FileResponse(
             path=str(path),
-            media_type="application/zip",
+            media_type="application/pdf",
             filename=path.name,
             headers={"Cache-Control": "no-store"},
         )
 
-    @router.get("/api/session/{sid}/download")
-    def download_evidence_zip_compatibility(sid: str):
-        return download_evidence_zip(sid)
+    @router.post("/api/session/{sid}/finish", name="finish_session")
+    def finish_compatibility(sid: str):
+        """Compatibility endpoint: finalisation now occurs during approval."""
+        try:
+            page = queue_store.get_page(sid)
+            batch_id = page["batch_id"]
+            path = _batch_output_path(queue_store, batch_id)
+        except KeyError as exc:
+            raise HTTPException(404, f"Unknown session: {sid}") from exc
+        if not path.is_file():
+            raise HTTPException(409, "Approve every page before downloading the CLEAN PDF.")
+        return {
+            "ok": True,
+            "batch_complete": True,
+            "pdf_filename": path.name,
+            "pdf_bytes": path.stat().st_size,
+            "pdf_url": f"/api/batch/{batch_id}/clean.pdf",
+        }
 
     return router

@@ -808,7 +808,7 @@ def commit_final_approval_evidence(
     directory: Path,
     sid: str,
     review: dict,
-    package_manifest: dict,
+    approval_manifest: dict,
 ) -> dict:
     """Persist final reviewed evidence to the HF S3-compatible bucket.
 
@@ -874,10 +874,10 @@ def commit_final_approval_evidence(
         a5_n88_path=a5_n88_path,
         review=review,
         operational_policy_id=str(
-            package_manifest.get("operational_output_policy_id", "")
+            approval_manifest.get("operational_output_policy_id", "")
         ),
-        a1_policy_id=str(package_manifest.get("a1_policy_id", "")),
-        a5_n88_policy_id=str(package_manifest.get("a5_n88_policy_id", "")),
+        a1_policy_id=str(approval_manifest.get("a1_policy_id", "")),
+        a5_n88_policy_id=str(approval_manifest.get("a5_n88_policy_id", "")),
     )
 
     staging_root = (
@@ -897,7 +897,7 @@ def commit_final_approval_evidence(
             sample_id=sample_id,
             review=review,
             sid=sid,
-            manifest=package_manifest,
+            manifest=approval_manifest,
         )
 
         correction_stage, correction_prefix = stage_correction_object(
@@ -907,7 +907,7 @@ def commit_final_approval_evidence(
             sample_id=sample_id,
             review=review,
             sid=sid,
-            manifest=package_manifest,
+            manifest=approval_manifest,
         )
 
         detector_receipt = commit_staged_object(

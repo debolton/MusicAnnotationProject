@@ -50,7 +50,7 @@ from .workers import StageWorker
 # Application identity and paths
 # ---------------------------------------------------------------------------
 
-APP_VERSION = "4.9.0-alpha-queue"
+APP_VERSION = "4.10.0-alpha"
 
 ROOT = Path(__file__).resolve().parents[1]
 
