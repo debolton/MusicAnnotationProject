@@ -90,12 +90,20 @@ HF_S3_ENDPOINT_ENV = "HF_S3_ENDPOINT_URL"
 HF_S3_REGION = "us-east-1"
 
 print(
+    "VISIBLE HF VARIABLES:",
+    sorted(
+        k for k in os.environ
+        if k.startswith(("HF_", "AWS_"))
+    )
+)
+
+print(
     "HF S3 environment:",
     {
-        "HF_S3_NAMESPACE": bool(os.environ.get("HF_S3_NAMESPACE").strip()),
-        "HF_S3_BUCKET": bool(os.environ.get("HF_S3_BUCKET").strip()),
-        "AWS_ACCESS_KEY_ID": bool(os.environ.get("AWS_ACCESS_KEY_ID").strip()),
-        "AWS_SECRET_ACCESS_KEY": bool(os.environ.get("AWS_SECRET_ACCESS_KEY").strip()),
+        "HF_S3_NAMESPACE": bool(os.environ.get("HF_S3_NAMESPACE")),
+        "HF_S3_BUCKET": bool(os.environ.get("HF_S3_BUCKET")),
+        "AWS_ACCESS_KEY_ID": bool(os.environ.get("AWS_ACCESS_KEY_ID")),
+        "AWS_SECRET_ACCESS_KEY": bool(os.environ.get("AWS_SECRET_ACCESS_KEY")),
     }
 )
 
