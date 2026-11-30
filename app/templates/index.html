@@ -194,6 +194,32 @@
   </footer>
 
   <div
+      id="waiting-popover"
+      class="waiting-popover"
+      hidden
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+  >
+      <div class="waiting-popover__card">
+          <div
+              class="waiting-popover__spinner"
+              aria-hidden="true"
+          ></div>
+
+          <div class="waiting-popover__content">
+              <strong id="waiting-popover-title">
+                  Processing
+              </strong>
+
+              <span id="waiting-popover-message">
+                  Please wait…
+              </span>
+          </div>
+      </div>
+  </div>
+
+  <div
     id="image-lightbox"
     class="image-lightbox"
     hidden

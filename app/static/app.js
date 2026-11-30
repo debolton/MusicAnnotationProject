@@ -39,6 +39,56 @@ function status(message, options = {}) {
     } else {
         element.textContent = message;
     }
+
+    /*
+     * Ordinary information, success and error messages clear any previous
+     * blocking waiting pop-over. waitingStatus() calls status() first and
+     * then opens the pop-over again, so genuine waits remain visible.
+     */
+    if (!element.querySelector('.loader')) {
+        hideWaiting();
+    }
+}
+
+
+function showWaiting(title, message) {
+    const popover = $('waiting-popover');
+
+    if (!popover) {
+        return;
+    }
+
+    const titleElement = $('waiting-popover-title');
+    const messageElement = $('waiting-popover-message');
+
+    if (titleElement) {
+        titleElement.textContent = title || 'Processing';
+    }
+
+    if (messageElement) {
+        messageElement.textContent = message || 'Please wait…';
+    }
+
+    popover.hidden = false;
+}
+
+
+function hideWaiting() {
+    const popover = $('waiting-popover');
+
+    if (popover) {
+        popover.hidden = true;
+    }
+}
+
+
+function waitingStatus(message, title = 'Processing') {
+    status(
+        message + '<div class="loader"></div>',
+        { html: true }
+    );
+
+    showWaiting(title, message);
 }
 
 
@@ -115,51 +165,23 @@ function fitWidth() {
         return;
     }
 
-    /*
-     * Mask review defaults to 90% of the available viewport width.
-     *
-     * Do not constrain against viewport height. Music pages are normally
-     * portrait-oriented and should be allowed to extend vertically so the
-     * reviewer can scroll down the page at a useful editing scale.
-     */
-    const targetWidth =
-        vp.clientWidth * 0.90;
+    const targetWidth = vp.clientWidth * 0.90;
 
-    zoom =
-        targetWidth /
-        page.naturalWidth;
-
-    /*
-     * Avoid accidentally enlarging a small source image above its native
-     * pixel dimensions.
-     */
     zoom = Math.min(
         1,
-        zoom
+        targetWidth / page.naturalWidth
     );
 
     applyZoom();
 
-    /*
-     * applyZoom() sets the scaled stage dimensions. Centre the page
-     * horizontally while returning review to the top of the score.
-     */
-    requestAnimationFrame(
-        () => {
-            const left = Math.max(
-                0,
-                (
-                    vp.scrollWidth -
-                    vp.clientWidth
-                ) / 2
-            );
+    requestAnimationFrame(() => {
+        const left = Math.max(
+            0,
+            (vp.scrollWidth - vp.clientWidth) / 2
+        );
 
-            vp.scrollTo(
-                left,
-                0
-            );
-        }
-    );
+        vp.scrollTo(left, 0);
+    });
 }
 
 
@@ -298,10 +320,9 @@ $('generate').onclick = async () => {
     const formData = new FormData();
     formData.append('file', file);
 
-    status(
-        'Running annotation detector...' +
-        '<div class="loader"></div>',
-        { html: true }
+    waitingStatus(
+        'Running annotation detector...',
+        'Preparing mask'
     );
 
     try {
@@ -366,7 +387,7 @@ $('generate').onclick = async () => {
             cv.style.height =
                 page.naturalHeight + 'px';
 
-            fit();
+            fitWidth();
         };
 
         page.src = cacheBust(data.image_url);
@@ -765,18 +786,13 @@ async function waitForCorrection(
             );
         }
 
-        status(
+        waitingStatus(
             correctionStatus === 'RUNNING'
-                ? (
-                    'Running Notebook 87 A1 and ' +
-                    'A5-N88 cleanup...' +
-                    '<div class="loader"></div>'
-                )
-                : (
-                    'A5-N88 correction is queued...' +
-                    '<div class="loader"></div>'
-                ),
-            { html: true }
+                ? 'Running Notebook 87 A1 and A5-N88 cleanup...'
+                : 'A5-N88 correction is queued...',
+            correctionStatus === 'RUNNING'
+                ? 'Preparing corrected page'
+                : 'Cleanup queued'
         );
 
         await sleep(
@@ -792,6 +808,7 @@ async function waitForCorrection(
 
 
 function showCorrectionResult(data) {
+    hideWaiting();
     markCompleted($('authorise'));
     showStage('whole');
     $('original').src = cacheBust(data.original_url);
@@ -822,10 +839,9 @@ async function loadCorrectionAt(index) {
     sid = maskSessionIds[index];
     $('note').value = '';
     correctionPollController = new AbortController();
-    status(
-        `Preparing cleanup review ${index + 1} of ${pageCount}...` +
-        '<div class="loader"></div>',
-        { html: true }
+    waitingStatus(
+        `Preparing cleanup review ${index + 1} of ${pageCount}...`,
+        'Preparing corrected page'
     );
     try {
         const completed = await correctionStatusFor(sid, {
@@ -841,10 +857,9 @@ async function beginCorrectionReview() {
     if (!maskSessionIds.length) {
         throw new Error('The batch contains no reviewed masks.');
     }
-    status(
-        'All masks are authorised. Preparing the first cleanup review...' +
-        '<div class="loader"></div>',
-        { html: true }
+    waitingStatus(
+        'All masks are authorised. Preparing the first cleanup review...',
+        'Preparing corrected page'
     );
     await loadCorrectionAt(0);
 }
@@ -862,11 +877,11 @@ $('authorise').onclick = async () => {
     clearActionState($('authorise'));
     document.querySelectorAll('[data-decision]').forEach(clearActionState);
     $('authorise').disabled = true;
-    status(
+    waitingStatus(
         pageCount > 1
-            ? `Authorising mask ${pageIndex + 1} of ${pageCount} and queueing cleanup...<div class="loader"></div>`
-            : 'Authorising mask and queueing cleanup...<div class="loader"></div>',
-        { html: true }
+            ? `Authorising mask ${pageIndex + 1} of ${pageCount} and queueing cleanup...`
+            : 'Authorising mask and queueing cleanup...',
+        'Authorising mask'
     );
     try {
         const response = await fetch(
@@ -917,10 +932,9 @@ document
                 if ($('download')) $('download').hidden = true;
                 if ($('download')) $('download').removeAttribute('href');
 
-                status(
-                    `Saving whole-page decision: ${decision}...` +
-                    '<div class="loader"></div>',
-                    { html: true }
+                waitingStatus(
+                    `Saving whole-page decision: ${decision}...`,
+                    'Saving decision'
                 );
 
                 const approved =
@@ -1029,7 +1043,10 @@ document
 
                     if (decision === 'approved') {
                         if (data.pdf_url) {
-                            status('Approved. Evidence saved. Downloading CLEAN PDF...<div class="loader"></div>', { html: true });
+                            waitingStatus(
+                                'Approved. Evidence saved. Downloading CLEAN PDF...',
+                                'Downloading CLEAN PDF'
+                            );
                             await downloadCleanPdf(data.pdf_url, data.pdf_filename);
                             status(`Approved. Evidence saved and ${data.pdf_filename} downloaded.`);
                         } else {
@@ -1096,6 +1113,7 @@ async function downloadCleanPdf(url, filename) {
 }
 
 function loadSessionPage(data) {
+    hideWaiting();
     sid = data.page_id || data.session_id;
     pageIndex = Number(data.page_index ?? pageIndex);
     if (!maskSessionIds.includes(sid)) {
@@ -1124,11 +1142,10 @@ async function loadNextMaskAutomatically() {
         );
     }
 
-    status(
+    waitingStatus(
         `Mask ${pageIndex + 1} of ${pageCount} authorised. ` +
-        'Preparing the next mask...' +
-        '<div class="loader"></div>',
-        { html: true }
+        'Preparing the next mask...',
+        'Preparing next mask'
     );
 
     while (true) {
@@ -1258,13 +1275,12 @@ async function loadNextMaskAutomatically() {
                 'AUTHORISED'
         ).length;
 
-        status(
+        waitingStatus(
             `Mask ${pageIndex + 1} of ${pageCount} authorised. ` +
             `${remaining} mask` +
             `${remaining === 1 ? '' : 's'} remaining. ` +
-            'Preparing the next page...' +
-            '<div class="loader"></div>',
-            { html: true }
+            'Preparing the next page...',
+            'Preparing next mask'
         );
 
         await sleep(400);
@@ -1282,6 +1298,7 @@ async function loadNextCorrection() {
 }
 
 function resetForNextUpload() {
+    hideWaiting();
     cancelCorrectionPolling();
     sid = null;
     batchId = null;
@@ -1308,138 +1325,90 @@ function resetForNextUpload() {
    FULL-SIZE PAGE INSPECTION
    ============================================================ */
 
-const imageLightbox =
-    $('image-lightbox');
-
-const imageLightboxImage =
-    $('image-lightbox-image');
-
-const imageLightboxClose =
-    $('image-lightbox-close');
+const imageLightbox = $('image-lightbox');
+const imageLightboxImage = $('image-lightbox-image');
+const imageLightboxClose = $('image-lightbox-close');
 
 
-function openImageLightbox(
-    sourceImage
-) {
+function openImageLightbox(sourceImage) {
     if (
+        !imageLightbox ||
+        !imageLightboxImage ||
         !sourceImage ||
         !sourceImage.src
     ) {
         return;
     }
 
-    imageLightboxImage.src =
-        sourceImage.src;
-
-    imageLightboxImage.alt =
-        sourceImage.alt || 'Page inspection';
-
+    imageLightboxImage.src = sourceImage.src;
+    imageLightboxImage.alt = sourceImage.alt || 'Page inspection';
     imageLightbox.hidden = false;
+    document.body.classList.add('lightbox-open');
 
-    document.body.classList.add(
-        'lightbox-open'
-    );
-
-    imageLightboxClose.focus();
+    if (imageLightboxClose) {
+        imageLightboxClose.focus();
+    }
 }
 
 
 function closeImageLightbox() {
+    if (!imageLightbox || !imageLightboxImage) {
+        return;
+    }
+
     imageLightbox.hidden = true;
-
-    imageLightboxImage.removeAttribute(
-        'src'
-    );
-
-    document.body.classList.remove(
-        'lightbox-open'
-    );
+    imageLightboxImage.removeAttribute('src');
+    document.body.classList.remove('lightbox-open');
 }
 
 
-[
-    $('original'),
-    $('corrected')
-].forEach(
-    image => {
-        image.addEventListener(
-            'click',
-            () => {
-                openImageLightbox(
-                    image
-                );
-            }
-        );
-
-        /*
-         * Make keyboard inspection possible as well.
-         */
+[$('original'), $('corrected')]
+    .filter(Boolean)
+    .forEach(image => {
         image.tabIndex = 0;
+        image.setAttribute('role', 'button');
 
-        image.setAttribute(
-            'role',
-            'button'
-        );
+        image.addEventListener('click', () => {
+            openImageLightbox(image);
+        });
 
-        image.addEventListener(
-            'keydown',
-            event => {
-                if (
-                    event.key === 'Enter' ||
-                    event.key === ' '
-                ) {
-                    event.preventDefault();
-
-                    openImageLightbox(
-                        image
-                    );
-                }
+        image.addEventListener('keydown', event => {
+            if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                openImageLightbox(image);
             }
-        );
-    }
-);
+        });
+    });
 
+if (imageLightboxClose) {
+    imageLightboxClose.addEventListener('click', closeImageLightbox);
+}
 
-imageLightboxClose.addEventListener(
-    'click',
-    closeImageLightbox
-);
-
-
-imageLightbox.addEventListener(
-    'click',
-    event => {
-        /*
-         * Close only when the dark backdrop itself
-         * is clicked. Clicking the score does nothing.
-         */
-        if (
-            event.target ===
-            imageLightbox
-        ) {
+if (imageLightbox) {
+    imageLightbox.addEventListener('click', event => {
+        if (event.target === imageLightbox) {
             closeImageLightbox();
         }
-    }
-);
+    });
+}
 
-
-document.addEventListener(
-    'keydown',
-    event => {
-        if (
-            event.key === 'Escape' &&
-            !imageLightbox.hidden
-        ) {
-            closeImageLightbox();
-        }
+document.addEventListener('keydown', event => {
+    if (
+        event.key === 'Escape' &&
+        imageLightbox &&
+        !imageLightbox.hidden
+    ) {
+        closeImageLightbox();
     }
-);
+});
+
 
 /* ============================================================
    INITIAL UI STATE
    ============================================================ */
 
 setMode('pan');
+hideWaiting();
 showStage('upload');
 
 if ($('download')) $('download').hidden = true;
