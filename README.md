@@ -1,5 +1,5 @@
 ---
-title: Music Annotation HF-04.12 (ALPHA version)
+title: Music Annotation HF-04.13 (ALPHA version)
 emoji: 🎼
 colorFrom: blue
 colorTo: green
@@ -8,7 +8,15 @@ app_port: 7860
 license: mit
 ---
 
-# Music Annotation Removal Tool — HF-04.11 Alpha
+# Music Annotation Removal Tool - HF-04.13 Alpha
+
+Add
+- Delete batches
+- Restyled buttons so they animate when pressed
+- Skip back to step 1 when you get bored of the batch you are running
+
+
+# Music Annotation Removal Tool — HF-04.12 Alpha
 
 Add in 'resume batches' functionality from the start page, as well as uploading a new file.  This allows a user to come back to previously started batches rather than 'wasting' them.  Batches clear when the HF Space is restarted.
 

@@ -57,6 +57,8 @@
 
     <div id="status" class="status-banner" role="status" aria-live="polite">Upload an annotated page or multi-page PDF.</div>
 
+    <div id="workflow-actions" class="workflow-actions" hidden><button id="back-to-start" type="button" class="button">Leave this batch for later and return to step 1</button></div>
+
     <section id="upload" class="panel upload-panel">
       <div class="panel-heading">
         <div class="panel-number">01</div>
@@ -64,6 +66,7 @@
           <p class="eyebrow">START HERE</p>
           <h2>Upload annotated score</h2>
           <p> Start a new batch from an image or PDF, or continue an incomplete batch from its first outstanding review.</p>
+          <p> Now accepts zip files containing images, single page pdfs, or multi-page pdfs.</p>
         </div>
       </div>
 
@@ -237,6 +240,7 @@
       aria-busy="true"
   >
       <div class="waiting-popover__card">
+        <button id="waiting-popover-dismiss" class="waiting-popover__dismiss" type="button" aria-label="Dismiss waiting message">×</button>
           <div
               class="waiting-popover__spinner"
               aria-hidden="true"

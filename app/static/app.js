@@ -50,11 +50,28 @@ function waitingStatus(message, title = 'Processing') {
     showWaiting(title, message);
 }
 
+const waitingDismiss = $('waiting-popover-dismiss');
+if (waitingDismiss) waitingDismiss.onclick = hideWaiting;
+const backToStart = $('back-to-start');
+if (backToStart) backToStart.onclick = () => {
+    hideWaiting();
+    cancelCorrectionPolling();
+    sid = null; batchId = null; pageIndex = 0; pageCount = 1;
+    maskSessionIds = []; correctionReviewIndex = -1;
+    page.removeAttribute('src'); mask.removeAttribute('src');
+    $('original').removeAttribute('src'); $('corrected').removeAttribute('src');
+    showStage('upload');
+    status('Batch left for later. Resume it from “Browse incomplete batches”.');
+    window.scrollTo({top:0, behavior:'smooth'});
+};
+
 function showStage(stageName) {
     workflowPhase = stageName;
     $('upload').hidden = stageName !== 'upload';
     $('review').hidden = stageName !== 'review';
     $('whole').hidden = stageName !== 'whole';
+    const actions = $('workflow-actions');
+    if (actions) actions.hidden = stageName === 'upload';
 }
 
 function clearActionState(element) {
@@ -450,7 +467,8 @@ async function resumeBatch(selectedBatchId, button) {
         status('The selected batch has no batch ID.');
         return;
     }
-    button.disabled = true;
+    button.classList.add('processing');
+        button.disabled = true;
     cancelCorrectionPolling();
     waitingStatus('Restoring the selected batch...', 'Restarting batch');
     try {
@@ -531,6 +549,7 @@ $('generate').onclick = async () => {
     cancelCorrectionPolling();
     const formData = new FormData();
     formData.append('file', file);
+    $('generate').classList.add('processing');
     waitingStatus('Running annotation detector...', 'Preparing mask');
     try {
         const response = await fetch('/api/session', { method: 'POST', body: formData });
@@ -567,6 +586,7 @@ $('generate').onclick = async () => {
         };
         page.src = cacheBust(data.image_url);
         mask.src = cacheBust(data.overlay_url);
+        $('generate').classList.remove('processing');
         markCompleted($('generate'));
         showStage('review');
         status(pageCount > 1
@@ -728,7 +748,8 @@ async function waitForCorrection(statusUrl, options = {}) {
 
 function showCorrectionResult(data) {
     hideWaiting();
-    markCompleted($('authorise'));
+    $('authorise').classList.remove('processing');
+        markCompleted($('authorise'));
     showStage('whole');
     $('original').src = cacheBust(data.original_url);
     $('corrected').src = cacheBust(data.corrected_url);
@@ -777,6 +798,7 @@ $('authorise').onclick = async () => {
     cancelCorrectionPolling();
     clearActionState($('authorise'));
     document.querySelectorAll('[data-decision]').forEach(clearActionState);
+    $('authorise').classList.add('processing');
     $('authorise').disabled = true;
     waitingStatus(
         pageCount > 1
@@ -880,6 +902,7 @@ document.querySelectorAll('[data-decision]').forEach(button => {
         } catch (error) {
             status('Whole-page decision failed: ' + error.message);
         } finally {
+            button.classList.remove('processing');
             button.disabled = false;
         }
     };

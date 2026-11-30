@@ -626,3 +626,6 @@ textarea:focus{outline:3px solid rgba(23,105,170,.16);border-color:var(--blue)}
   *{scroll-behavior:auto!important;transition:none!important}
   .loader,.waiting-popover__spinner{animation-duration:1.5s}
 }
+
+/* Added UX controls */
+.workflow-actions{display:flex;justify-content:flex-end;margin:-8px 0 20px}.waiting-popover__card{position:relative;padding-right:58px}.waiting-popover__dismiss{position:absolute;right:9px;top:9px;width:34px;height:34px;min-height:34px;padding:0;border-radius:50%;background:transparent;color:#6e5614}.waiting-popover__hint{font-size:.78rem;color:#7b672d}.button.processing{background:var(--amber);border-color:var(--amber);color:#fff}.button.processing:before{content:"";display:inline-block;width:13px;height:13px;margin-right:8px;border:2px solid #ffffff66;border-top-color:#fff;border-radius:50%;animation:spin .8s linear infinite}@media(max-width:520px){.workflow-actions .button{width:100%}}
