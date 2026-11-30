@@ -74,3 +74,27 @@ def delete(
     )
 
     return True
+
+def delete_many(session_ids: list[str]) -> dict:
+    """Best-effort removal of several runtime sessions."""
+    deleted = []
+    missing = []
+    failures = []
+    for sid in session_ids:
+        try:
+            if delete(sid):
+                deleted.append(sid)
+            else:
+                missing.append(sid)
+        except Exception as exc:
+            failures.append({
+                "page_id": sid,
+                "error_type": type(exc).__name__,
+                "error_message": str(exc),
+            })
+    return {
+        "deleted": deleted,
+        "missing": missing,
+        "failures": failures,
+        "complete": not failures,
+    }

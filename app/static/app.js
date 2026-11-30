@@ -173,22 +173,41 @@ function formatBatchDate(value) {
     });
 }
 
-function describeBatchProgress(batch) {
-    const pageTotal = Number(batch.page_count) || 0;
-    switch (batch.progress_state) {
-        case 'MASK_REVIEW_READY':
-            return `${batch.mask_authorised || 0} of ${pageTotal} masks authorised`;
-        case 'MASK_PREPARING':
-        case 'PREPARING_MASKS':
-            return `${batch.yolo_complete || 0} of ${pageTotal} masks prepared`;
-        case 'CORRECTION_PENDING':
-        case 'CORRECTION_RUNNING':
-            return `${batch.correction_complete || 0} of ${pageTotal} corrections complete`;
-        case 'CORRECTION_REVIEW_READY':
-            return `${batch.approved || 0} of ${pageTotal} corrected pages approved`;
-        default:
-            return `${batch.approved || 0} of ${pageTotal} pages approved`;
-    }
+function describeBatchProgress(
+    batch
+) {
+    const pageTotal =
+        Number(
+            batch.page_count
+        ) || 0;
+
+    const masksDrafted =
+        Number(
+            batch.yolo_complete
+        ) || 0;
+
+    const masksAuthorised =
+        Number(
+            batch.mask_authorised
+        ) || 0;
+
+    const cleanPagesPrepared =
+        Number(
+            batch.correction_complete
+        ) || 0;
+
+    const cleanPagesApproved =
+        Number(
+            batch.approved
+        ) || 0;
+
+    return {
+        masksDrafted,
+        masksAuthorised,
+        cleanPagesPrepared,
+        cleanPagesApproved,
+        pageTotal
+    };
 }
 
 function createIncompleteBatchRow(batch) {
@@ -198,12 +217,57 @@ function createIncompleteBatchRow(batch) {
     details.className = 'batch-list-item__details';
     const name = document.createElement('strong');
     name.textContent = batch.source_filename || 'Unnamed batch';
-    const progress = document.createElement('span');
-    progress.textContent = describeBatchProgress(batch);
+    const progress = describeBatchProgress(batch);
+    const progressList = document.createElement('div');
+    progressList.className = 'batch-progress';
+    const maskDraftProgress = document.createElement('span');
+    maskDraftProgress.textContent = `${progress.masksDrafted} of ${progress.pageTotal} masks prepared`;
+    const maskReviewProgress = document.createElement('span');
+    maskReviewProgress.textContent = `${progress.masksAuthorised} of ${progress.pageTotal} masks authorised`;
+    const cleanPreparedProgress = document.createElement('span');
+    cleanPreparedProgress.textContent = `${progress.cleanPagesPrepared} of ${progress.pageTotal} clean pages prepared`;
+    const cleanApprovedProgress = document.createElement('span');
+    cleanApprovedProgress.textContent = `${progress.cleanPagesApproved} of ${progress.pageTotal} clean pages approved`;
+
+    progressList.append(
+        maskDraftProgress,
+        maskReviewProgress,
+        cleanPreparedProgress,
+        cleanApprovedProgress
+    );
+
+    maskDraftProgress.classList.toggle(
+        'is-complete',
+        progress.pageTotal > 0 &&
+        progress.masksDrafted ===
+            progress.pageTotal
+    );
+
+    maskReviewProgress.classList.toggle(
+        'is-complete',
+        progress.pageTotal > 0 &&
+        progress.masksAuthorised ===
+            progress.pageTotal
+    );
+
+    cleanPreparedProgress.classList.toggle(
+        'is-complete',
+        progress.pageTotal > 0 &&
+        progress.cleanPagesPrepared ===
+            progress.pageTotal
+    );
+
+    cleanApprovedProgress.classList.toggle(
+        'is-complete',
+        progress.pageTotal > 0 &&
+        progress.cleanPagesApproved ===
+            progress.pageTotal
+    );
+
     const updated = document.createElement('small');
     const updatedText = formatBatchDate(batch.updated_utc);
     updated.textContent = updatedText ? `Last updated ${updatedText}` : '';
-    details.append(name, progress);
+    details.append(name, progressList);
     if (updated.textContent) details.appendChild(updated);
 
     const actions = document.createElement('div');

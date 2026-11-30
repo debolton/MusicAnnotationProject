@@ -4,6 +4,7 @@ import logging
 import threading
 
 from .queue_models import JobStage
+from . import store
 
 
 log = logging.getLogger(__name__)
@@ -164,77 +165,66 @@ class StageWorker:
         self,
         job: dict,
     ) -> None:
-        """Execute one job already claimed atomically by QueueStore."""
-        job_id = str(
-            job["job_id"]
-        )
-
-        page_id = str(
-            job["page_id"]
-        )
-
-        stage = str(
-            job["stage"]
-        )
-
-        worker_name = (
-            threading.current_thread().name
-        )
-
+        """Execute a claimed job, discarding output when deletion is requested."""
+        job_id = str(job["job_id"])
+        batch_id = str(job["batch_id"])
+        page_id = str(job["page_id"])
+        stage = str(job["stage"])
+        worker_name = threading.current_thread().name
         log.info(
             "%s starting job %s: stage=%s page=%s attempt=%s",
-            worker_name,
-            job_id,
-            stage,
-            page_id,
-            job.get("attempt"),
+            worker_name, job_id, stage, page_id, job.get("attempt"),
         )
-
         try:
+            if self.queue_store.is_batch_cancelling(batch_id):
+                self._cancel_claimed_job(job)
+                return
             if stage == JobStage.YOLO.value:
-                self._run_yolo_stage(
-                    page_id
-                )
-
-            elif (
-                stage
-                == JobStage.CORRECTION.value
-            ):
-                self._run_correction_stage(
-                    page_id
-                )
-
+                self._run_yolo_stage(page_id)
+            elif stage == JobStage.CORRECTION.value:
+                self._run_correction_stage(page_id, batch_id)
             else:
-                raise RuntimeError(
-                    f"Unknown queue stage: {stage}"
-                )
-
-            self.queue_store.finish_job(
-                job_id
-            )
-
+                raise RuntimeError(f"Unknown queue stage: {stage}")
+            if self.queue_store.is_batch_cancelling(batch_id):
+                self._cancel_claimed_job(job)
+                return
+            self.queue_store.finish_job(job_id)
             log.info(
                 "%s completed job %s: stage=%s page=%s",
-                worker_name,
-                job_id,
-                stage,
-                page_id,
+                worker_name, job_id, stage, page_id,
             )
-
         except Exception as exc:
+            if self.queue_store.is_batch_cancelling(batch_id):
+                log.info(
+                    "Discarding exception from cancelled job %s: %s",
+                    job_id, exc,
+                )
+                self._cancel_claimed_job(job)
+                return
             log.exception(
-                "%s background stage failed: "
-                "job=%s stage=%s page=%s",
-                worker_name,
-                job_id,
-                stage,
-                page_id,
+                "%s background stage failed: job=%s stage=%s page=%s",
+                worker_name, job_id, stage, page_id,
             )
+            self._record_failure(job=job, exc=exc)
 
-            self._record_failure(
-                job=job,
-                exc=exc,
-            )
+    def _cancel_claimed_job(self, job: dict) -> None:
+        """Relinquish a cancelled job and complete deferred batch deletion."""
+        job_id = str(job["job_id"])
+        batch_id = str(job["batch_id"])
+        self.queue_store.cancel_job(job_id)
+        final = self.queue_store.finalize_cancelled_batch(batch_id)
+        page_ids = final.get("page_ids") or []
+        if page_ids:
+            cleanup = store.delete_many(page_ids)
+            if cleanup["failures"]:
+                log.error(
+                    "Batch %s deleted but session cleanup had failures: %s",
+                    batch_id, cleanup["failures"],
+                )
+        log.info(
+            "Cancelled job %s and processed deletion for batch %s.",
+            job_id, batch_id,
+        )
 
     def _run_yolo_stage(
         self,
@@ -266,6 +256,7 @@ class StageWorker:
     def _run_correction_stage(
         self,
         page_id: str,
+        batch_id: str,
     ) -> None:
         """Run correction from the frozen authoritative reviewed mask."""
         page = self.queue_store.get_page(
@@ -307,6 +298,8 @@ class StageWorker:
 
         if self.serialise_correction:
             with self.correction_lock:
+                if self.queue_store.is_batch_cancelling(batch_id):
+                    return
                 self.run_correction(
                     page_id
                 )

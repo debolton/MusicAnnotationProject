@@ -405,155 +405,49 @@ def create_batch_router(
         batch_id: str,
     ):
         try:
-            deleted = (
-                queue_store.delete_batch(
-                    batch_id,
-                    allow_completed=False,
-                )
+            deletion = queue_store.request_batch_deletion(
+                batch_id,
+                allow_completed=False,
             )
-
         except KeyError as exc:
             raise HTTPException(
                 status_code=404,
-                detail=(
-                    "Unknown batch: "
-                    f"{batch_id}"
-                ),
+                detail=f"Unknown batch: {batch_id}",
             ) from exc
-
         except QueueConflict as exc:
             raise HTTPException(
                 status_code=409,
                 detail=str(exc),
             ) from exc
 
-        deleted_sessions = []
-        missing_sessions = []
-        cleanup_failures = []
-
-        for page_id in deleted["page_ids"]:
-            try:
-                removed = store.delete(
-                    page_id
-                )
-
-                if removed:
-                    deleted_sessions.append(
-                        page_id
-                    )
-
-                else:
-                    missing_sessions.append(
-                        page_id
-                    )
-
-            except Exception as exc:
-                cleanup_failures.append(
-                    {
-                        "page_idd": page_id,
-                        "error_type":
-                            type(exc).__name__,
-                        "error_message":
-                            str(exc),
-                    }
-                )
-
-        batch = deleted["batch"]
-
-        return {
-            "deleted": True,
-            "batch_id": batch_id,
-            "source_filename":
-                batch["source_filename"],
-           "deleted_pages":
-                len(deleted["page_ids"]),
-            "deleted_sessions":
-                len(deleted_sessions),
-            "missing_sessions":
-                len(missing_sessions),
-            "cleanup_failures":
-                cleanup_failures,
-            "cleanup_complete":
-                not cleanup_failures,
+        cleanup = {
+            "deleted": [],
+            "missing": [],
+            "failures": [],
+            "complete": True,
         }
+        if not deletion["deletion_pending"]:
+            cleanup = store.delete_many(deletion.get("page_ids") or [])
 
-    @router.delete(
-        "/api/batch/{batch_id}"
-    )
-    def delete_batch(
-        batch_id: str,
-    ):
-        try:
-            deleted = (
-                queue_store.delete_batch(
-                    batch_id,
-                    allow_completed=False,
-                )
-            )
-
-        except KeyError as exc:
-            raise HTTPException(
-                status_code=404,
-                detail=(
-                    "Unknown batch: "
-                    f"{batch_id}"
-                ),
-            ) from exc
-
-        except QueueConflict as exc:
-            raise HTTPException(
-                status_code=409,
-                detail=str(exc),
-            ) from exc
-
-        deleted_sessions = []
-        missing_sessions = []
-        cleanup_failures = []
-
-        for page_id in deleted["page_ids"]:
-            try:
-                removed = store.delete(
-                    page_id
-                )
-
-                if removed:
-                    deleted_sessions.append(
-                        page_id
-                    )
-
-                else:
-                    missing_sessions.append(
-                        page_id
-                    )
-
-            except Exception as exc:
-                cleanup_failures.append(
-                    {
-                        "page_idd": page_id,
-                        "error_type":
-                            type(exc).__name__,
-                        "error_message":
-                            str(exc),
-                    }
-                )
-
-        batch = deleted["batch"]
-
+        batch = deletion["batch"]
         return {
-            "deleted": True,
+            "deleted": not deletion["deletion_pending"],
+            "deletion_pending": deletion["deletion_pending"],
             "batch_id": batch_id,
-            "source_filename":
-                batch["source_filename"],
-           "deleted_pages":
-                len(deleted["page_ids"]),
-            "deleted_sessions":
-                len(deleted_sessions),
-            "missing_sessions":
-                len(missing_sessions),
-            "cleanup_failures":
-                cleanup_failures,
-            "cleanup_complete":
-                not cleanup_failures,
+            "source_filename": batch["source_filename"],
+            "cancelled_pending_jobs": deletion["cancelled_pending_jobs"],
+            "running_jobs_finishing": deletion["running_jobs"],
+            "page_count": len(deletion["pages"]),
+            "deleted_sessions": len(cleanup["deleted"]),
+            "missing_sessions": len(cleanup["missing"]),
+            "cleanup_failures": cleanup["failures"],
+            "cleanup_complete": cleanup["complete"],
+            "message": (
+                "Outstanding work was cancelled. The currently running job "
+                "will be discarded and the batch removed when it returns."
+                if deletion["deletion_pending"]
+                else "Outstanding work was cancelled and the batch was deleted."
+            ),
         }
 
     @router.get(

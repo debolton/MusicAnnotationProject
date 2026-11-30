@@ -17,6 +17,7 @@ BATCH_STATUSES = {
     "PROCESSING",
     "COMPLETE",
     "FAILED",
+    "CANCELLING",
 }
 
 JOB_STATUSES = {
@@ -24,6 +25,7 @@ JOB_STATUSES = {
     "RUNNING",
     "SUCCEEDED",
     "FAILED",
+    "CANCELLED",
 }
 
 YOLO_STATUSES = {
@@ -703,9 +705,11 @@ class QueueStore:
             try:
                 row = db.execute(
                     """
-                    SELECT *
-                    FROM jobs
-                    WHERE status = 'PENDING'
+                    SELECT j.*
+                    FROM jobs j
+                    JOIN batches b ON b.batch_id = j.batch_id
+                    WHERE j.status = 'PENDING'
+                      AND b.status != 'CANCELLING'
                     ORDER BY
                         priority ASC,
                         created_utc ASC,
@@ -1534,122 +1538,173 @@ class QueueStore:
 
         return batches
     
-    def delete_batch(
+    def is_batch_cancelling(self, batch_id: str) -> bool:
+        """Return True when deletion has been requested for the batch."""
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT status FROM batches WHERE batch_id = ?",
+                (batch_id,),
+            ).fetchone()
+        if row is None:
+            return True
+        return row["status"] == "CANCELLING"
+
+    def cancel_job(self, job_id: str) -> None:
+        """Mark a claimed job cancelled after its result has been discarded."""
+        with self.connect() as db:
+            changed = db.execute(
+                """
+                UPDATE jobs
+                SET status = 'CANCELLED', completed_utc = ?, error_json = NULL
+                WHERE job_id = ? AND status = 'RUNNING'
+                """,
+                (utc_now(), job_id),
+            ).rowcount
+        if changed != 1:
+            raise QueueConflict(
+                f"Could not cancel job {job_id}; it is not RUNNING"
+            )
+
+    def request_batch_deletion(
         self,
         batch_id: str,
         *,
         allow_completed: bool = False,
     ) -> dict[str, Any]:
         """
-        Delete a batch and its associated pages and jobs.
+        Request cancellation and deletion of a batch.
 
-        Page and job rows are removed through SQLite ON DELETE CASCADE.
-
-        Deletion is refused while any job belonging to the batch is
-        RUNNING. This prevents a worker from continuing to write output
-        for a batch that no longer exists.
-
-        Returns the deleted batch metadata and page IDs so the caller can
-        remove the corresponding runtime-session directories.
+        PENDING jobs are cancelled immediately. A RUNNING job is allowed to
+        return from the underlying model call, but its result is discarded by
+        the worker. The batch stays CANCELLING until the last running job has
+        relinquished it, then the worker removes the database rows and runtime
+        sessions. If no job is running, deletion is finalised immediately.
         """
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-
             try:
                 batch = db.execute(
-                    """
-                    SELECT *
-                    FROM batches
-                    WHERE batch_id = ?
-                    """,
+                    "SELECT * FROM batches WHERE batch_id = ?",
                     (batch_id,),
                 ).fetchone()
-
                 if batch is None:
                     raise KeyError(batch_id)
-
-                if (
-                    batch["status"] == "COMPLETE"
-                    and not allow_completed
-                ):
+                if batch["status"] == "COMPLETE" and not allow_completed:
                     raise QueueConflict(
-                        "Completed batches cannot be deleted "
-                        "through the incomplete-batch interface."
+                        "Completed batches cannot be deleted through the "
+                        "incomplete-batch interface."
                     )
-
-                running_jobs = db.execute(
-                    """
-                    SELECT
-                        job_id,
-                        page_id,
-                        stage
-                    FROM jobs
-                    WHERE
-                        batch_id = ?
-                        AND status = 'RUNNING'
-                    ORDER BY
-                        priority ASC,
-                        created_utc ASC
-                    """,
-                    (batch_id,),
-                ).fetchall()
-
-                if running_jobs:
-                    stages = ", ".join(
-                        f"{row['stage']}:{row['page_id']}"
-                        for row in running_jobs
-                    )
-
-                    raise QueueConflict(
-                        "The batch cannot be deleted while "
-                        f"{len(running_jobs)} job(s) are running: "
-                        f"{stages}"
-                    )
-
                 pages = db.execute(
                     """
-                    SELECT
-                        page_id,
-                        page_index,
-                        source_member,
-                        source_page_number
-                    FROM pages
-                    WHERE batch_id = ?
-                    ORDER BY page_index ASC
+                    SELECT page_id, page_index, source_member, source_page_number
+                    FROM pages WHERE batch_id = ? ORDER BY page_index ASC
                     """,
                     (batch_id,),
                 ).fetchall()
-
-                page_records = [
-                    dict(row)
-                    for row in pages
-                ]
-
-                changed = db.execute(
+                now = utc_now()
+                cancelled_pending = db.execute(
                     """
-                    DELETE FROM batches
+                    UPDATE jobs
+                    SET status = 'CANCELLED', completed_utc = ?, error_json = NULL
+                    WHERE batch_id = ? AND status = 'PENDING'
+                    """,
+                    (now, batch_id),
+                ).rowcount
+                db.execute(
+                    """
+                    UPDATE batches
+                    SET status = 'CANCELLING', updated_utc = ?,
+                        completed_utc = NULL, last_error_stage = NULL,
+                        last_error_type = NULL, last_error_message = NULL
                     WHERE batch_id = ?
                     """,
+                    (now, batch_id),
+                )
+                running = db.execute(
+                    "SELECT COUNT(*) AS n FROM jobs "
+                    "WHERE batch_id = ? AND status = 'RUNNING'",
                     (batch_id,),
-                ).rowcount
-
-                if changed != 1:
-                    raise QueueConflict(
-                        f"Batch deletion affected "
-                        f"{changed} rows instead of 1."
-                    )
-
+                ).fetchone()["n"]
                 db.execute("COMMIT")
-
-                return {
-                    "batch": dict(batch),
-                    "pages": page_records,
-                    "page_ids": [
-                        row["page_id"]
-                        for row in page_records
-                    ],
-                }
-
             except Exception:
                 db.execute("ROLLBACK")
                 raise
+        page_records = [dict(row) for row in pages]
+        result = {
+            "batch": dict(batch),
+            "pages": page_records,
+            "page_ids": [row["page_id"] for row in page_records],
+            "cancelled_pending_jobs": int(cancelled_pending),
+            "running_jobs": int(running),
+            "deletion_pending": bool(running),
+        }
+        if not running:
+            final = self.finalize_cancelled_batch(batch_id)
+            result.update(final)
+            result["deletion_pending"] = False
+        return result
+
+    def finalize_cancelled_batch(self, batch_id: str) -> dict[str, Any]:
+        """Delete a CANCELLING batch once no RUNNING job remains."""
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                batch = db.execute(
+                    "SELECT * FROM batches WHERE batch_id = ?",
+                    (batch_id,),
+                ).fetchone()
+                if batch is None:
+                    db.execute("COMMIT")
+                    return {"already_deleted": True, "page_ids": []}
+                if batch["status"] != "CANCELLING":
+                    raise QueueConflict(
+                        f"Batch {batch_id} is not CANCELLING"
+                    )
+                running = db.execute(
+                    "SELECT COUNT(*) AS n FROM jobs "
+                    "WHERE batch_id = ? AND status = 'RUNNING'",
+                    (batch_id,),
+                ).fetchone()["n"]
+                if running:
+                    db.execute("COMMIT")
+                    return {
+                        "already_deleted": False,
+                        "deletion_pending": True,
+                        "running_jobs": int(running),
+                        "page_ids": [],
+                    }
+                pages = db.execute(
+                    "SELECT page_id FROM pages WHERE batch_id = ? "
+                    "ORDER BY page_index ASC",
+                    (batch_id,),
+                ).fetchall()
+                page_ids = [row["page_id"] for row in pages]
+                changed = db.execute(
+                    "DELETE FROM batches WHERE batch_id = ?",
+                    (batch_id,),
+                ).rowcount
+                if changed != 1:
+                    raise QueueConflict(
+                        f"Batch deletion affected {changed} rows instead of 1."
+                    )
+                db.execute("COMMIT")
+                return {
+                    "already_deleted": False,
+                    "deletion_pending": False,
+                    "running_jobs": 0,
+                    "page_ids": page_ids,
+                }
+            except Exception:
+                db.execute("ROLLBACK")
+                raise
+
+    def delete_batch(
+        self,
+        batch_id: str,
+        *,
+        allow_completed: bool = False,
+    ) -> dict[str, Any]:
+        """Compatibility alias for cancellation-aware batch deletion."""
+        return self.request_batch_deletion(
+            batch_id, allow_completed=allow_completed
+        )
