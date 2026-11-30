@@ -43,7 +43,7 @@
       </div>
       <div class="step">
         <span>2</span>
-        <div><strong>Review masks</strong><small>Complete the batch first</small></div>
+        <div><strong>Review masks</strong><small>Review all masks first</small></div>
       </div>
       <div class="step">
         <span>3</span>
@@ -63,7 +63,7 @@
         <div>
           <p class="eyebrow">START HERE</p>
           <h2>Upload annotated score</h2>
-          <p>Select an image or PDF containing the player annotations to remove. Multi-page PDFs are processed as one batch.</p>
+          <p> Start a new batch from an image or PDF, or continue an incomplete batch from its first outstanding review.</p>
         </div>
       </div>
 
@@ -80,24 +80,37 @@
         <button id="generate" class="button button--primary">Generate draft mask <span aria-hidden="true">→</span></button>
       </div>
 
-      <div class="restart-panel">
-          <div class="upload-divider">
-              <span>or</span>
+      <div class="upload-alternative">
+        <div class="upload-divider" aria-hidden="true">
+          <span>OR</span>
+        </div>
+
+        <div class="resume-option">
+          <div class="resume-option__icon" aria-hidden="true">
+            ↻
+          </div>
+
+          <div class="resume-option__copy">
+            <strong>Continue an incomplete batch</strong>
+            <small>
+              Resume from the first outstanding mask or corrected-page review.
+            </small>
           </div>
 
           <button
-              id="restart-batches"
-              type="button"
-              class="secondary-action"
+            id="restart-batches"
+            type="button"
+            class="button"
           >
-              Restart an incomplete batch
+            Browse incomplete batches
           </button>
+        </div>
 
-          <div
-              id="incomplete-batches"
-              class="batch-list"
-              hidden
-          ></div>
+        <div
+          id="incomplete-batches"
+          class="batch-list"
+          hidden
+        ></div>
       </div>
 
 
