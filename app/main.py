@@ -377,7 +377,7 @@ def home():
 # Add in YOLO functionality
 # ---------------------------------------------------------------------------
 
-templates = Jinja2Templates(directory="app"/"templates")
+templates = Jinja2Templates(directory="app/templates")
 app.include_router(yolo_library_router)
 
 @app.get("/training-library", response_class=HTMLResponse)
