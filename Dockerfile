@@ -11,11 +11,6 @@ RUN apt-get update \
 
 WORKDIR /code
 
-COPY app/yolo_library /app/app/yolo_library
-COPY templates/training_library.html /app/templates/training_library.html
-COPY static/yolo-library /app/static/yolo-library
-RUN pip install --no-cache-dir -r /app/requirements-addon.txt
-
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
