@@ -324,6 +324,677 @@ function cancelCorrectionPolling() {
     }
 }
 
+/* ============================================================
+   RESTART INCOMPLETE BATCHES
+   ============================================================ */
+
+const restartBatchesButton =
+    $('restart-batches');
+
+const incompleteBatchesList =
+    $('incomplete-batches');
+
+
+function orderedBatchPages(
+    batch
+) {
+    const pages =
+        Array.isArray(batch?.pages)
+            ? batch.pages
+            : [];
+
+    return [...pages].sort(
+        (left, right) =>
+            Number(left.page_index) -
+            Number(right.page_index)
+    );
+}
+
+
+function formatBatchDate(
+    value
+) {
+    if (!value) {
+        return '';
+    }
+
+    const date =
+        new Date(value);
+
+    if (Number.isNaN(date.getTime())) {
+        return '';
+    }
+
+    return date.toLocaleString(
+        'en-GB',
+        {
+            dateStyle: 'medium',
+            timeStyle: 'short'
+        }
+    );
+}
+
+
+function describeBatchProgress(
+    batch
+) {
+    const pageTotal =
+        Number(batch.page_count) || 0;
+
+    switch (batch.progress_state) {
+        case 'MASK_REVIEW_READY':
+            return (
+                `${batch.mask_authorised || 0} of ` +
+                `${pageTotal} masks authorised`
+            );
+
+        case 'MASK_PREPARING':
+            return (
+                `${batch.yolo_complete || 0} of ` +
+                `${pageTotal} masks prepared`
+            );
+
+        case 'CORRECTION_PENDING':
+        case 'CORRECTION_RUNNING':
+            return (
+                `${batch.correction_complete || 0} of ` +
+                `${pageTotal} corrections complete`
+            );
+
+        case 'CORRECTION_REVIEW_READY':
+            return (
+                `${batch.approved || 0} of ` +
+                `${pageTotal} corrected pages approved`
+            );
+
+        default:
+            return (
+                `${batch.approved || 0} of ` +
+                `${pageTotal} pages approved`
+            );
+    }
+}
+
+
+function createIncompleteBatchRow(
+    batch
+) {
+    const row =
+        document.createElement(
+            'article'
+        );
+
+    row.className =
+        'batch-list-item';
+
+    const details =
+        document.createElement(
+            'div'
+        );
+
+    details.className =
+        'batch-list-item__details';
+
+    const name =
+        document.createElement(
+            'strong'
+        );
+
+    name.textContent =
+        batch.source_filename ||
+        'Unnamed batch';
+
+    const progress =
+        document.createElement(
+            'span'
+        );
+
+    progress.textContent =
+        describeBatchProgress(
+            batch
+        );
+
+    const updated =
+        document.createElement(
+            'small'
+        );
+
+    const updatedText =
+        formatBatchDate(
+            batch.updated_utc
+        );
+
+    updated.textContent =
+        updatedText
+            ? `Last updated ${updatedText}`
+            : '';
+
+    details.append(
+        name,
+        progress
+    );
+
+    if (updated.textContent) {
+        details.appendChild(
+            updated
+        );
+    }
+
+    const resume =
+        document.createElement(
+            'button'
+        );
+
+    resume.type =
+        'button';
+
+    resume.className =
+        'button';
+
+    resume.textContent =
+        'Resume batch';
+
+    resume.addEventListener(
+        'click',
+        () => {
+            resumeBatch(
+                batch.batch_id,
+                resume
+            );
+        }
+    );
+
+    row.append(
+        details,
+        resume
+    );
+
+    return row;
+}
+
+
+async function showIncompleteBatches() {
+    if (
+        !restartBatchesButton ||
+        !incompleteBatchesList
+    ) {
+        return;
+    }
+
+    restartBatchesButton.disabled =
+        true;
+
+    incompleteBatchesList.hidden =
+        false;
+
+    waitingStatus(
+        'Finding incomplete batches...',
+        'Loading batches'
+    );
+
+    try {
+        const response = await fetch(
+            '/api/batches?active_only=true',
+            {
+                method: 'GET',
+                cache: 'no-store'
+            }
+        );
+
+        const data =
+            await readResponse(
+                response
+            );
+
+        if (!response.ok) {
+            throw new Error(
+                describeError(
+                    data,
+                    `HTTP ${response.status}`
+                )
+            );
+        }
+
+        const batches =
+            Array.isArray(data.batches)
+                ? data.batches
+                : [];
+
+        incompleteBatchesList
+            .replaceChildren();
+
+        if (!batches.length) {
+            const empty =
+                document.createElement(
+                    'p'
+                );
+
+            empty.className =
+                'batch-list__empty';
+
+            empty.textContent =
+                'There are no incomplete batches.';
+
+            incompleteBatchesList
+                .appendChild(
+                    empty
+                );
+
+            status(
+                'There are no incomplete batches.'
+            );
+
+            return;
+        }
+
+        incompleteBatchesList
+            .append(
+                ...batches.map(
+                    createIncompleteBatchRow
+                )
+            );
+
+        status(
+            `${batches.length} incomplete ` +
+            `batch${batches.length === 1 ? '' : 'es'} available.`
+        );
+
+    } catch (error) {
+        const message =
+            document.createElement(
+                'p'
+            );
+
+        message.className =
+            'batch-list__error';
+
+        message.textContent =
+            'Could not retrieve incomplete batches: ' +
+            error.message;
+
+        incompleteBatchesList
+            .replaceChildren(
+                message
+            );
+
+        status(
+            message.textContent
+        );
+
+    } finally {
+        restartBatchesButton.disabled =
+            false;
+    }
+}
+
+/* Determine the resume point */
+
+function determineBatchResumePoint(
+    batch
+) {
+    const pages =
+        orderedBatchPages(
+            batch
+        );
+
+    if (!pages.length) {
+        throw new Error(
+            'The batch contains no page records.'
+        );
+    }
+
+    const failed =
+        pages.find(
+            item =>
+                item.yolo_status === 'FAILED' ||
+                item.correction_status === 'FAILED'
+        );
+
+    if (failed) {
+        const pageNumber =
+            Number(failed.page_index) + 1;
+
+        throw new Error(
+            `Page ${pageNumber} failed during ` +
+            `${failed.last_error_stage || 'processing'}: ` +
+            `${failed.last_error_message || 'No error detail was recorded.'}`
+        );
+    }
+
+    /*
+     * First resume any mask that is already available
+     * for human review.
+     */
+    const maskReady =
+        pages.find(
+            item =>
+                item.mask_review_status === 'READY' ||
+                item.mask_review_status === 'IN_PROGRESS'
+        );
+
+    if (maskReady) {
+        return {
+            phase: 'mask-review',
+            page: maskReady
+        };
+    }
+
+    /*
+     * If mask preparation has not finished, restore the
+     * review screen and poll for the next available mask.
+     */
+    const maskPreparing =
+        pages.find(
+            item =>
+                item.yolo_status === 'PENDING' ||
+                item.yolo_status === 'RUNNING'
+        );
+
+    if (maskPreparing) {
+        return {
+            phase: 'mask-preparing',
+            page: maskPreparing
+        };
+    }
+
+    /*
+     * All masks may be authorised while one or more
+     * background corrections are still queued/running.
+     */
+    const correctionProcessing =
+        pages.find(
+            item =>
+                item.mask_review_status === 'AUTHORISED' &&
+                (
+                    item.correction_status === 'PENDING' ||
+                    item.correction_status === 'RUNNING'
+                )
+        );
+
+    if (correctionProcessing) {
+        return {
+            phase: 'correction-processing',
+            page: correctionProcessing
+        };
+    }
+
+    /*
+     * Resume the first corrected page awaiting a
+     * human decision.
+     */
+    const correctionReady =
+        pages.find(
+            item =>
+                item.correction_status === 'SUCCEEDED' &&
+                item.correction_review_status === 'READY'
+        );
+
+    if (correctionReady) {
+        return {
+            phase: 'correction-review',
+            page: correctionReady
+        };
+    }
+
+    /*
+     * A batch returned as active should ordinarily have
+     * one of the states above. Anything else is treated
+     * as inconsistent rather than guessed.
+     */
+    throw new Error(
+        'The batch is active, but no resumable page state was found.'
+    );
+}
+
+/* Resume the selected batch */
+
+async function resumeBatch(
+    selectedBatchId,
+    button
+) {
+    if (!selectedBatchId) {
+        status(
+            'The selected batch has no batch ID.'
+        );
+
+        return;
+    }
+
+    button.disabled =
+        true;
+
+    cancelCorrectionPolling();
+
+    waitingStatus(
+        'Restoring the selected batch...',
+        'Restarting batch'
+    );
+
+    try {
+        const response = await fetch(
+            `/api/batch/${
+                encodeURIComponent(
+                    selectedBatchId
+                )
+            }`,
+            {
+                method: 'GET',
+                cache: 'no-store'
+            }
+        );
+
+        const batch =
+            await readResponse(
+                response
+            );
+
+        if (!response.ok) {
+            throw new Error(
+                describeError(
+                    batch,
+                    `HTTP ${response.status}`
+                )
+            );
+        }
+
+        const pages =
+            orderedBatchPages(
+                batch
+            );
+
+        batchId =
+            batch.batch_id;
+
+        sourceFilename =
+            batch.source_filename || null;
+
+        pageCount =
+            Number(batch.page_count) ||
+            pages.length;
+
+        maskSessionIds =
+            pages
+                .filter(
+                    item =>
+                        item.mask_review_status ===
+                        'AUTHORISED'
+                )
+                .map(
+                    item =>
+                        item.page_id
+                )
+                .filter(Boolean);
+
+        const resumePoint =
+            determineBatchResumePoint(
+                batch
+            );
+
+        /*
+         * A restored server-side batch does not repopulate
+         * the local browser file input.
+         */
+        $('file').value = '';
+
+        const fileName =
+            $('file-name');
+
+        if (fileName) {
+            fileName.textContent =
+                batch.source_filename ||
+                'Restored incomplete batch';
+        }
+
+        await openBatchResumePoint(
+            batch,
+            resumePoint
+        );
+
+    } catch (error) {
+        status(
+            'Batch restart failed: ' +
+            error.message
+        );
+
+    } finally {
+        button.disabled =
+            false;
+    }
+}
+
+/* Open the correct workflow stage */
+
+async function openBatchResumePoint(
+    batch,
+    resumePoint
+) {
+    const pages =
+        orderedBatchPages(
+            batch
+        );
+
+    const selectedPage =
+        resumePoint.page;
+
+    pageIndex =
+        Number(
+            selectedPage.page_index
+        );
+
+    sid =
+        selectedPage.page_id;
+
+    switch (resumePoint.phase) {
+        case 'mask-review':
+            loadSessionPage({
+                page_id:
+                    selectedPage.page_id,
+
+                page_index:
+                    selectedPage.page_index,
+
+                image_url:
+                    `/api/session/${selectedPage.page_id}/image`,
+
+                overlay_url:
+                    `/api/session/${selectedPage.page_id}/overlay`
+            });
+
+            return;
+
+        case 'mask-preparing':
+            showStage(
+                'review'
+            );
+
+            waitingStatus(
+                `Preparing mask ${pageIndex + 1} ` +
+                `of ${pageCount}...`,
+                'Preparing mask'
+            );
+
+            /*
+             * Reuse the existing batch polling logic.
+             * after_index must be one less than the page
+             * being awaited.
+             */
+            pageIndex =
+                Math.max(
+                    -1,
+                    pageIndex - 1
+                );
+
+            await loadNextMaskAutomatically();
+
+            return;
+
+        case 'correction-processing':
+            /*
+             * Restore all page IDs in batch order because
+             * correction review navigation relies on this.
+             */
+            maskSessionIds =
+                pages
+                    .map(
+                        item =>
+                            item.page_id
+                    )
+                    .filter(Boolean);
+
+            correctionReviewIndex =
+                pages.findIndex(
+                    item =>
+                        item.page_id ===
+                        selectedPage.page_id
+                );
+
+            await loadCorrectionAt(
+                correctionReviewIndex
+            );
+
+            return;
+
+        case 'correction-review':
+            maskSessionIds =
+                pages
+                    .map(
+                        item =>
+                            item.page_id
+                    )
+                    .filter(Boolean);
+
+            correctionReviewIndex =
+                pages.findIndex(
+                    item =>
+                        item.page_id ===
+                        selectedPage.page_id
+                );
+
+            await loadCorrectionAt(
+                correctionReviewIndex
+            );
+
+            return;
+
+        default:
+            throw new Error(
+                `Unsupported resume phase: ${
+                    resumePoint.phase
+                }`
+            );
+    }
+}
+
+/* Attach the button */
+
+if (restartBatchesButton) {
+    restartBatchesButton.addEventListener(
+        'click',
+        showIncompleteBatches
+    );
+}
+
+
 
 /* ============================================================
    SESSION CREATION / YOLO
@@ -810,11 +1481,11 @@ async function waitForCorrection(
 
         waitingStatus(
             correctionStatus === 'RUNNING'
-                ? 'Running Notebook 87 A1 and A5-N88 cleanup...'
-                : 'A5-N88 correction is queued...',
+                ? 'Running cleanup'
+                : 'Correction is queued.',
             correctionStatus === 'RUNNING'
-                ? 'Preparing corrected page'
-                : 'Cleanup queued'
+                ? 'Running cleanup'
+                : 'Correction is queued.'
         );
 
         await sleep(
@@ -1322,6 +1993,7 @@ async function loadNextCorrection() {
 function resetForNextUpload() {
     hideWaiting();
     cancelCorrectionPolling();
+
     sid = null;
     batchId = null;
     pageIndex = 0;
@@ -1330,17 +2002,68 @@ function resetForNextUpload() {
     workflowPhase = 'upload';
     maskSessionIds = [];
     correctionReviewIndex = -1;
+
+    /*
+     * Clear both the real file input and the
+     * filename presented by the custom uploader.
+     */
     $('file').value = '';
-    page.removeAttribute('src');
-    mask.removeAttribute('src');
-    $('original').removeAttribute('src');
-    $('corrected').removeAttribute('src');
+
+    const fileName =
+        $('file-name');
+
+    if (fileName) {
+        fileName.textContent =
+            'PDF, PNG, JPG, TIFF or other supported image';
+    }
+
+    page.removeAttribute(
+        'src'
+    );
+
+    mask.removeAttribute(
+        'src'
+    );
+
+    $('original').removeAttribute(
+        'src'
+    );
+
+    $('corrected').removeAttribute(
+        'src'
+    );
+
     $('note').value = '';
-    ensureNextPageButton().hidden = true;
-    document.querySelectorAll('[data-decision]').forEach(clearActionState);
-    clearActionState($('authorise'));
-    showStage('upload');
-    status('Select the next file or batch.');
+
+    ensureNextPageButton().hidden =
+        true;
+
+    document
+        .querySelectorAll('[data-decision]')
+        .forEach(clearActionState);
+
+    clearActionState(
+        $('authorise')
+    );
+
+    /*
+     * Generate belongs to the previous batch too.
+     */
+    clearActionState(
+        $('generate')
+    );
+
+    setMode(
+        'pan'
+    );
+
+    showStage(
+        'upload'
+    );
+
+    status(
+        'Select the next file or batch.'
+    );
 }
 
 /* ============================================================

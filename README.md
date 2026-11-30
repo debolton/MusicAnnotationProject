@@ -1,5 +1,5 @@
 ---
-title: Music Annotation HF-04.11 (ALPHA version)
+title: Music Annotation HF-04.12 (ALPHA version)
 emoji: 🎼
 colorFrom: blue
 colorTo: green
@@ -10,16 +10,20 @@ license: mit
 
 # Music Annotation Removal Tool — HF-04.11 Alpha
 
+Add in resume batches functionality from the start page, as well as uploading a new file.  This allows a useer to come back to previously started batches rather than 'wasting' them.
+
+# Music Annotation Removal Tool — HF-04.11 
+
 Changes to UI
 - Mask image is fit to width not fit to page, plus centered in the review box rather than left aligned
 - Click on final annotated/clean images to bring up full size versions.
 - Fixed earlier issues with multi-page document review flow.  Now review all masks and then review all clean pages. This accelerates review speed as YOLO can run next page(s) whilst current mask being reviewed.
 
-# Music Annotation Removal Tool — HF-04.10 Alpha
+# Music Annotation Removal Tool — HF-04.10 
 
 Output clean files as pdfs.  Output batch inputs as single batch outputs (rather than individual files).
 
-# Music Annotation Removal Tool — HF-04.9 Alpha
+# Music Annotation Removal Tool — HF-04.9 
 
 Add in multi-page document consumption
 

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
   <meta name="theme-color" content="#10233f">
   <meta name="description" content="Music Annotation Removal Tool">
-  <title>Music Annotation Removal Tool (HF-04.11 Alpha)</title>
+  <title>Music Annotation Removal Tool (HF-04.12 Alpha)</title>
   <link rel="icon" type="image/x-icon" href="/static/icons/favicon.ico">
   <link rel="stylesheet" href="/static/style.css">
 </head>
@@ -15,7 +15,7 @@
       <a class="brand" href="#top" aria-label="Music Library home">
         <img class="bandsync-logo" src="/static/icons/bandsync-horizontal.svg" alt="Music Library Annotation Restoration">
       </a>
-      <div class="header-badge">HF-04.11 ALPHA</div>
+      <div class="header-badge">HF-04.12 ALPHA</div>
     </div>
   </header>
 
@@ -79,6 +79,28 @@
         <input id="file" class="native-file" type="file" accept=".pdf,.zip,image/*">
         <button id="generate" class="button button--primary">Generate draft mask <span aria-hidden="true">→</span></button>
       </div>
+
+      <div class="restart-panel">
+          <div class="upload-divider">
+              <span>or</span>
+          </div>
+
+          <button
+              id="restart-batches"
+              type="button"
+              class="secondary-action"
+          >
+              Restart an incomplete batch
+          </button>
+
+          <div
+              id="incomplete-batches"
+              class="batch-list"
+              hidden
+          ></div>
+      </div>
+
+
     </section>
 
     <section id="review" class="panel" hidden>
