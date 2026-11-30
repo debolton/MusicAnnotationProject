@@ -1533,3 +1533,123 @@ class QueueStore:
             batches.append(item)
 
         return batches
+    
+    def delete_batch(
+        self,
+        batch_id: str,
+        *,
+        allow_completed: bool = False,
+    ) -> dict[str, Any]:
+        """
+        Delete a batch and its associated pages and jobs.
+
+        Page and job rows are removed through SQLite ON DELETE CASCADE.
+
+        Deletion is refused while any job belonging to the batch is
+        RUNNING. This prevents a worker from continuing to write output
+        for a batch that no longer exists.
+
+        Returns the deleted batch metadata and page IDs so the caller can
+        remove the corresponding runtime-session directories.
+        """
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+
+            try:
+                batch = db.execute(
+                    """
+                    SELECT *
+                    FROM batches
+                    WHERE batch_id = ?
+                    """,
+                    (batch_id,),
+                ).fetchone()
+
+                if batch is None:
+                    raise KeyError(batch_id)
+
+                if (
+                    batch["status"] == "COMPLETE"
+                    and not allow_completed
+                ):
+                    raise QueueConflict(
+                        "Completed batches cannot be deleted "
+                        "through the incomplete-batch interface."
+                    )
+
+                running_jobs = db.execute(
+                    """
+                    SELECT
+                        job_id,
+                        page_id,
+                        stage
+                    FROM jobs
+                    WHERE
+                        batch_id = ?
+                        AND status = 'RUNNING'
+                    ORDER BY
+                        priority ASC,
+                        created_utc ASC
+                    """,
+                    (batch_id,),
+                ).fetchall()
+
+                if running_jobs:
+                    stages = ", ".join(
+                        f"{row['stage']}:{row['page_id']}"
+                        for row in running_jobs
+                    )
+
+                    raise QueueConflict(
+                        "The batch cannot be deleted while "
+                        f"{len(running_jobs)} job(s) are running: "
+                        f"{stages}"
+                    )
+
+                pages = db.execute(
+                    """
+                    SELECT
+                        page_id,
+                        page_index,
+                        source_member,
+                        source_page_number
+                    FROM pages
+                    WHERE batch_id = ?
+                    ORDER BY page_index ASC
+                    """,
+                    (batch_id,),
+                ).fetchall()
+
+                page_records = [
+                    dict(row)
+                    for row in pages
+                ]
+
+                changed = db.execute(
+                    """
+                    DELETE FROM batches
+                    WHERE batch_id = ?
+                    """,
+                    (batch_id,),
+                ).rowcount
+
+                if changed != 1:
+                    raise QueueConflict(
+                        f"Batch deletion affected "
+                        f"{changed} rows instead of 1."
+                    )
+
+                db.execute("COMMIT")
+
+                return {
+                    "batch": dict(batch),
+                    "pages": page_records,
+                    "page_ids": [
+                        row["page_id"]
+                        for row in page_records
+                    ],
+                }
+
+            except Exception:
+                db.execute("ROLLBACK")
+                raise

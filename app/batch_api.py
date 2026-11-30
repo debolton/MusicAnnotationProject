@@ -13,6 +13,7 @@ from fastapi import (
 from . import store
 from .queue_models import JobStage
 from .upload_expand import iter_upload_pages
+from .queue_store import QueueConflict
 
 
 def create_batch_router(
@@ -396,6 +397,164 @@ def create_batch_router(
         )
 
         return batch
+    
+    @router.delete(
+        "/api/batch/{batch_id}"
+    )
+    def delete_batch(
+        batch_id: str,
+    ):
+        try:
+            deleted = (
+                queue_store.delete_batch(
+                    batch_id,
+                    allow_completed=False,
+                )
+            )
+
+        except KeyError as exc:
+            raise HTTPException(
+                status_code=404,
+                detail=(
+                    "Unknown batch: "
+                    f"{batch_id}"
+                ),
+            ) from exc
+
+        except QueueConflict as exc:
+            raise HTTPException(
+                status_code=409,
+                detail=str(exc),
+            ) from exc
+
+        deleted_sessions = []
+        missing_sessions = []
+        cleanup_failures = []
+
+        for page_id in deleted["page_ids"]:
+            try:
+                removed = store.delete(
+                    page_id
+                )
+
+                if removed:
+                    deleted_sessions.append(
+                        page_id
+                    )
+
+                else:
+                    missing_sessions.append(
+                        page_id
+                    )
+
+            except Exception as exc:
+                cleanup_failures.append(
+                    {
+                        "page_idd": page_id,
+                        "error_type":
+                            type(exc).__name__,
+                        "error_message":
+                            str(exc),
+                    }
+                )
+
+        batch = deleted["batch"]
+
+        return {
+            "deleted": True,
+            "batch_id": batch_id,
+            "source_filename":
+                batch["source_filename"],
+           "deleted_pages":
+                len(deleted["page_ids"]),
+            "deleted_sessions":
+                len(deleted_sessions),
+            "missing_sessions":
+                len(missing_sessions),
+            "cleanup_failures":
+                cleanup_failures,
+            "cleanup_complete":
+                not cleanup_failures,
+        }
+
+    @router.delete(
+        "/api/batch/{batch_id}"
+    )
+    def delete_batch(
+        batch_id: str,
+    ):
+        try:
+            deleted = (
+                queue_store.delete_batch(
+                    batch_id,
+                    allow_completed=False,
+                )
+            )
+
+        except KeyError as exc:
+            raise HTTPException(
+                status_code=404,
+                detail=(
+                    "Unknown batch: "
+                    f"{batch_id}"
+                ),
+            ) from exc
+
+        except QueueConflict as exc:
+            raise HTTPException(
+                status_code=409,
+                detail=str(exc),
+            ) from exc
+
+        deleted_sessions = []
+        missing_sessions = []
+        cleanup_failures = []
+
+        for page_id in deleted["page_ids"]:
+            try:
+                removed = store.delete(
+                    page_id
+                )
+
+                if removed:
+                    deleted_sessions.append(
+                        page_id
+                    )
+
+                else:
+                    missing_sessions.append(
+                        page_id
+                    )
+
+            except Exception as exc:
+                cleanup_failures.append(
+                    {
+                        "page_idd": page_id,
+                        "error_type":
+                            type(exc).__name__,
+                        "error_message":
+                            str(exc),
+                    }
+                )
+
+        batch = deleted["batch"]
+
+        return {
+            "deleted": True,
+            "batch_id": batch_id,
+            "source_filename":
+                batch["source_filename"],
+           "deleted_pages":
+                len(deleted["page_ids"]),
+            "deleted_sessions":
+                len(deleted_sessions),
+            "missing_sessions":
+                len(missing_sessions),
+            "cleanup_failures":
+                cleanup_failures,
+            "cleanup_complete":
+                not cleanup_failures,
+        }
 
     @router.get(
         "/api/batch/{batch_id}/next-mask"

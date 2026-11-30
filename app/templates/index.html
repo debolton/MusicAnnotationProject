@@ -279,6 +279,66 @@
     </div>
   </div>
 
+  <dialog
+    id="delete-batch-dialog"
+    class="confirmation-dialog"
+    aria-labelledby="delete-batch-title"
+  >
+    <div class="confirmation-dialog__content">
+      <div class="confirmation-dialog__header">
+        <div
+          class="confirmation-dialog__icon"
+          aria-hidden="true"
+        >
+          !
+        </div>
+
+        <div>
+          <p class="eyebrow">PERMANENT ACTION</p>
+
+          <h2 id="delete-batch-title">
+            Delete incomplete batch?
+          </h2>
+
+          <p
+            id="delete-batch-name"
+            class="confirmation-dialog__batch-name"
+          ></p>
+        </div>
+      </div>
+
+      <p class="confirmation-dialog__warning">
+        This will permanently delete the incomplete batch,
+        its reviewed masks, correction results and processing
+        history. This action cannot be undone.
+      </p>
+
+      <p
+        id="delete-batch-error"
+        class="confirmation-dialog__error"
+        hidden
+      ></p>
+
+      <div class="confirmation-dialog__actions">
+        <button
+          id="cancel-delete-batch"
+          type="button"
+          class="button"
+        >
+          Cancel
+        </button>
+
+        <button
+          id="confirm-delete-batch"
+          type="button"
+          class="button button--danger-solid"
+        >
+          Delete batch
+        </button>
+      </div>
+    </div>
+  </dialog>
+
   <script src="/static/app.js"></script>
 </body>
 </html>

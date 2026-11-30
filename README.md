@@ -10,7 +10,7 @@ license: mit
 
 # Music Annotation Removal Tool — HF-04.11 Alpha
 
-Add in resume batches functionality from the start page, as well as uploading a new file.  This allows a useer to come back to previously started batches rather than 'wasting' them.
+Add in 'resume batches' functionality from the start page, as well as uploading a new file.  This allows a user to come back to previously started batches rather than 'wasting' them.  Batches clear when the HF Space is restarted.
 
 # Music Annotation Removal Tool — HF-04.11 
 

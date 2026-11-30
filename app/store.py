@@ -1,5 +1,6 @@
 from pathlib import Path
 import json,uuid,numpy as np
+import shutil
 
 ROOT=Path(__file__).resolve().parents[1]/'runtime_sessions'
 ROOT.mkdir(exist_ok=True)
@@ -31,3 +32,45 @@ def audit(sid):
 
 def put_audit(sid,a):
     (folder(sid)/'audit.json').write_text(json.dumps(a,indent=2,default=str))
+
+def delete(
+    sid: str,
+) -> bool:
+    """
+    Delete one runtime-session directory.
+
+    Returns True when a directory was deleted and False when it
+    was already absent.
+    """
+    sid = str(sid)
+
+    if not sid:
+        raise ValueError(
+            "Session ID is required."
+        )
+
+    candidate = (
+        ROOT / sid
+    ).resolve()
+
+    root = ROOT.resolve()
+
+    if candidate.parent != root:
+        raise ValueError(
+            "Invalid session ID."
+        )
+
+    if not candidate.exists():
+        return False
+
+    if not candidate.is_dir():
+        raise RuntimeError(
+            f"Session path is not a directory: "
+            f"{candidate}"
+        )
+
+    shutil.rmtree(
+        candidate
+    )
+
+    return True
