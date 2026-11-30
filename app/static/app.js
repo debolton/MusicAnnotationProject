@@ -150,13 +150,37 @@ function setMode(newMode) {
 
 
 function applyZoom() {
-    stage.style.transform = `scale(${zoom})`;
+    const scaledWidth =
+        page.naturalWidth * zoom;
+
+    const scaledHeight =
+        page.naturalHeight * zoom;
+
+    stage.style.transform =
+        `scale(${zoom})`;
 
     stage.style.width =
-        (page.naturalWidth * zoom) + 'px';
+        scaledWidth + 'px';
 
     stage.style.height =
-        (page.naturalHeight * zoom) + 'px';
+        scaledHeight + 'px';
+
+    const availableWidth =
+        vp.clientWidth;
+
+    const leftGutter = Math.max(
+        0,
+        (
+            availableWidth -
+            scaledWidth
+        ) / 2
+    );
+
+    stage.style.marginLeft =
+        leftGutter + 'px';
+
+    stage.style.marginRight =
+        leftGutter + 'px';
 }
 
 
@@ -165,23 +189,21 @@ function fitWidth() {
         return;
     }
 
-    const targetWidth = vp.clientWidth * 0.90;
+    const targetWidth =
+        vp.clientWidth * 0.90;
 
     zoom = Math.min(
         1,
-        targetWidth / page.naturalWidth
+        targetWidth /
+        page.naturalWidth
     );
 
     applyZoom();
 
-    requestAnimationFrame(() => {
-        const left = Math.max(
-            0,
-            (vp.scrollWidth - vp.clientWidth) / 2
-        );
-
-        vp.scrollTo(left, 0);
-    });
+    vp.scrollTo(
+        0,
+        0
+    );
 }
 
 
@@ -1325,12 +1347,54 @@ function resetForNextUpload() {
    FULL-SIZE PAGE INSPECTION
    ============================================================ */
 
-const imageLightbox = $('image-lightbox');
-const imageLightboxImage = $('image-lightbox-image');
-const imageLightboxClose = $('image-lightbox-close');
+const imageLightbox =
+    $('image-lightbox');
+
+const imageLightboxImage =
+    $('image-lightbox-image');
+
+const imageLightboxClose =
+    $('image-lightbox-close');
+
+let imageLightboxNative =
+    false;
 
 
-function openImageLightbox(sourceImage) {
+function setImageLightboxMode(
+    native
+) {
+    if (
+        !imageLightbox ||
+        !imageLightboxImage
+    ) {
+        return;
+    }
+
+    imageLightboxNative =
+        Boolean(native);
+
+    imageLightbox.classList.toggle(
+        'image-lightbox--native',
+        imageLightboxNative
+    );
+
+    imageLightboxImage.title =
+        imageLightboxNative
+            ? 'Click to fit image to screen'
+            : 'Click to inspect at native 100%';
+
+    imageLightboxImage.setAttribute(
+        'aria-label',
+        imageLightboxNative
+            ? 'Full-size page at native resolution. Click to fit to screen.'
+            : 'Page fitted to screen. Click to inspect at native resolution.'
+    );
+}
+
+
+function openImageLightbox(
+    sourceImage
+) {
     if (
         !imageLightbox ||
         !imageLightboxImage ||
@@ -1340,10 +1404,34 @@ function openImageLightbox(sourceImage) {
         return;
     }
 
-    imageLightboxImage.src = sourceImage.src;
-    imageLightboxImage.alt = sourceImage.alt || 'Page inspection';
-    imageLightbox.hidden = false;
-    document.body.classList.add('lightbox-open');
+    imageLightboxImage.src =
+        sourceImage.src;
+
+    imageLightboxImage.alt =
+        sourceImage.alt ||
+        'Page inspection';
+
+    /*
+     * Always open fitted to the available screen.
+     */
+    setImageLightboxMode(
+        false
+    );
+
+    imageLightbox.hidden =
+        false;
+
+    document.body.classList.add(
+        'lightbox-open'
+    );
+
+    /*
+     * Always start at the top of the fitted page.
+     */
+    imageLightbox.scrollTo(
+        0,
+        0
+    );
 
     if (imageLightboxClose) {
         imageLightboxClose.focus();
@@ -1352,56 +1440,187 @@ function openImageLightbox(sourceImage) {
 
 
 function closeImageLightbox() {
-    if (!imageLightbox || !imageLightboxImage) {
+    if (
+        !imageLightbox ||
+        !imageLightboxImage
+    ) {
         return;
     }
 
-    imageLightbox.hidden = true;
-    imageLightboxImage.removeAttribute('src');
-    document.body.classList.remove('lightbox-open');
+    imageLightbox.hidden =
+        true;
+
+    imageLightboxImage.removeAttribute(
+        'src'
+    );
+
+    setImageLightboxMode(
+        false
+    );
+
+    document.body.classList.remove(
+        'lightbox-open'
+    );
 }
 
 
-[$('original'), $('corrected')]
-    .filter(Boolean)
-    .forEach(image => {
-        image.tabIndex = 0;
-        image.setAttribute('role', 'button');
+function toggleImageLightboxSize(
+    event
+) {
+    event.stopPropagation();
 
-        image.addEventListener('click', () => {
-            openImageLightbox(image);
-        });
+    const becomingNative =
+        !imageLightboxNative;
 
-        image.addEventListener('keydown', event => {
-            if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault();
-                openImageLightbox(image);
-            }
-        });
+    setImageLightboxMode(
+        becomingNative
+    );
+
+    /*
+     * Native mode starts at the top-left because the browser
+     * is now showing the actual pixels and the page may be
+     * larger than the viewport.
+     *
+     * Returning to fitted mode restores the whole page.
+     */
+    imageLightbox.scrollTo({
+        top: 0,
+        left: 0,
+        behavior: becomingNative
+            ? 'auto'
+            : 'smooth'
     });
-
-if (imageLightboxClose) {
-    imageLightboxClose.addEventListener('click', closeImageLightbox);
 }
 
+
+/*
+ * Open either Step 3 comparison image.
+ */
+[
+    $('original'),
+    $('corrected')
+]
+    .filter(Boolean)
+    .forEach(
+        image => {
+            image.tabIndex = 0;
+
+            image.setAttribute(
+                'role',
+                'button'
+            );
+
+            image.addEventListener(
+                'click',
+                () => {
+                    openImageLightbox(
+                        image
+                    );
+                }
+            );
+
+            image.addEventListener(
+                'keydown',
+                event => {
+                    if (
+                        event.key === 'Enter' ||
+                        event.key === ' '
+                    ) {
+                        event.preventDefault();
+
+                        openImageLightbox(
+                            image
+                        );
+                    }
+                }
+            );
+        }
+    );
+
+
+/*
+ * Clicking the enlarged page toggles:
+ *
+ *     fit-to-screen
+ *          ↕
+ *     native 100%
+ */
+if (imageLightboxImage) {
+    imageLightboxImage.tabIndex = 0;
+
+    imageLightboxImage.setAttribute(
+        'role',
+        'button'
+    );
+
+    imageLightboxImage.addEventListener(
+        'click',
+        toggleImageLightboxSize
+    );
+
+    imageLightboxImage.addEventListener(
+        'keydown',
+        event => {
+            if (
+                event.key === 'Enter' ||
+                event.key === ' '
+            ) {
+                event.preventDefault();
+
+                toggleImageLightboxSize(
+                    event
+                );
+            }
+        }
+    );
+}
+
+
+/*
+ * Explicit close button.
+ */
+if (imageLightboxClose) {
+    imageLightboxClose.addEventListener(
+        'click',
+        closeImageLightbox
+    );
+}
+
+
+/*
+ * Clicking the dark backdrop closes the lightbox.
+ * Clicking the page itself does not.
+ */
 if (imageLightbox) {
-    imageLightbox.addEventListener('click', event => {
-        if (event.target === imageLightbox) {
+    imageLightbox.addEventListener(
+        'click',
+        event => {
+            if (
+                event.target ===
+                imageLightbox
+            ) {
+                closeImageLightbox();
+            }
+        }
+    );
+}
+
+
+/*
+ * Escape always closes the lightbox.
+ */
+document.addEventListener(
+    'keydown',
+    event => {
+        if (
+            event.key === 'Escape' &&
+            imageLightbox &&
+            !imageLightbox.hidden
+        ) {
             closeImageLightbox();
         }
-    });
-}
-
-document.addEventListener('keydown', event => {
-    if (
-        event.key === 'Escape' &&
-        imageLightbox &&
-        !imageLightbox.hidden
-    ) {
-        closeImageLightbox();
     }
-});
-
+);
 
 /* ============================================================
    INITIAL UI STATE

@@ -26,7 +26,7 @@ class StageWorker:
         run_yolo,
         run_correction,
         poll_seconds: float = 0.25,
-        worker_count: int = 2,
+        worker_count: int = 1,
         serialise_correction: bool = True,
         shutdown_timeout: float = 10.0,
     ):
