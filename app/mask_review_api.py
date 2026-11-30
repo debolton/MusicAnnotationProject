@@ -3,7 +3,6 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 import cv2
-import json
 import numpy as np
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
@@ -220,6 +219,9 @@ def create_mask_review_router(queue_store):
     @router.get(
         "/api/session/{sid}/status"
     )
+    @router.get(
+        "/api/session/{sid}/status"
+    )
     def session_status(
         sid: str,
     ):
@@ -246,167 +248,53 @@ def create_mask_review_router(queue_store):
             == "SUCCEEDED"
         )
 
-        response = {
+        return {
             "session_id": sid,
-
             "batch_id": (
                 page["batch_id"]
             ),
-
             "page_index": (
                 page["page_index"]
             ),
-
             "yolo_status": (
                 page["yolo_status"]
             ),
-
             "mask_review_status": (
                 page["mask_review_status"]
             ),
-
             "authoritative_revision": (
                 page[
                     "authoritative_revision"
                 ]
             ),
-
             "correction_status": (
                 correction_status
             ),
-
             "correction_review_status": (
                 page[
                     "correction_review_status"
                 ]
             ),
-
             "last_error_stage": (
                 page["last_error_stage"]
             ),
-
             "last_error_type": (
                 page["last_error_type"]
             ),
-
             "last_error_message": (
                 page[
                     "last_error_message"
                 ]
             ),
-
             "original_url": (
                 f"/api/session/{sid}/image"
             ),
-
             "corrected_url": (
                 f"/api/session/{sid}/result"
                 if correction_complete
                 else None
             ),
-
-            "a5_n88_url": (
-                f"/api/session/{sid}/a5-n88"
-                if correction_complete
-                else None
-            ),
-
-            "decision_overlay_url": (
-                (
-                    f"/api/session/{sid}"
-                    "/diagnostic/decisions"
-                )
-                if correction_complete
-                else None
-            ),
         }
-
-        if correction_complete:
-            audit_path = (
-                store.folder(sid)
-                / "operational_correction_audit.json"
-            )
-
-            if not audit_path.is_file():
-                raise HTTPException(
-                    status_code=500,
-                    detail=(
-                        "Correction is marked SUCCEEDED "
-                        "but operational correction audit "
-                        "is missing."
-                    ),
-                )
-
-            try:
-                audit = json.loads(
-                    audit_path.read_text(
-                        encoding="utf-8"
-                    )
-                )
-
-            except Exception as exc:
-                raise HTTPException(
-                    status_code=500,
-                    detail=(
-                        "Correction is marked SUCCEEDED "
-                        "but its audit record is unreadable: "
-                        f"{exc}"
-                    ),
-                ) from exc
-
-            response[
-                "operational_stage"
-            ] = audit.get(
-                "operational_output_stage"
-            )
-
-            response[
-                "diagnostics"
-            ] = {
-                "prepared_mask_pixels": (
-                    audit.get(
-                        "prepared_mask_pixels"
-                    )
-                ),
-
-                "ambiguous_pixels": (
-                    audit.get(
-                        "ambiguous_pixels"
-                    )
-                ),
-
-                "a5_n88_eligible_pixels": (
-                    audit.get(
-                        "a5_n88_eligible_pixels"
-                    )
-                ),
-
-                "a5_n88_clean_pixels": (
-                    audit.get(
-                        "a5_n88_final_clean_pixels"
-                    )
-                ),
-
-                "a5_n88_changed_from_a1": (
-                    audit.get(
-                        "a5_n88_changed_from_a1_pixels"
-                    )
-                ),
-
-                "outside_mask_drift": (
-                    audit.get(
-                        "a5_n88_outside_mask_drift"
-                    )
-                ),
-
-                "non_clean_a1_regression": (
-                    audit.get(
-                        "a5_n88_non_clean_a1_regression"
-                    )
-                ),
-            }
-
-        return response
 
     @router.get("/api/session/{sid}/mask")
     def session_mask(sid: str):
@@ -553,98 +441,3 @@ def create_mask_review_router(queue_store):
     return router
 
 
-    @router.get(
-        "/api/session/{sid}/status"
-    )
-    def session_status(
-        sid: str,
-    ):
-        try:
-            page = queue_store.get_page(
-                sid
-            )
-
-        except KeyError as exc:
-            raise HTTPException(
-                status_code=404,
-                detail=(
-                    "Unknown session: "
-                    f"{sid}"
-                ),
-            ) from exc
-
-        return {
-            "session_id": sid,
-
-            "batch_id": (
-                page["batch_id"]
-            ),
-
-            "page_index": (
-                page["page_index"]
-            ),
-
-            "yolo_status": (
-                page["yolo_status"]
-            ),
-
-            "mask_review_status": (
-                page["mask_review_status"]
-            ),
-
-            "authoritative_revision": (
-                page[
-                    "authoritative_revision"
-                ]
-            ),
-
-            "correction_status": (
-                page["correction_status"]
-            ),
-
-            "correction_review_status": (
-                page[
-                    "correction_review_status"
-                ]
-            ),
-
-            "last_error_stage": (
-                page["last_error_stage"]
-            ),
-
-            "last_error_type": (
-                page["last_error_type"]
-            ),
-
-            "last_error_message": (
-                page[
-                    "last_error_message"
-                ]
-            ),
-
-            "corrected_url": (
-                f"/api/session/{sid}/result"
-                if page["correction_status"]
-                == "SUCCEEDED"
-                else None
-            ),
-
-            "a5_n88_url": (
-                f"/api/session/{sid}/a5-n88"
-                if page["correction_status"]
-                == "SUCCEEDED"
-                else None
-            ),
-
-            "original_url": (
-                f"/api/session/{sid}/image"
-            ),
-
-            "decision_overlay_url": (
-                f"/api/session/{sid}"
-                "/diagnostic/decisions"
-                if page["correction_status"]
-                == "SUCCEEDED"
-                else None
-            ),
-        }

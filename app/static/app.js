@@ -110,18 +110,56 @@ function applyZoom() {
 }
 
 
-function fit() {
+function fitWidth() {
     if (!page.naturalWidth) {
         return;
     }
 
+    /*
+     * Mask review defaults to 90% of the available viewport width.
+     *
+     * Do not constrain against viewport height. Music pages are normally
+     * portrait-oriented and should be allowed to extend vertically so the
+     * reviewer can scroll down the page at a useful editing scale.
+     */
+    const targetWidth =
+        vp.clientWidth * 0.90;
+
+    zoom =
+        targetWidth /
+        page.naturalWidth;
+
+    /*
+     * Avoid accidentally enlarging a small source image above its native
+     * pixel dimensions.
+     */
     zoom = Math.min(
-        vp.clientWidth / page.naturalWidth,
-        (vp.clientHeight - 4) / page.naturalHeight
+        1,
+        zoom
     );
 
     applyZoom();
-    vp.scrollTo(0, 0);
+
+    /*
+     * applyZoom() sets the scaled stage dimensions. Centre the page
+     * horizontally while returning review to the top of the score.
+     */
+    requestAnimationFrame(
+        () => {
+            const left = Math.max(
+                0,
+                (
+                    vp.scrollWidth -
+                    vp.clientWidth
+                ) / 2
+            );
+
+            vp.scrollTo(
+                left,
+                0
+            );
+        }
+    );
 }
 
 
@@ -366,7 +404,7 @@ document
     );
 
 
-$('fit').onclick = fit;
+$('fit').onclick = fitWidth;
 
 
 $('zin').onclick = () => {
@@ -1070,7 +1108,7 @@ function loadSessionPage(data) {
         cv.height = page.naturalHeight;
         cv.style.width = page.naturalWidth + 'px';
         cv.style.height = page.naturalHeight + 'px';
-        fit();
+        fitWidth();
     };
     page.src = cacheBust(data.image_url || `/api/session/${sid}/image`);
     mask.src = cacheBust(data.overlay_url || `/api/session/${sid}/overlay?rev=0`);
@@ -1265,6 +1303,137 @@ function resetForNextUpload() {
     showStage('upload');
     status('Select the next file or batch.');
 }
+
+/* ============================================================
+   FULL-SIZE PAGE INSPECTION
+   ============================================================ */
+
+const imageLightbox =
+    $('image-lightbox');
+
+const imageLightboxImage =
+    $('image-lightbox-image');
+
+const imageLightboxClose =
+    $('image-lightbox-close');
+
+
+function openImageLightbox(
+    sourceImage
+) {
+    if (
+        !sourceImage ||
+        !sourceImage.src
+    ) {
+        return;
+    }
+
+    imageLightboxImage.src =
+        sourceImage.src;
+
+    imageLightboxImage.alt =
+        sourceImage.alt || 'Page inspection';
+
+    imageLightbox.hidden = false;
+
+    document.body.classList.add(
+        'lightbox-open'
+    );
+
+    imageLightboxClose.focus();
+}
+
+
+function closeImageLightbox() {
+    imageLightbox.hidden = true;
+
+    imageLightboxImage.removeAttribute(
+        'src'
+    );
+
+    document.body.classList.remove(
+        'lightbox-open'
+    );
+}
+
+
+[
+    $('original'),
+    $('corrected')
+].forEach(
+    image => {
+        image.addEventListener(
+            'click',
+            () => {
+                openImageLightbox(
+                    image
+                );
+            }
+        );
+
+        /*
+         * Make keyboard inspection possible as well.
+         */
+        image.tabIndex = 0;
+
+        image.setAttribute(
+            'role',
+            'button'
+        );
+
+        image.addEventListener(
+            'keydown',
+            event => {
+                if (
+                    event.key === 'Enter' ||
+                    event.key === ' '
+                ) {
+                    event.preventDefault();
+
+                    openImageLightbox(
+                        image
+                    );
+                }
+            }
+        );
+    }
+);
+
+
+imageLightboxClose.addEventListener(
+    'click',
+    closeImageLightbox
+);
+
+
+imageLightbox.addEventListener(
+    'click',
+    event => {
+        /*
+         * Close only when the dark backdrop itself
+         * is clicked. Clicking the score does nothing.
+         */
+        if (
+            event.target ===
+            imageLightbox
+        ) {
+            closeImageLightbox();
+        }
+    }
+);
+
+
+document.addEventListener(
+    'keydown',
+    event => {
+        if (
+            event.key === 'Escape' &&
+            !imageLightbox.hidden
+        ) {
+            closeImageLightbox();
+        }
+    }
+);
 
 /* ============================================================
    INITIAL UI STATE

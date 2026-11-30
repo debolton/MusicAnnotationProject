@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
   <meta name="theme-color" content="#10233f">
   <meta name="description" content="Music Annotation Removal Tool">
-  <title>Music Annotation Removal Tool (HF-04.10 Alpha)</title>
+  <title>Music Annotation Removal Tool (HF-04.11 Alpha)</title>
   <link rel="icon" type="image/x-icon" href="/static/icons/favicon.ico">
   <link rel="stylesheet" href="/static/style.css">
 </head>
@@ -15,7 +15,7 @@
       <a class="brand" href="#top" aria-label="Music Library home">
         <img class="bandsync-logo" src="/static/icons/bandsync-horizontal.svg" alt="Music Library Annotation Restoration">
       </a>
-      <div class="header-badge">HF-04.10 ALPHA</div>
+      <div class="header-badge">HF-04.11 ALPHA</div>
     </div>
   </header>
 
@@ -109,7 +109,7 @@
           </label>
 
           <div class="tool-divider"></div>
-          <button id="fit">FIT</button>
+          <button id="fit" title="Fit score to review width">FIT WIDTH</button>
           <button id="zin" aria-label="Zoom in">＋</button>
           <button id="zout" aria-label="Zoom out">−</button>
         </div>
@@ -146,7 +146,12 @@
             <h3>Original annotated</h3>
           </header>
           <div class="image-frame">
-            <img id="original" alt="Original annotated page">
+            <img
+              id="original"
+              class="inspectable-image"
+              alt="Original annotated page"
+              title="Click to inspect full size"
+            >
           </div>
         </article>
 
@@ -156,7 +161,12 @@
             <h3>Corrected page</h3>
           </header>
           <div class="image-frame">
-            <img id="corrected" alt="Corrected page">
+            <img
+              id="corrected"
+              class="inspectable-image"
+              alt="Corrected page"
+              title="Click to inspect full size"
+            >
           </div>
         </article>
       </div>
@@ -182,6 +192,31 @@
     <span>Music Library</span>
     <span>Human-supervised digital restoration</span>
   </footer>
+
+  <div
+    id="image-lightbox"
+    class="image-lightbox"
+    hidden
+    role="dialog"
+    aria-modal="true"
+    aria-label="Full-size page inspection"
+  >
+    <button
+      id="image-lightbox-close"
+      class="image-lightbox__close"
+      type="button"
+      aria-label="Close full-size image"
+    >
+      ×
+    </button>
+
+    <div class="image-lightbox__canvas">
+      <img
+        id="image-lightbox-image"
+        alt=""
+      >
+    </div>
+  </div>
 
   <script src="/static/app.js"></script>
 </body>

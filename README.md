@@ -1,5 +1,5 @@
 ---
-title: Music Annotation HF-04.10 (ALPHA version)
+title: Music Annotation HF-04.11 (ALPHA version)
 emoji: 🎼
 colorFrom: blue
 colorTo: green
@@ -7,6 +7,13 @@ sdk: docker
 app_port: 7860
 license: mit
 ---
+
+# Music Annotation Removal Tool — HF-04.11 Alpha
+
+Changes to UI
+- Mask image is fit to width not fit to page, plus centered in the review box rather than left aligned
+- Click on final annotated/clean images to bring up full size versions.
+- Fixed earlier issues with multi-page document review flow.  Now review all masks and then review all clean pages. This accelerates review speed as YOLO can run next page(s) whilst current mask being reviewed.
 
 # Music Annotation Removal Tool — HF-04.10 Alpha
 
