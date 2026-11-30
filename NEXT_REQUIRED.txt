@@ -1,0 +1,13 @@
+NEXT FILES / ARTEFACTS REQUIRED
+
+1. The tests/ directory. This is now the highest priority because queue/worker integration needs executable regression tests, not further isolated code review.
+2. startup_gate.py, because Docker starts it before FastAPI and it can block or mutate runtime state.
+3. packaging_api.py current deployed version and correction_review_api.py current deployed version if they have changed since the copies already supplied.
+4. Frozen bundle manifests/inventories for frozen/yolo_detector and frozen/a5_notebook88, including SHA-256 and semantic role. Model weights are not needed for review.
+5. One anonymised completed runtime session plus one interrupted/cancelled session, or equivalent fixture data.
+6. Deployment configuration/environment variable names used on Hugging Face Spaces, excluding secret values.
+
+Remaining known work:
+- add integration tests for stale authoritative revisions, batch deletion during YOLO/correction, restart recovery, queue deduplication and ServiceExecutor saturation;
+- verify final evidence/packaging manifests pass authoritative_revision all the way to storage;
+- verify health_api exposes the actual worker/executor/queue health rather than model health only.

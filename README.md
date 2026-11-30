@@ -1,5 +1,5 @@
 ---
-title: Music Annotation HF-04.13 (ALPHA version)
+title: Music Annotation HF-05.0 (ALPHA version)
 emoji: 🎼
 colorFrom: blue
 colorTo: green
@@ -7,6 +7,10 @@ sdk: docker
 app_port: 7860
 license: mit
 ---
+
+# Music Annotation Removal Tool - HF-05.0 Alpha
+
+Re-engineer the workers to split between service_executive and heavy_worker.  Should make UX more friendly.
 
 # Music Annotation Removal Tool - HF-04.13 Alpha
 

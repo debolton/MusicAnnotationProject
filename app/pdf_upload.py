@@ -9,6 +9,8 @@ from PIL import Image
 
 
 MAX_PDF_PAGES = 500
+MAX_PDF_BYTES = 100 * 1024 * 1024
+MAX_RENDERED_PIXELS = 80_000_000
 PDF_RENDER_ZOOM = 2.0
 
 
@@ -26,6 +28,8 @@ def _open_pdf(
             detail="PDF upload is empty.",
         )
 
+    if len(raw) > MAX_PDF_BYTES:
+        raise HTTPException(status_code=413, detail=f"PDF exceeds the {MAX_PDF_BYTES // (1024 * 1024)} MB upload limit.")
     try:
         document = pymupdf.open(
             stream=raw,
@@ -102,6 +106,11 @@ def _render_page(
             page_number - 1
         )
 
+        rect = page.rect
+        rendered_width = max(1, int(round(rect.width * PDF_RENDER_ZOOM)))
+        rendered_height = max(1, int(round(rect.height * PDF_RENDER_ZOOM)))
+        if rendered_width * rendered_height > MAX_RENDERED_PIXELS:
+            raise HTTPException(status_code=400, detail=f"Rendered PDF page {page_number} is too large: {rendered_width}x{rendered_height}.")
         matrix = pymupdf.Matrix(
             PDF_RENDER_ZOOM,
             PDF_RENDER_ZOOM,

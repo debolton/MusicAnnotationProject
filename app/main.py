@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from pathlib import Path
+import logging
 
 import torch
 from fastapi import FastAPI
@@ -43,14 +44,20 @@ from .mask_review_api import create_mask_review_router
 from .packaging_api import create_packaging_router
 from .pipelines import run_yolo_stage
 from .queue_store import QueueStore
-from .workers import StageWorker
+from .workers import (
+    HeavyWorker,
+    ServiceExecutor,
+)
+
+
+log = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
 # Application identity and paths
 # ---------------------------------------------------------------------------
 
-APP_VERSION = "4.13.0-alpha"
+APP_VERSION = "4.15.0-alpha"
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -181,9 +188,18 @@ def yolo_job(
 
 def correction_job(
     sid: str,
+    *,
+    authoritative_revision: int,
+    job_id: str | None = None,
+    worker_id: str | None = None,
+    validate_current=None,
 ) -> None:
     run_correction_stage(
         sid,
+        authoritative_revision=authoritative_revision,
+        job_id=job_id,
+        worker_id=worker_id,
+        validate_current=validate_current,
         a1_operator=get_a1_operator(),
         a5_n88_config=(
             get_a5_n88_config()
@@ -191,10 +207,33 @@ def correction_job(
     )
 
 
-worker = StageWorker(
+# ---------------------------------------------------------------------------
+# Execution lanes
+#
+# HeavyWorker:
+#     Durable queued model work only.
+#     - YOLO
+#     - correction
+#
+# ServiceExecutor:
+#     Short blocking service operations only.
+#     - page rendering
+#     - mask-overlay composition
+#     - image encoding
+#     - other bounded lightweight transforms
+#
+# SQLite batch/status/listing queries should remain direct API operations.
+# ---------------------------------------------------------------------------
+
+heavy_worker = HeavyWorker(
     queue_store=queue_store,
     run_yolo=yolo_job,
     run_correction=correction_job,
+)
+
+service_executor = ServiceExecutor(
+    max_workers=2,
+    max_pending_tasks=8,
 )
 
 
@@ -206,13 +245,85 @@ worker = StageWorker(
 async def lifespan(
     app: FastAPI,
 ):
-    worker.start()
+    """
+    Start application execution lanes after FastAPI has entered its
+    lifecycle, and shut them down cleanly when the application exits.
+
+    The service executor is stopped first so that no new lightweight
+    rendering/encoding tasks can start while the application is shutting
+    down.
+
+    The heavy worker is then asked to stop. Its shutdown remains
+    cooperative: an in-progress model call is allowed to return rather
+    than being forcibly terminated.
+    """
+
+    log.info(
+        "Starting application execution lanes."
+    )
 
     try:
+        heavy_worker.start()
+        service_executor.start()
+
+        #
+        # Make the service lane available to routers or other application
+        # components that receive the FastAPI Request object.
+        #
+        app.state.service_executor = (
+            service_executor
+        )
+
+        app.state.heavy_worker = (
+            heavy_worker
+        )
+
+        app.state.queue_store = (
+            queue_store
+        )
+
+        log.info(
+            "Application execution lanes started: "
+            "heavy_worker=%s, "
+            "service_executor=%s.",
+            heavy_worker.is_running,
+            service_executor.is_running,
+        )
+
         yield
 
     finally:
-        worker.stop()
+        log.info(
+            "Application shutdown requested."
+        )
+
+        #
+        # Stop accepting lightweight service work first.
+        #
+        try:
+            service_executor.stop(
+                wait=True
+            )
+
+        except Exception:
+            log.exception(
+                "Service executor failed during shutdown."
+            )
+
+        #
+        # Then stop the durable heavy-processing lane.
+        #
+        try:
+            heavy_worker.stop()
+
+        except Exception:
+            log.exception(
+                "Heavy worker failed during shutdown."
+            )
+
+        log.info(
+            "Application execution lanes stopped."
+        )
 
 
 app = FastAPI(
@@ -234,6 +345,7 @@ if not STATIC_DIR.is_dir():
         "Static directory is missing: "
         f"{STATIC_DIR}"
     )
+
 
 app.mount(
     "/static",
@@ -267,13 +379,13 @@ def home():
 app.include_router(
     create_batch_router(
         queue_store,
-        yolo_job,
     )
 )
 
 app.include_router(
     create_mask_review_router(
         queue_store,
+        service_executor=service_executor,
     )
 )
 

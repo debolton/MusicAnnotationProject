@@ -14,6 +14,7 @@ let drawing = false;
 let pts = [];
 let panning = false;
 let last = null;
+let maskPollController = null;
 let correctionPollController = null;
 
 const page = $('page');
@@ -50,19 +51,63 @@ function waitingStatus(message, title = 'Processing') {
     showWaiting(title, message);
 }
 
+function sleep(milliseconds, signal) {
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, milliseconds);
+        if (!signal) return;
+        if (signal.aborted) {
+            clearTimeout(timer);
+            reject(new DOMException('Polling was cancelled.', 'AbortError'));
+            return;
+        }
+        signal.addEventListener('abort', () => {
+            clearTimeout(timer);
+            reject(new DOMException('Polling was cancelled.', 'AbortError'));
+        }, { once: true });
+    });
+}
+
+function cancelMaskPolling() {
+    if (maskPollController) {
+        maskPollController.abort();
+        maskPollController = null;
+    }
+}
+
+function cancelCorrectionPolling() {
+    if (correctionPollController) {
+        correctionPollController.abort();
+        correctionPollController = null;
+    }
+}
+
+function cancelWorkflowPolling() {
+    cancelMaskPolling();
+    cancelCorrectionPolling();
+}
+
 const waitingDismiss = $('waiting-popover-dismiss');
 if (waitingDismiss) waitingDismiss.onclick = hideWaiting;
+
 const backToStart = $('back-to-start');
 if (backToStart) backToStart.onclick = () => {
     hideWaiting();
-    cancelCorrectionPolling();
-    sid = null; batchId = null; pageIndex = 0; pageCount = 1;
-    maskSessionIds = []; correctionReviewIndex = -1;
-    page.removeAttribute('src'); mask.removeAttribute('src');
-    $('original').removeAttribute('src'); $('corrected').removeAttribute('src');
+    cancelWorkflowPolling();
+    sid = null;
+    batchId = null;
+    pageIndex = 0;
+    pageCount = 1;
+    sourceFilename = null;
+    maskSessionIds = [];
+    correctionReviewIndex = -1;
+    page.removeAttribute('src');
+    mask.removeAttribute('src');
+    $('original').removeAttribute('src');
+    $('corrected').removeAttribute('src');
+    ctx.clearRect(0, 0, cv.width, cv.height);
     showStage('upload');
     status('Batch left for later. Resume it from “Browse incomplete batches”.');
-    window.scrollTo({top:0, behavior:'smooth'});
+    window.scrollTo({ top: 0, behavior: 'smooth' });
 };
 
 function showStage(stageName) {
@@ -121,6 +166,12 @@ function describeError(data, fallback) {
     if (typeof data === 'string') return data;
     if (typeof data.detail === 'string') return data.detail;
     if (data.detail !== undefined) {
+        if (data.detail && typeof data.detail.message === 'string') {
+            const batchSuffix = data.detail.batch_id
+                ? ` Batch: ${data.detail.batch_id}.`
+                : '';
+            return data.detail.message + batchSuffix;
+        }
         try { return JSON.stringify(data.detail); }
         catch { return String(data.detail); }
     }
@@ -141,29 +192,6 @@ async function readResponse(response) {
 function cacheBust(url) {
     if (!url) return url;
     return url + (url.includes('?') ? '&' : '?') + 't=' + Date.now();
-}
-
-function sleep(milliseconds, signal) {
-    return new Promise((resolve, reject) => {
-        const timer = setTimeout(resolve, milliseconds);
-        if (!signal) return;
-        if (signal.aborted) {
-            clearTimeout(timer);
-            reject(new DOMException('Correction polling was cancelled.', 'AbortError'));
-            return;
-        }
-        signal.addEventListener('abort', () => {
-            clearTimeout(timer);
-            reject(new DOMException('Correction polling was cancelled.', 'AbortError'));
-        }, { once: true });
-    });
-}
-
-function cancelCorrectionPolling() {
-    if (correctionPollController) {
-        correctionPollController.abort();
-        correctionPollController = null;
-    }
 }
 
 /* ============================================================
@@ -190,59 +218,39 @@ function formatBatchDate(value) {
     });
 }
 
-function describeBatchProgress(
-    batch
-) {
-    const pageTotal =
-        Number(
-            batch.page_count
-        ) || 0;
-
-    const masksDrafted =
-        Number(
-            batch.yolo_complete
-        ) || 0;
-
-    const masksAuthorised =
-        Number(
-            batch.mask_authorised
-        ) || 0;
-
-    const cleanPagesPrepared =
-        Number(
-            batch.correction_complete
-        ) || 0;
-
-    const cleanPagesApproved =
-        Number(
-            batch.approved
-        ) || 0;
-
+function describeBatchProgress(batch) {
     return {
-        masksDrafted,
-        masksAuthorised,
-        cleanPagesPrepared,
-        cleanPagesApproved,
-        pageTotal
+        masksDrafted: Number(batch.yolo_complete) || 0,
+        masksAuthorised: Number(batch.mask_authorised) || 0,
+        cleanPagesPrepared: Number(batch.correction_complete) || 0,
+        cleanPagesApproved: Number(batch.approved) || 0,
+        pageTotal: Number(batch.page_count) || 0
     };
 }
 
 function createIncompleteBatchRow(batch) {
     const row = document.createElement('article');
     row.className = 'batch-list-item';
+
     const details = document.createElement('div');
     details.className = 'batch-list-item__details';
+
     const name = document.createElement('strong');
     name.textContent = batch.source_filename || 'Unnamed batch';
+
     const progress = describeBatchProgress(batch);
     const progressList = document.createElement('div');
     progressList.className = 'batch-progress';
+
     const maskDraftProgress = document.createElement('span');
     maskDraftProgress.textContent = `${progress.masksDrafted} of ${progress.pageTotal} masks prepared`;
+
     const maskReviewProgress = document.createElement('span');
     maskReviewProgress.textContent = `${progress.masksAuthorised} of ${progress.pageTotal} masks authorised`;
+
     const cleanPreparedProgress = document.createElement('span');
     cleanPreparedProgress.textContent = `${progress.cleanPagesPrepared} of ${progress.pageTotal} clean pages prepared`;
+
     const cleanApprovedProgress = document.createElement('span');
     cleanApprovedProgress.textContent = `${progress.cleanPagesApproved} of ${progress.pageTotal} clean pages approved`;
 
@@ -255,35 +263,25 @@ function createIncompleteBatchRow(batch) {
 
     maskDraftProgress.classList.toggle(
         'is-complete',
-        progress.pageTotal > 0 &&
-        progress.masksDrafted ===
-            progress.pageTotal
+        progress.pageTotal > 0 && progress.masksDrafted === progress.pageTotal
     );
-
     maskReviewProgress.classList.toggle(
         'is-complete',
-        progress.pageTotal > 0 &&
-        progress.masksAuthorised ===
-            progress.pageTotal
+        progress.pageTotal > 0 && progress.masksAuthorised === progress.pageTotal
     );
-
     cleanPreparedProgress.classList.toggle(
         'is-complete',
-        progress.pageTotal > 0 &&
-        progress.cleanPagesPrepared ===
-            progress.pageTotal
+        progress.pageTotal > 0 && progress.cleanPagesPrepared === progress.pageTotal
     );
-
     cleanApprovedProgress.classList.toggle(
         'is-complete',
-        progress.pageTotal > 0 &&
-        progress.cleanPagesApproved ===
-            progress.pageTotal
+        progress.pageTotal > 0 && progress.cleanPagesApproved === progress.pageTotal
     );
 
     const updated = document.createElement('small');
     const updatedText = formatBatchDate(batch.updated_utc);
     updated.textContent = updatedText ? `Last updated ${updatedText}` : '';
+
     details.append(name, progressList);
     if (updated.textContent) details.appendChild(updated);
 
@@ -312,14 +310,18 @@ async function showIncompleteBatches() {
     restartBatchesButton.disabled = true;
     incompleteBatchesList.hidden = false;
     waitingStatus('Finding incomplete batches...', 'Loading batches');
+
     try {
         const response = await fetch('/api/batches?active_only=true', {
-            method: 'GET', cache: 'no-store'
+            method: 'GET',
+            cache: 'no-store'
         });
         const data = await readResponse(response);
         if (!response.ok) throw new Error(describeError(data, `HTTP ${response.status}`));
+
         const batches = Array.isArray(data.batches) ? data.batches : [];
         incompleteBatchesList.replaceChildren();
+
         if (!batches.length) {
             const empty = document.createElement('p');
             empty.className = 'batch-list__empty';
@@ -328,6 +330,7 @@ async function showIncompleteBatches() {
             status('There are no incomplete batches.');
             return;
         }
+
         incompleteBatchesList.append(...batches.map(createIncompleteBatchRow));
         status(`${batches.length} incomplete batch${batches.length === 1 ? '' : 'es'} available.`);
     } catch (error) {
@@ -368,28 +371,43 @@ function closeDeleteBatchDialog() {
 
 async function deleteSelectedBatch() {
     if (!pendingBatchDeletion || !confirmDeleteBatchButton || !cancelDeleteBatchButton) return;
+
     const { batch, row } = pendingBatchDeletion;
     confirmDeleteBatchButton.disabled = true;
     cancelDeleteBatchButton.disabled = true;
+
     if (deleteBatchError) {
         deleteBatchError.hidden = true;
         deleteBatchError.textContent = '';
     }
     if (deleteBatchDialog?.open) deleteBatchDialog.close();
+
     waitingStatus(`Deleting ${batch.source_filename || 'batch'}...`, 'Deleting incomplete batch');
+
     try {
         const response = await fetch(`/api/batch/${encodeURIComponent(batch.batch_id)}`, {
-            method: 'DELETE', cache: 'no-store', headers: { Accept: 'application/json' }
+            method: 'DELETE',
+            cache: 'no-store',
+            headers: { Accept: 'application/json' }
         });
         const result = await readResponse(response);
         if (!response.ok) throw new Error(describeError(result, `HTTP ${response.status}`));
+
         pendingBatchDeletion = null;
         await showIncompleteBatches();
+
         const failures = Array.isArray(result.cleanup_failures) ? result.cleanup_failures : [];
-        status(failures.length
-            ? `Deleted batch: ${result.source_filename || batch.source_filename}. ${failures.length} runtime-session folder${failures.length === 1 ? '' : 's'} could not be removed.`
-            : `Deleted incomplete batch: ${result.source_filename || batch.source_filename}.`
-        );
+        if (result.deletion_pending) {
+            status(
+                `Deletion requested for ${result.source_filename || batch.source_filename}. ` +
+                'The running job will be discarded when it returns.'
+            );
+        } else {
+            status(failures.length
+                ? `Deleted batch: ${result.source_filename || batch.source_filename}. ${failures.length} runtime-session folder${failures.length === 1 ? '' : 's'} could not be removed.`
+                : `Deleted incomplete batch: ${result.source_filename || batch.source_filename}.`
+            );
+        }
     } catch (error) {
         hideWaiting();
         pendingBatchDeletion = { batch, row };
@@ -413,7 +431,6 @@ if (deleteBatchDialog) {
     });
 }
 
-/* READY correction pages must take priority over later processing pages. */
 function determineBatchResumePoint(batch) {
     const pages = orderedBatchPages(batch);
     if (!pages.length) throw new Error('The batch contains no page records.');
@@ -440,7 +457,6 @@ function determineBatchResumePoint(batch) {
     );
     if (maskPreparing) return { phase: 'mask-preparing', page: maskPreparing };
 
-    /* Critical fix: first outstanding correction review before processing. */
     const correctionReady = pages.find(item =>
         item.correction_status === 'SUCCEEDED' &&
         item.correction_review_status === 'READY'
@@ -467,21 +483,26 @@ async function resumeBatch(selectedBatchId, button) {
         status('The selected batch has no batch ID.');
         return;
     }
+
     button.classList.add('processing');
-        button.disabled = true;
-    cancelCorrectionPolling();
+    button.disabled = true;
+    cancelWorkflowPolling();
     waitingStatus('Restoring the selected batch...', 'Restarting batch');
+
     try {
         const response = await fetch(`/api/batch/${encodeURIComponent(selectedBatchId)}`, {
-            method: 'GET', cache: 'no-store'
+            method: 'GET',
+            cache: 'no-store'
         });
         const batch = await readResponse(response);
         if (!response.ok) throw new Error(describeError(batch, `HTTP ${response.status}`));
+
         const pages = orderedBatchPages(batch);
         batchId = batch.batch_id;
         sourceFilename = batch.source_filename || null;
         pageCount = Number(batch.page_count) || pages.length;
         maskSessionIds = pages.map(item => item.page_id).filter(Boolean);
+
         const resumePoint = determineBatchResumePoint(batch);
         $('file').value = '';
         const fileName = $('file-name');
@@ -490,6 +511,7 @@ async function resumeBatch(selectedBatchId, button) {
     } catch (error) {
         status('Batch restart failed: ' + error.message);
     } finally {
+        button.classList.remove('processing');
         button.disabled = false;
     }
 }
@@ -503,8 +525,7 @@ async function openBatchResumePoint(batch, resumePoint) {
     switch (resumePoint.phase) {
         case 'mask-review':
             loadSessionPage({
-                page_id: selectedPage.page_id,
-                page_index: selectedPage.page_index,
+                ...selectedPage,
                 image_url: `/api/session/${selectedPage.page_id}/image`,
                 overlay_url: `/api/session/${selectedPage.page_id}/overlay`
             });
@@ -513,7 +534,7 @@ async function openBatchResumePoint(batch, resumePoint) {
         case 'mask-preparing':
             showStage('review');
             waitingStatus(`Preparing mask ${pageIndex + 1} of ${pageCount}...`, 'Preparing mask');
-            pageIndex = Math.max(-1, pageIndex - 1);
+            pageIndex = Number(selectedPage.page_index) - 1;
             await loadNextMaskAutomatically();
             return;
 
@@ -540,35 +561,115 @@ async function openBatchResumePoint(batch, resumePoint) {
 if (restartBatchesButton) restartBatchesButton.addEventListener('click', showIncompleteBatches);
 
 /* ============================================================
-   SESSION CREATION / YOLO
+   SESSION CREATION / QUEUED YOLO
    ============================================================ */
+
+async function waitForFirstMask(selectedBatchId, options = {}) {
+    const pollMilliseconds = options.pollMilliseconds ?? 400;
+    const maximumPolls = options.maximumPolls ?? 1200;
+    const signal = options.signal;
+
+    for (let attempt = 1; attempt <= maximumPolls; attempt += 1) {
+        if (signal?.aborted) {
+            throw new DOMException('Mask polling was cancelled.', 'AbortError');
+        }
+
+        const nextResponse = await fetch(
+            `/api/batch/${encodeURIComponent(selectedBatchId)}/next-mask?after_index=-1`,
+            { method: 'GET', cache: 'no-store', signal }
+        );
+        const nextData = await readResponse(nextResponse);
+        if (!nextResponse.ok) {
+            throw new Error(
+                'First mask request failed: ' +
+                describeError(nextData, `HTTP ${nextResponse.status}`)
+            );
+        }
+        if (nextData.page) return nextData.page;
+
+        const batchResponse = await fetch(
+            `/api/batch/${encodeURIComponent(selectedBatchId)}`,
+            { method: 'GET', cache: 'no-store', signal }
+        );
+        const batch = await readResponse(batchResponse);
+        if (!batchResponse.ok) {
+            throw new Error(
+                'Batch status request failed: ' +
+                describeError(batch, `HTTP ${batchResponse.status}`)
+            );
+        }
+
+        const pages = orderedBatchPages(batch);
+        if (!pages.length) throw new Error('The new batch contains no page records.');
+        pageCount = Number(batch.page_count) || pages.length;
+
+        const failedPage = pages.find(item => item.yolo_status === 'FAILED');
+        if (failedPage) {
+            throw new Error(
+                `Mask preparation failed for page ${Number(failedPage.page_index) + 1}: ` +
+                `${failedPage.last_error_message || 'YOLO preparation failed.'}`
+            );
+        }
+
+        const firstPage = pages[0];
+        waitingStatus(
+            firstPage.yolo_status === 'RUNNING'
+                ? `Preparing mask 1 of ${pageCount}...`
+                : `Mask 1 of ${pageCount} is queued...`,
+            firstPage.yolo_status === 'RUNNING'
+                ? 'Preparing first mask'
+                : 'First mask queued'
+        );
+        await sleep(pollMilliseconds, signal);
+    }
+
+    throw new Error('First-mask polling limit was reached.');
+}
 
 $('generate').onclick = async () => {
     const file = $('file').files[0];
-    if (!file) { status('Select a page first.'); return; }
-    cancelCorrectionPolling();
+    if (!file) {
+        status('Select a page first.');
+        return;
+    }
+
+    cancelWorkflowPolling();
     const formData = new FormData();
     formData.append('file', file);
-    $('generate').classList.add('processing');
-    waitingStatus('Running annotation detector...', 'Preparing mask');
+
+    const generateButton = $('generate');
+    clearActionState(generateButton);
+    generateButton.classList.add('processing');
+    generateButton.disabled = true;
+    waitingStatus('Uploading and preparing the batch...', 'Creating batch');
+
     try {
-        const response = await fetch('/api/session', { method: 'POST', body: formData });
+        const response = await fetch('/api/session', {
+            method: 'POST',
+            body: formData
+        });
         const data = await readResponse(response);
         if (!response.ok) {
-            status('Cleanup mask/session creation failed: ' + describeError(data, `HTTP ${response.status}`));
-            return;
+            throw new Error(describeError(data, `HTTP ${response.status}`));
         }
-        if (!data.session_id || !data.image_url || !data.overlay_url) {
-            status('Session creation failed: server returned an incomplete response.');
-            return;
+        if (
+            !data.session_id ||
+            !data.batch_id ||
+            !data.image_url ||
+            !data.status_url ||
+            !data.next_mask_url
+        ) {
+            throw new Error('The server returned an incomplete batch response.');
         }
+
         sid = data.session_id;
-        batchId = data.batch_id || null;
-        pageIndex = 0;
-        pageCount = data.page_count || 1;
-        sourceFilename = file.name;
-        maskSessionIds = [sid];
+        batchId = data.batch_id;
+        pageIndex = -1;
+        pageCount = Number(data.page_count) || 1;
+        sourceFilename = data.source_filename || file.name;
+        maskSessionIds = [];
         correctionReviewIndex = -1;
+
         clearActionState($('authorise'));
         if ($('package')) clearActionState($('package'));
         if ($('download')) {
@@ -577,6 +678,7 @@ $('generate').onclick = async () => {
             $('download').removeAttribute('href');
         }
         document.querySelectorAll('[data-decision]').forEach(clearActionState);
+
         page.onload = () => {
             cv.width = page.naturalWidth;
             cv.height = page.naturalHeight;
@@ -585,16 +687,40 @@ $('generate').onclick = async () => {
             fitWidth();
         };
         page.src = cacheBust(data.image_url);
-        mask.src = cacheBust(data.overlay_url);
-        $('generate').classList.remove('processing');
-        markCompleted($('generate'));
+        mask.removeAttribute('src');
         showStage('review');
-        status(pageCount > 1
-            ? `Mask review 1 of ${pageCount}. Review with ADD / ERASE.`
-            : 'Review the cleanup mask with ADD / ERASE.'
+
+        waitingStatus(
+            pageCount > 1
+                ? `Upload accepted. Preparing mask 1 of ${pageCount}...`
+                : 'Upload accepted. Preparing the draft mask...',
+            'Preparing first mask'
         );
+
+        maskPollController = new AbortController();
+        const controller = maskPollController;
+        const firstPage = await waitForFirstMask(batchId, {
+            signal: controller.signal
+        });
+
+        if (controller.signal.aborted) {
+            throw new DOMException('Mask polling was cancelled.', 'AbortError');
+        }
+
+        loadSessionPage({
+            ...firstPage,
+            image_url: `/api/session/${firstPage.page_id}/image`,
+            overlay_url: `/api/session/${firstPage.page_id}/overlay?rev=0`
+        });
+        markCompleted(generateButton);
     } catch (error) {
-        status('Cleanup mask/session creation failed: ' + error.message);
+        if (error.name === 'AbortError') return;
+        generateButton.classList.add('failed');
+        status('Batch creation or first-mask preparation failed: ' + error.message);
+    } finally {
+        maskPollController = null;
+        generateButton.classList.remove('processing');
+        generateButton.disabled = false;
     }
 };
 
@@ -625,7 +751,10 @@ cv.onpointerdown = event => {
         last = [event.clientX, event.clientY];
         return;
     }
-    if (!sid) { status('Create a session before editing the mask.'); return; }
+    if (!sid) {
+        status('Create a session before editing the mask.');
+        return;
+    }
     drawing = true;
     pts = [point(event)];
 };
@@ -649,16 +778,23 @@ cv.onpointermove = event => {
 };
 
 cv.onpointerup = async () => {
-    if (panning) { panning = false; return; }
+    if (panning) {
+        panning = false;
+        return;
+    }
     if (!drawing) return;
     drawing = false;
+
     try {
         const response = await fetch(`/api/session/${sid}/stroke`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                mode, brush: +$('brush').value, points: pts,
-                view_width: cv.width, view_height: cv.height
+                mode,
+                brush: +$('brush').value,
+                points: pts,
+                view_width: cv.width,
+                view_height: cv.height
             })
         });
         const data = await readResponse(response);
@@ -687,7 +823,10 @@ cv.onpointercancel = () => {
 };
 
 $('undo').onclick = async () => {
-    if (!sid) { status('Create a session before using undo.'); return; }
+    if (!sid) {
+        status('Create a session before using undo.');
+        return;
+    }
     try {
         const response = await fetch(`/api/session/${sid}/undo`, { method: 'POST' });
         const data = await readResponse(response);
@@ -695,13 +834,137 @@ $('undo').onclick = async () => {
             status('Undo failed: ' + describeError(data, `HTTP ${response.status}`));
             return;
         }
-        if (!data.overlay_url) { status('Undo failed: server returned no overlay URL.'); return; }
+        if (!data.overlay_url) {
+            status('Undo failed: server returned no overlay URL.');
+            return;
+        }
         mask.src = cacheBust(data.overlay_url);
         status(`Returned to mask revision ${data.revision}.`);
     } catch (error) {
         status('Undo failed: ' + error.message);
     }
 };
+
+/* ============================================================
+   MASK QUEUE / PAGE LOADING
+   ============================================================ */
+
+function loadSessionPage(data) {
+    hideWaiting();
+    sid = data.page_id || data.session_id;
+    pageIndex = Number(data.page_index ?? pageIndex);
+    if (!maskSessionIds.includes(sid)) maskSessionIds.push(sid);
+
+    clearActionState($('authorise'));
+    document.querySelectorAll('[data-decision]').forEach(clearActionState);
+
+    page.onload = () => {
+        cv.width = page.naturalWidth;
+        cv.height = page.naturalHeight;
+        cv.style.width = page.naturalWidth + 'px';
+        cv.style.height = page.naturalHeight + 'px';
+        fitWidth();
+    };
+    page.src = cacheBust(data.image_url || `/api/session/${sid}/image`);
+    mask.src = cacheBust(data.overlay_url || `/api/session/${sid}/overlay?rev=0`);
+    showStage('review');
+    status(`Mask review ${pageIndex + 1} of ${pageCount}.`);
+    $('review').scrollIntoView({ behavior: 'smooth' });
+}
+
+async function loadNextMaskAutomatically() {
+    if (!batchId) {
+        throw new Error('The current page is not attached to a batch.');
+    }
+
+    cancelMaskPolling();
+    maskPollController = new AbortController();
+    const controller = maskPollController;
+    const signal = controller.signal;
+
+    waitingStatus(
+        pageIndex >= 0
+            ? `Mask ${pageIndex + 1} of ${pageCount} authorised. Preparing the next mask...`
+            : `Preparing mask 1 of ${pageCount}...`,
+        'Preparing next mask'
+    );
+
+    try {
+        while (true) {
+            if (signal.aborted) {
+                throw new DOMException('Mask polling was cancelled.', 'AbortError');
+            }
+
+            const nextResponse = await fetch(
+                `/api/batch/${encodeURIComponent(batchId)}/next-mask?after_index=${pageIndex}`,
+                { method: 'GET', cache: 'no-store', signal }
+            );
+            const nextData = await readResponse(nextResponse);
+            if (!nextResponse.ok) {
+                throw new Error(
+                    'Next mask request failed: ' +
+                    describeError(nextData, `HTTP ${nextResponse.status}`)
+                );
+            }
+            if (nextData.page) {
+                loadSessionPage(nextData.page);
+                return true;
+            }
+
+            const batchResponse = await fetch(
+                `/api/batch/${encodeURIComponent(batchId)}`,
+                { method: 'GET', cache: 'no-store', signal }
+            );
+            const batch = await readResponse(batchResponse);
+            if (!batchResponse.ok) {
+                throw new Error(
+                    'Batch status request failed: ' +
+                    describeError(batch, `HTTP ${batchResponse.status}`)
+                );
+            }
+
+            const orderedPages = orderedBatchPages(batch);
+            if (!orderedPages.length) throw new Error('Batch status contains no page records.');
+
+            pageCount = Number(batch.page_count) || orderedPages.length;
+            maskSessionIds = orderedPages
+                .filter(item => item.mask_review_status === 'AUTHORISED')
+                .map(item => item.page_id || item.session_id)
+                .filter(Boolean);
+
+            if (orderedPages.every(item => item.mask_review_status === 'AUTHORISED')) {
+                maskSessionIds = orderedPages
+                    .map(item => item.page_id || item.session_id)
+                    .filter(Boolean);
+                return false;
+            }
+
+            const failedPage = orderedPages.find(item => item.yolo_status === 'FAILED');
+            if (failedPage) {
+                throw new Error(
+                    `Mask preparation failed for page ${Number(failedPage.page_index) + 1}: ` +
+                    `${failedPage.last_error_message || 'YOLO preparation failed.'}`
+                );
+            }
+
+            const remaining = orderedPages.filter(
+                item => item.mask_review_status !== 'AUTHORISED'
+            ).length;
+
+            waitingStatus(
+                pageIndex >= 0
+                    ? `Mask ${pageIndex + 1} of ${pageCount} authorised. ` +
+                      `${remaining} mask${remaining === 1 ? '' : 's'} remaining. ` +
+                      'Preparing the next page...'
+                    : `Preparing mask 1 of ${pageCount}...`,
+                'Preparing next mask'
+            );
+            await sleep(400, signal);
+        }
+    } finally {
+        if (maskPollController === controller) maskPollController = null;
+    }
+}
 
 /* ============================================================
    CORRECTION STATUS / REVIEW
@@ -711,15 +974,25 @@ async function waitForCorrection(statusUrl, options = {}) {
     const pollMilliseconds = options.pollMilliseconds ?? 500;
     const maximumPolls = options.maximumPolls ?? 1200;
     const signal = options.signal;
+
     for (let attempt = 1; attempt <= maximumPolls; attempt += 1) {
-        if (signal?.aborted) throw new DOMException('Correction polling was cancelled.', 'AbortError');
+        if (signal?.aborted) {
+            throw new DOMException('Correction polling was cancelled.', 'AbortError');
+        }
+
         const response = await fetch(cacheBust(statusUrl), {
-            method: 'GET', cache: 'no-store', signal
+            method: 'GET',
+            cache: 'no-store',
+            signal
         });
         const data = await readResponse(response);
         if (!response.ok) {
-            throw new Error('Correction status request failed: ' + describeError(data, `HTTP ${response.status}`));
+            throw new Error(
+                'Correction status request failed: ' +
+                describeError(data, `HTTP ${response.status}`)
+            );
         }
+
         const correctionStatus = data.correction_status;
         if (correctionStatus === 'SUCCEEDED') {
             if (!data.original_url || !data.corrected_url) {
@@ -737,19 +1010,21 @@ async function waitForCorrection(statusUrl, options = {}) {
         if (correctionStatus !== 'PENDING' && correctionStatus !== 'RUNNING') {
             throw new Error(`Server returned an unexpected correction status: ${correctionStatus}`);
         }
+
         waitingStatus(
             correctionStatus === 'RUNNING' ? 'Running cleanup' : 'Correction is queued.',
             correctionStatus === 'RUNNING' ? 'Running cleanup' : 'Correction is queued.'
         );
         await sleep(pollMilliseconds, signal);
     }
+
     throw new Error('Correction status polling limit was reached.');
 }
 
 function showCorrectionResult(data) {
     hideWaiting();
     $('authorise').classList.remove('processing');
-        markCompleted($('authorise'));
+    markCompleted($('authorise'));
     showStage('whole');
     $('original').src = cacheBust(data.original_url);
     $('corrected').src = cacheBust(data.corrected_url);
@@ -770,31 +1045,44 @@ async function loadCorrectionAt(index) {
     if (index < 0 || index >= maskSessionIds.length) {
         throw new Error('No correction page is available at that position.');
     }
+
     cancelCorrectionPolling();
     correctionReviewIndex = index;
     pageIndex = index;
     sid = maskSessionIds[index];
     $('note').value = '';
     correctionPollController = new AbortController();
+    const controller = correctionPollController;
+
     waitingStatus(`Preparing cleanup review ${index + 1} of ${pageCount}...`, 'Preparing corrected page');
     try {
         const completed = await correctionStatusFor(sid, {
-            signal: correctionPollController.signal
+            signal: controller.signal
         });
         showCorrectionResult(completed);
     } finally {
-        correctionPollController = null;
+        if (correctionPollController === controller) correctionPollController = null;
     }
 }
 
 async function beginCorrectionReview() {
-    if (!maskSessionIds.length) throw new Error('The batch contains no reviewed masks.');
-    waitingStatus('All masks are authorised. Preparing the first cleanup review...', 'Preparing corrected page');
+    cancelMaskPolling();
+    if (!maskSessionIds.length) {
+        throw new Error('The batch contains no reviewed masks.');
+    }
+    waitingStatus(
+        'All masks are authorised. Preparing the first cleanup review...',
+        'Preparing corrected page'
+    );
     await loadNextCorrection();
 }
 
 $('authorise').onclick = async () => {
-    if (!sid) { status('Create a session before authorising the mask.'); return; }
+    if (!sid) {
+        status('Create a session before authorising the mask.');
+        return;
+    }
+
     cancelCorrectionPolling();
     clearActionState($('authorise'));
     document.querySelectorAll('[data-decision]').forEach(clearActionState);
@@ -806,6 +1094,7 @@ $('authorise').onclick = async () => {
             : 'Authorising mask and queueing cleanup...',
         'Authorising mask'
     );
+
     try {
         const response = await fetch(`/api/session/${sid}/authorise-mask`, { method: 'POST' });
         const queued = await readResponse(response);
@@ -817,8 +1106,11 @@ $('authorise').onclick = async () => {
         const hasNextMask = await loadNextMaskAutomatically();
         if (!hasNextMask) await beginCorrectionReview();
     } catch (error) {
-        if (error.name !== 'AbortError') status('Mask authorisation failed: ' + error.message);
+        if (error.name !== 'AbortError') {
+            status('Mask authorisation failed: ' + error.message);
+        }
     } finally {
+        $('authorise').classList.remove('processing');
         $('authorise').disabled = false;
     }
 };
@@ -829,15 +1121,21 @@ $('authorise').onclick = async () => {
 
 document.querySelectorAll('[data-decision]').forEach(button => {
     button.onclick = async () => {
-        if (!sid) { status('Create a session before saving a review decision.'); return; }
+        if (!sid) {
+            status('Create a session before saving a review decision.');
+            return;
+        }
+
         const decision = button.dataset.decision;
         if ($('download')) {
             $('download').hidden = true;
             $('download').removeAttribute('href');
         }
+
         waitingStatus(`Saving whole-page decision: ${decision}...`, 'Saving decision');
         const approved = decision === 'approved';
         button.disabled = true;
+
         try {
             const response = await fetch(`/api/session/${sid}/approval`, {
                 method: 'POST',
@@ -942,94 +1240,20 @@ async function downloadCleanPdf(url, filename) {
     setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 }
 
-function loadSessionPage(data) {
-    hideWaiting();
-    sid = data.page_id || data.session_id;
-    pageIndex = Number(data.page_index ?? pageIndex);
-    if (!maskSessionIds.includes(sid)) maskSessionIds.push(sid);
-    clearActionState($('authorise'));
-    document.querySelectorAll('[data-decision]').forEach(clearActionState);
-    page.onload = () => {
-        cv.width = page.naturalWidth;
-        cv.height = page.naturalHeight;
-        cv.style.width = page.naturalWidth + 'px';
-        cv.style.height = page.naturalHeight + 'px';
-        fitWidth();
-    };
-    page.src = cacheBust(data.image_url || `/api/session/${sid}/image`);
-    mask.src = cacheBust(data.overlay_url || `/api/session/${sid}/overlay?rev=0`);
-    showStage('review');
-    status(`Mask review ${pageIndex + 1} of ${pageCount}.`);
-    $('review').scrollIntoView({ behavior: 'smooth' });
-}
-
-async function loadNextMaskAutomatically() {
-    if (!batchId) throw new Error('The current page is not attached to a batch.');
-    waitingStatus(
-        `Mask ${pageIndex + 1} of ${pageCount} authorised. Preparing the next mask...`,
-        'Preparing next mask'
-    );
-    while (true) {
-        const nextResponse = await fetch(
-            `/api/batch/${batchId}/next-mask?after_index=${pageIndex}`,
-            { method: 'GET', cache: 'no-store' }
-        );
-        const nextData = await readResponse(nextResponse);
-        if (!nextResponse.ok) {
-            throw new Error('Next mask request failed: ' + describeError(nextData, `HTTP ${nextResponse.status}`));
-        }
-        if (nextData.page) {
-            loadSessionPage(nextData.page);
-            return true;
-        }
-
-        const batchResponse = await fetch(`/api/batch/${batchId}`, {
-            method: 'GET', cache: 'no-store'
-        });
-        const batch = await readResponse(batchResponse);
-        if (!batchResponse.ok) {
-            throw new Error('Batch status request failed: ' + describeError(batch, `HTTP ${batchResponse.status}`));
-        }
-        const orderedPages = orderedBatchPages(batch);
-        if (!orderedPages.length) throw new Error('Batch status contains no page records.');
-        pageCount = Number(batch.page_count || orderedPages.length);
-        maskSessionIds = orderedPages
-            .filter(item => item.mask_review_status === 'AUTHORISED')
-            .map(item => item.page_id || item.session_id)
-            .filter(Boolean);
-        if (orderedPages.every(item => item.mask_review_status === 'AUTHORISED')) {
-            maskSessionIds = orderedPages.map(item => item.page_id || item.session_id).filter(Boolean);
-            return false;
-        }
-        const failedPage = orderedPages.find(item => item.yolo_status === 'FAILED');
-        if (failedPage) {
-            throw new Error(
-                `Mask preparation failed for page ${Number(failedPage.page_index) + 1}: ` +
-                `${failedPage.last_error_message || 'YOLO preparation failed.'}`
-            );
-        }
-        const remaining = orderedPages.filter(item => item.mask_review_status !== 'AUTHORISED').length;
-        waitingStatus(
-            `Mask ${pageIndex + 1} of ${pageCount} authorised. ` +
-            `${remaining} mask${remaining === 1 ? '' : 's'} remaining. Preparing the next page...`,
-            'Preparing next mask'
-        );
-        await sleep(400);
-    }
-}
-
-/* Always selects the lowest page_index still requiring correction review. */
 async function loadNextCorrection() {
     if (!batchId) throw new Error('The current correction is not attached to a batch.');
     ensureNextPageButton().hidden = true;
     waitingStatus('Finding the next corrected page requiring review...', 'Preparing next page');
+
     try {
         while (true) {
-            const response = await fetch(`/api/batch/${batchId}`, {
-                method: 'GET', cache: 'no-store'
+            const response = await fetch(`/api/batch/${encodeURIComponent(batchId)}`, {
+                method: 'GET',
+                cache: 'no-store'
             });
             const batch = await readResponse(response);
             if (!response.ok) throw new Error(describeError(batch, `HTTP ${response.status}`));
+
             const pages = orderedBatchPages(batch);
             if (!pages.length) throw new Error('The batch contains no page records.');
             pageCount = Number(batch.page_count) || pages.length;
@@ -1092,7 +1316,7 @@ async function loadNextCorrection() {
 
 function resetForNextUpload() {
     hideWaiting();
-    cancelCorrectionPolling();
+    cancelWorkflowPolling();
     sid = null;
     batchId = null;
     pageIndex = 0;
@@ -1109,6 +1333,7 @@ function resetForNextUpload() {
     $('original').removeAttribute('src');
     $('corrected').removeAttribute('src');
     $('note').value = '';
+    ctx.clearRect(0, 0, cv.width, cv.height);
     ensureNextPageButton().hidden = true;
     document.querySelectorAll('[data-decision]').forEach(clearActionState);
     clearActionState($('authorise'));
@@ -1134,9 +1359,11 @@ function setImageLightboxMode(native) {
     imageLightboxImage.title = imageLightboxNative
         ? 'Click to fit image to screen'
         : 'Click to inspect at native 100%';
-    imageLightboxImage.setAttribute('aria-label', imageLightboxNative
-        ? 'Full-size page at native resolution. Click to fit to screen.'
-        : 'Page fitted to screen. Click to inspect at native resolution.'
+    imageLightboxImage.setAttribute(
+        'aria-label',
+        imageLightboxNative
+            ? 'Full-size page at native resolution. Click to fit to screen.'
+            : 'Page fitted to screen. Click to inspect at native resolution.'
     );
 }
 
@@ -1164,7 +1391,9 @@ function toggleImageLightboxSize(event) {
     const becomingNative = !imageLightboxNative;
     setImageLightboxMode(becomingNative);
     imageLightbox.scrollTo({
-        top: 0, left: 0, behavior: becomingNative ? 'auto' : 'smooth'
+        top: 0,
+        left: 0,
+        behavior: becomingNative ? 'auto' : 'smooth'
     });
 }
 
@@ -1241,7 +1470,10 @@ if ($('download')) {
 
     const syncPresentation = () => {
         if (statusElement) {
-            statusElement.classList.toggle('is-busy', Boolean(statusElement.querySelector('.loader')));
+            statusElement.classList.toggle(
+                'is-busy',
+                Boolean(statusElement.querySelector('.loader'))
+            );
         }
         const review = $('review');
         const whole = $('whole');
@@ -1256,11 +1488,15 @@ if ($('download')) {
 
     if (statusElement) {
         new MutationObserver(syncPresentation).observe(statusElement, {
-            childList: true, subtree: true, characterData: true
+            childList: true,
+            subtree: true,
+            characterData: true
         });
     }
     new MutationObserver(syncPresentation).observe(document.body, {
-        attributes: true, subtree: true, attributeFilter: ['hidden']
+        attributes: true,
+        subtree: true,
+        attributeFilter: ['hidden']
     });
     syncPresentation();
 })();

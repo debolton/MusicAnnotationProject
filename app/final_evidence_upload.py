@@ -836,6 +836,14 @@ def commit_final_approval_evidence(
     # Fail before staging if S3 access is not configured.
     get_s3_client()
     review = validate_final_review(review)
+    if review["mask_status"] == "approved":
+        audit_path = required_path(directory, "operational_correction_audit.json")
+        correction_audit = json.loads(audit_path.read_text(encoding="utf-8"))
+        if correction_audit.get("publication_state") != "PUBLISHED":
+            raise RuntimeError("Correction evidence is not from a published HeavyWorker result.")
+        expected_revision = approval_manifest.get("authoritative_revision")
+        if expected_revision is not None and correction_audit.get("authoritative_revision") != expected_revision:
+            raise RuntimeError("Correction evidence belongs to an obsolete authoritative revision.")
 
     if review["mask_status"] != "approved":
         receipt = {

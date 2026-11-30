@@ -12,14 +12,23 @@ from fastapi import (
 
 from . import store
 from .queue_models import JobStage
-from .upload_expand import iter_upload_pages
 from .queue_store import QueueConflict
+from .upload_expand import iter_upload_pages
 
 
 def create_batch_router(
     queue_store,
-    run_first_yolo,
 ):
+    """Create the durable batch-management router.
+
+    Upload ingestion persists all source pages and queues every YOLO stage for
+    HeavyWorker. No model inference runs in the HTTP request path.
+
+    SQLite listing/status operations remain direct request operations. They are
+    intentionally not routed through ServiceExecutor because they are short
+    database reads rather than rendering or encoding work.
+    """
+
     router = APIRouter()
 
     async def _create_uploaded_batch(
@@ -29,6 +38,7 @@ def create_batch_router(
         content_type = file.content_type or ""
 
         batch_id: str | None = None
+        page_ids: list[str] = []
         stage = "INGESTION"
 
         try:
@@ -68,15 +78,9 @@ def create_batch_router(
                 source_type=source_type,
             )
 
-            page_ids: list[str] = []
-
-            #
-            # INGESTION
-            #
-            # Persist every source page before model processing starts.
-            # This provides a fail-closed boundary between input validation
-            # and the model/review workflow.
-            #
+            # Persist every source page before model processing starts. This
+            # creates a fail-closed boundary between upload validation and the
+            # queued model/review workflow.
             for item in iter_upload_pages(
                 raw=raw,
                 filename=filename,
@@ -99,15 +103,24 @@ def create_batch_router(
                     filename,
                 )
 
-                queue_store.add_page(
-                    batch_id=batch_id,
-                    page_id=sid,
-                    page_index=item.page_index,
-                    source_member=item.source_member,
-                    source_page_number=(
-                        item.source_page_number
-                    ),
-                )
+                try:
+                    queue_store.add_page(
+                        batch_id=batch_id,
+                        page_id=sid,
+                        page_index=item.page_index,
+                        source_member=item.source_member,
+                        source_page_number=(
+                            item.source_page_number
+                        ),
+                    )
+                except Exception:
+                    # The runtime session does not yet belong to the durable
+                    # queue if add_page fails, so remove it immediately.
+                    try:
+                        store.delete(sid)
+                    except Exception:
+                        pass
+                    raise
 
                 page_ids.append(sid)
 
@@ -125,78 +138,19 @@ def create_batch_router(
                 status="INGESTED",
             )
 
-            #
-            # FIRST MASK
-            #
-            # Page 1 YOLO remains synchronous so the upload response can
-            # immediately place the reviewer at the first mask.
-            #
-            stage = "YOLO"
+            # Every mask, including page 1, is prepared by HeavyWorker. Page 1
+            # receives the highest priority so it becomes reviewable first.
+            stage = "QUEUE_SETUP"
             first_page_id = page_ids[0]
 
-            queue_store.update_page(
-                first_page_id,
-                yolo_status="RUNNING",
-                mask_review_status="NOT_READY",
-            )
-
-            try:
-                run_first_yolo(
-                    first_page_id
-                )
-
-            except Exception as exc:
-                queue_store.update_page(
-                    first_page_id,
-                    yolo_status="FAILED",
-                    mask_review_status="NOT_READY",
-                    last_error_stage="YOLO",
-                    last_error_type=(
-                        type(exc).__name__
-                    ),
-                    last_error_message=str(exc),
-                )
-
-                raise HTTPException(
-                    status_code=500,
-                    detail=(
-                        "Initial YOLO processing failed "
-                        "for the first page: "
-                        f"{type(exc).__name__}: {exc}"
-                    ),
-                ) from exc
-
-            queue_store.update_page(
-                first_page_id,
-                yolo_status="SUCCEEDED",
-                mask_review_status="READY",
-                last_error_stage=None,
-                last_error_type=None,
-                last_error_message=None,
-            )
-
-            #
-            # MASK-FIRST BACKGROUND QUEUE
-            #
-            # Lower numerical priority executes first. Later YOLO pages
-            # therefore sit in the 10+ band. Correction jobs should use the
-            # 30+ band in mask_review_api.py.
-            #
-            # This does not prevent correction from using otherwise idle
-            # workers after the YOLO backlog has been exhausted. It prevents
-            # correction work from delaying availability of the next mask.
-            #
-            stage = "QUEUE_SETUP"
-
             for offset, sid in enumerate(
-                page_ids[1:],
-                start=1,
+                page_ids
             ):
                 queue_store.enqueue(
                     batch_id=batch_id,
                     page_id=sid,
                     stage=JobStage.YOLO,
-                    priority=10 + offset,
+                    priority=offset,
                 )
 
             queue_store.update_batch(
@@ -212,15 +166,14 @@ def create_batch_router(
                 "first_page_id": first_page_id,
                 "session_id": first_page_id,
                 "page_index": 0,
+                "first_page_status": "PENDING",
                 "image_url": (
                     f"/api/session/"
                     f"{first_page_id}/image"
                 ),
-                "overlay_url": (
-                    f"/api/session/"
-                    f"{first_page_id}/overlay"
-                    "?rev=0"
-                ),
+                # The source image is available immediately, but the overlay
+                # must not be requested until YOLO marks the page READY.
+                "overlay_url": None,
                 "status_url": (
                     f"/api/batch/{batch_id}"
                 ),
@@ -232,37 +185,32 @@ def create_batch_router(
                     f"/api/batch/{batch_id}"
                     "/next-correction"
                 ),
+                "message": (
+                    "Upload accepted. The first draft mask "
+                    "is being prepared."
+                ),
             }
 
         except HTTPException as exc:
-            if batch_id is not None:
-                try:
-                    queue_store.update_batch(
-                        batch_id,
-                        status="FAILED",
-                        last_error_stage=stage,
-                        last_error_type=(
-                            type(exc).__name__
-                        ),
-                        last_error_message=(
-                            str(exc.detail)
-                        ),
-                    )
-                except Exception:
-                    pass
-
+            await _record_upload_failure(
+                queue_store=queue_store,
+                batch_id=batch_id,
+                page_ids=page_ids,
+                stage=stage,
+                error_type=type(exc).__name__,
+                error_message=str(exc.detail),
+            )
             raise
 
         except Exception as exc:
-            if batch_id is not None:
-                try:
-                    queue_store.fail_batch(
-                        batch_id,
-                        stage=stage,
-                        exc=exc,
-                    )
-                except Exception:
-                    pass
+            await _record_upload_failure(
+                queue_store=queue_store,
+                batch_id=batch_id,
+                page_ids=page_ids,
+                stage=stage,
+                error_type=type(exc).__name__,
+                error_message=str(exc),
+            )
 
             status_code = (
                 400
@@ -272,15 +220,55 @@ def create_batch_router(
 
             raise HTTPException(
                 status_code=status_code,
-                detail=(
-                    f"{stage} failed: "
-                    f"{type(exc).__name__}: "
-                    f"{exc}"
-                ),
+                detail={
+                    "message": (
+                        f"{stage} failed: "
+                        f"{type(exc).__name__}: "
+                        f"{exc}"
+                    ),
+                    "batch_id": batch_id,
+                },
             ) from exc
 
         finally:
             await file.close()
+
+    async def _record_upload_failure(
+        *,
+        queue_store,
+        batch_id: str | None,
+        page_ids: list[str],
+        stage: str,
+        error_type: str,
+        error_message: str,
+    ) -> None:
+        """Record upload failure and remove orphaned runtime sessions.
+
+        Queue/database evidence is retained as FAILED for diagnosis. Runtime
+        sessions that were successfully attached to the failed batch are also
+        retained so the batch can be inspected or explicitly deleted through
+        the normal batch deletion endpoint.
+
+        Only sessions that never reached add_page are removed at their point of
+        failure in _create_uploaded_batch().
+        """
+
+        if batch_id is None:
+            return
+
+        try:
+            queue_store.update_batch(
+                batch_id,
+                status="FAILED",
+                last_error_stage=stage,
+                last_error_type=error_type,
+                last_error_message=error_message,
+            )
+        except Exception:
+            # Do not hide the original upload exception behind failure-recording
+            # trouble. The batch may be partially present and can be diagnosed
+            # from the queue database and runtime directory.
+            return
 
     @router.post(
         "/api/batch"
@@ -310,10 +298,8 @@ def create_batch_router(
     def list_batches(
         active_only: bool = True,
     ):
-        batches = (
-            queue_store.list_batches(
-                active_only=active_only,
-            )
+        batches = queue_store.list_batches(
+            active_only=active_only,
         )
 
         return {
@@ -356,8 +342,8 @@ def create_batch_router(
                 ),
             )
 
-        # Ensure deterministic source order for the mask-first frontend even
-        # if QueueStore's internal query ordering changes later.
+        # Preserve deterministic source order for the mask-first frontend even
+        # if QueueStore query ordering changes later.
         pages.sort(
             key=lambda page: int(
                 page["page_index"]
@@ -372,22 +358,16 @@ def create_batch_router(
         batch["all_masks_authorised"] = (
             bool(pages)
             and all(
-                page[
-                    "mask_review_status"
-                ]
+                page["mask_review_status"]
                 == "AUTHORISED"
                 for page in pages
             )
         )
 
-        batch[
-            "all_corrections_reviewed"
-        ] = (
+        batch["all_corrections_reviewed"] = (
             bool(pages)
             and all(
-                page[
-                    "correction_review_status"
-                ]
+                page["correction_review_status"]
                 in {
                     "APPROVED",
                     "REJECTED",
@@ -397,7 +377,7 @@ def create_batch_router(
         )
 
         return batch
-    
+
     @router.delete(
         "/api/batch/{batch_id}"
     )
@@ -405,15 +385,19 @@ def create_batch_router(
         batch_id: str,
     ):
         try:
-            deletion = queue_store.request_batch_deletion(
-                batch_id,
-                allow_completed=False,
+            deletion = (
+                queue_store.request_batch_deletion(
+                    batch_id,
+                    allow_completed=False,
+                )
             )
+
         except KeyError as exc:
             raise HTTPException(
                 status_code=404,
                 detail=f"Unknown batch: {batch_id}",
             ) from exc
+
         except QueueConflict as exc:
             raise HTTPException(
                 status_code=409,
@@ -426,27 +410,54 @@ def create_batch_router(
             "failures": [],
             "complete": True,
         }
+
         if not deletion["deletion_pending"]:
-            cleanup = store.delete_many(deletion.get("page_ids") or [])
+            cleanup = store.delete_many(
+                deletion.get("page_ids") or []
+            )
 
         batch = deletion["batch"]
+
         return {
-            "deleted": not deletion["deletion_pending"],
-            "deletion_pending": deletion["deletion_pending"],
+            "deleted": (
+                not deletion["deletion_pending"]
+            ),
+            "deletion_pending": (
+                deletion["deletion_pending"]
+            ),
             "batch_id": batch_id,
-            "source_filename": batch["source_filename"],
-            "cancelled_pending_jobs": deletion["cancelled_pending_jobs"],
-            "running_jobs_finishing": deletion["running_jobs"],
-            "page_count": len(deletion["pages"]),
-            "deleted_sessions": len(cleanup["deleted"]),
-            "missing_sessions": len(cleanup["missing"]),
-            "cleanup_failures": cleanup["failures"],
-            "cleanup_complete": cleanup["complete"],
+            "source_filename": (
+                batch["source_filename"]
+            ),
+            "cancelled_pending_jobs": (
+                deletion["cancelled_pending_jobs"]
+            ),
+            "running_jobs_finishing": (
+                deletion["running_jobs"]
+            ),
+            "page_count": len(
+                deletion["pages"]
+            ),
+            "deleted_sessions": len(
+                cleanup["deleted"]
+            ),
+            "missing_sessions": len(
+                cleanup["missing"]
+            ),
+            "cleanup_failures": (
+                cleanup["failures"]
+            ),
+            "cleanup_complete": (
+                cleanup["complete"]
+            ),
             "message": (
                 "Outstanding work was cancelled. The currently running job "
                 "will be discarded and the batch removed when it returns."
                 if deletion["deletion_pending"]
-                else "Outstanding work was cancelled and the batch was deleted."
+                else (
+                    "Outstanding work was cancelled and the batch was "
+                    "deleted."
+                )
             ),
         }
 

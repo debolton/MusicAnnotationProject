@@ -26,6 +26,7 @@ JOB_STATUSES = {
     "SUCCEEDED",
     "FAILED",
     "CANCELLED",
+    "OBSOLETE",
 }
 
 YOLO_STATUSES = {
@@ -203,7 +204,9 @@ class QueueStore:
                     started_utc TEXT,
                     completed_utc TEXT,
 
-                    error_json TEXT
+                    error_json TEXT,
+                    authoritative_revision INTEGER,
+                    worker_id TEXT
                 );
 
                 CREATE INDEX IF NOT EXISTS jobs_claim_idx
@@ -329,6 +332,8 @@ class QueueStore:
                     "updated_utc",
                     "TEXT",
                 )
+                self._add_column_if_missing(db, "jobs", "authoritative_revision", "INTEGER")
+                self._add_column_if_missing(db, "jobs", "worker_id", "TEXT")
 
                 db.execute(
                     """
@@ -604,9 +609,14 @@ class QueueStore:
             try:
                 page = db.execute(
                     """
-                    SELECT batch_id
-                    FROM pages
-                    WHERE page_id = ?
+                    SELECT
+                        p.batch_id,
+                        p.authoritative_revision,
+                        b.status AS batch_status
+                    FROM pages p
+                    JOIN batches b
+                        ON b.batch_id = p.batch_id
+                    WHERE p.page_id = ?
                     """,
                     (page_id,),
                 ).fetchone()
@@ -619,6 +629,17 @@ class QueueStore:
                         f"Page {page_id} belongs to "
                         f"batch {page['batch_id']}, "
                         f"not {batch_id}"
+                    )
+                
+                if page["batch_status"] in {
+                    "COMPLETE",
+                    "FAILED",
+                    "CANCELLING",
+                }:
+                    raise QueueConflict(
+                        f"Batch {batch_id} cannot accept "
+                        f"new jobs while its status is "
+                        f"{page['batch_status']}."
                     )
 
                 existing = db.execute(
@@ -661,7 +682,8 @@ class QueueStore:
                         priority,
                         status,
                         attempt,
-                        created_utc
+                        created_utc,
+                        authoritative_revision
                     )
                     VALUES (
                         ?,
@@ -671,6 +693,7 @@ class QueueStore:
                         ?,
                         'PENDING',
                         0,
+                        ?,
                         ?
                     )
                     """,
@@ -681,6 +704,7 @@ class QueueStore:
                         stage_value,
                         priority,
                         utc_now(),
+                        (page["authoritative_revision"] if stage_value == JobStage.CORRECTION.value else None),
                     ),
                 )
 
@@ -693,6 +717,7 @@ class QueueStore:
 
     def claim_next(
         self,
+        worker_id: str | None = None,
     ) -> dict[str, Any] | None:
         """
         Atomically claim the highest-priority pending job.
@@ -732,13 +757,15 @@ class QueueStore:
                         started_utc = ?,
                         completed_utc = NULL,
                         error_json = NULL,
-                        attempt = attempt + 1
+                        attempt = attempt + 1,
+                        worker_id = ?
                     WHERE
                         job_id = ?
                         AND status = 'PENDING'
                     """,
                     (
                         started,
+                        worker_id,
                         row["job_id"],
                     ),
                 ).rowcount
@@ -765,6 +792,35 @@ class QueueStore:
             except Exception:
                 db.execute("ROLLBACK")
                 raise
+
+    def correction_job_is_current(self, job_id: str) -> bool:
+        with self.connect() as db:
+            row = db.execute(
+                """SELECT j.status, j.stage, j.authoritative_revision AS job_revision,
+                          p.authoritative_revision AS page_revision,
+                          p.mask_review_status, p.correction_status,
+                          b.status AS batch_status
+                   FROM jobs j JOIN pages p ON p.page_id=j.page_id
+                   JOIN batches b ON b.batch_id=j.batch_id WHERE j.job_id=?""",
+                (job_id,),
+            ).fetchone()
+        return bool(row and row["stage"] == JobStage.CORRECTION.value
+                    and row["status"] == "RUNNING"
+                    and row["batch_status"] != "CANCELLING"
+                    and row["mask_review_status"] == "AUTHORISED"
+                    and row["correction_status"] == "RUNNING"
+                    and row["job_revision"] is not None
+                    and row["job_revision"] == row["page_revision"])
+
+    def obsolete_correction_jobs(self, page_id: str, keep_revision: int | None = None) -> int:
+        with self.connect() as db:
+            changed = db.execute(
+                """UPDATE jobs SET status='OBSOLETE', completed_utc=?
+                   WHERE page_id=? AND stage=? AND status IN ('PENDING','RUNNING')
+                     AND (? IS NULL OR authoritative_revision IS NULL OR authoritative_revision != ?)""",
+                (utc_now(), page_id, JobStage.CORRECTION.value, keep_revision, keep_revision),
+            ).rowcount
+        return int(changed)
 
     def finish_job(
         self,
@@ -1065,8 +1121,13 @@ class QueueStore:
         value["page_count"] = len(
             value["pages"]
         )
-
+        
         value["queue_summary"] = {
+            "yolo_complete": sum(
+                page["yolo_status"]
+                == "SUCCEEDED"
+                for page in value["pages"]
+            ),
             "mask_ready": sum(
                 page["mask_review_status"]
                 == "READY"
@@ -1077,29 +1138,46 @@ class QueueStore:
                 == "AUTHORISED"
                 for page in value["pages"]
             ),
+            "correction_complete": sum(
+                page["correction_status"]
+                == "SUCCEEDED"
+                for page in value["pages"]
+            ),
             "correction_ready": sum(
-                page[
-                    "correction_review_status"
-                ]
+                page["correction_review_status"]
                 == "READY"
                 for page in value["pages"]
             ),
+            "approved": sum(
+                page["correction_review_status"]
+                == "APPROVED"
+                for page in value["pages"]
+            ),
             "failed_pages": sum(
-                page["yolo_status"] == "FAILED"
+                page["yolo_status"]
+                == "FAILED"
                 or page["correction_status"]
                 == "FAILED"
                 for page in value["pages"]
             ),
             "pending_jobs": sum(
-                job["status"] == "PENDING"
+                job["status"]
+                == "PENDING"
                 for job in value["jobs"]
             ),
             "running_jobs": sum(
-                job["status"] == "RUNNING"
+                job["status"]
+                == "RUNNING"
                 for job in value["jobs"]
             ),
             "failed_jobs": sum(
-                job["status"] == "FAILED"
+                job["status"]
+                == "FAILED"
+                for job in value["jobs"]
+            ),
+            "cancelled_jobs": sum(
+                job["status"]
+                == "CANCELLED"
                 for job in value["jobs"]
             ),
         }
@@ -1234,11 +1312,20 @@ class QueueStore:
         self,
     ) -> int:
         """
-        Return interrupted RUNNING jobs to PENDING.
+        Recover jobs left RUNNING after an interrupted application process.
 
-        Only pages associated with an interrupted job are reset.
-        Completed or manually managed pages are not affected.
+        Jobs belonging to an ordinary active batch return to PENDING.
+
+        Jobs belonging to a CANCELLING batch become CANCELLED. Once no
+        running job remains, the cancelling batch is removed from the
+        queue database.
+
+        Runtime-session directory cleanup remains the caller's
+        responsibility because QueueStore owns only durable queue state.
         """
+        recovered = 0
+        cancelling_batch_ids: set[str] = set()
+
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
 
@@ -1246,17 +1333,49 @@ class QueueStore:
                 interrupted = db.execute(
                     """
                     SELECT
-                        job_id,
-                        page_id,
-                        stage
-                    FROM jobs
-                    WHERE status = 'RUNNING'
+                        j.job_id,
+                        j.batch_id,
+                        j.page_id,
+                        j.stage,
+                        b.status AS batch_status
+                    FROM jobs j
+                    JOIN batches b
+                        ON b.batch_id = j.batch_id
+                    WHERE j.status = 'RUNNING'
                     """
                 ).fetchall()
 
                 now = utc_now()
 
                 for job in interrupted:
+                    if (
+                        job["batch_status"]
+                        == "CANCELLING"
+                    ):
+                        db.execute(
+                            """
+                            UPDATE jobs
+                            SET
+                                status = 'CANCELLED',
+                                completed_utc = ?,
+                                error_json = NULL
+                            WHERE
+                                job_id = ?
+                                AND status = 'RUNNING'
+                            """,
+                            (
+                                now,
+                                job["job_id"],
+                            ),
+                        )
+
+                        cancelling_batch_ids.add(
+                            str(job["batch_id"])
+                        )
+
+                        recovered += 1
+                        continue
+
                     db.execute(
                         """
                         UPDATE jobs
@@ -1265,9 +1384,13 @@ class QueueStore:
                             started_utc = NULL,
                             completed_utc = NULL,
                             error_json = NULL
-                        WHERE job_id = ?
+                        WHERE
+                            job_id = ?
+                            AND status = 'RUNNING'
                         """,
-                        (job["job_id"],),
+                        (
+                            job["job_id"],
+                        ),
                     )
 
                     if (
@@ -1311,13 +1434,21 @@ class QueueStore:
                             ),
                         )
 
+                    recovered += 1
+
                 db.execute("COMMIT")
-                return len(interrupted)
 
             except Exception:
                 db.execute("ROLLBACK")
                 raise
-    
+
+        for batch_id in cancelling_batch_ids:
+            self.finalize_cancelled_batch(
+                batch_id
+            )
+
+        return recovered
+
     def list_batches(
         self,
         *,
@@ -1335,7 +1466,8 @@ class QueueStore:
             where = """
                 WHERE b.status NOT IN (
                     'COMPLETE',
-                    'FAILED'
+                    'FAILED',
+                    'CANCELLING'
                 )
             """
 

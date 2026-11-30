@@ -2,23 +2,33 @@ from __future__ import annotations
 
 import logging
 import threading
+import uuid
+from concurrent.futures import Future, ThreadPoolExecutor
+from typing import Any, Callable, TypeVar
 
-from .queue_models import JobStage
 from . import store
+from .queue_models import JobStage
 
 
 log = logging.getLogger(__name__)
 
+T = TypeVar("T")
 
-class StageWorker:
-    """Durable background stage-worker pool.
 
-    QueueStore remains responsible for atomically claiming jobs in priority
-    order. Multiple worker threads may prepare different pages concurrently.
+class HeavyWorker:
+    """Single durable worker for expensive queued model stages.
 
-    Correction is serialised by default because the A1/A5 runtime objects may
-    be shared and have not yet been demonstrated to be safe for concurrent
-    calls. YOLO jobs are not serialised.
+    The heavy lane owns YOLO preparation and correction only. QueueStore remains
+    responsible for atomically claiming jobs in priority order.
+
+    The default and recommended configuration is one worker thread. Correction
+    remains serialised because the A1/A5 runtime objects may be shared and have
+    not been demonstrated to be safe for concurrent calls.
+
+    Lightweight request work, including page rendering, image encoding and
+    other short blocking tasks, belongs in ServiceExecutor instead. SQLite
+    listing and status queries should normally run directly in the API request
+    path and should not be submitted to either executor.
     """
 
     def __init__(
@@ -32,178 +42,143 @@ class StageWorker:
         shutdown_timeout: float = 10.0,
     ):
         if poll_seconds <= 0:
-            raise ValueError(
-                "poll_seconds must be greater than zero"
-            )
+            raise ValueError("poll_seconds must be greater than zero")
 
-        if worker_count < 1:
+        if worker_count != 1:
             raise ValueError(
-                "worker_count must be at least 1"
+                "HeavyWorker must use worker_count=1. Use ServiceExecutor for "
+                "short rendering and encoding work instead of adding another "
+                "heavy queue worker."
             )
 
         if shutdown_timeout <= 0:
-            raise ValueError(
-                "shutdown_timeout must be greater than zero"
-            )
+            raise ValueError("shutdown_timeout must be greater than zero")
 
         self.queue_store = queue_store
         self.run_yolo = run_yolo
         self.run_correction = run_correction
         self.poll_seconds = poll_seconds
-        self.worker_count = worker_count
+        self.worker_count = 1
         self.serialise_correction = serialise_correction
         self.shutdown_timeout = shutdown_timeout
 
         self.stop_event = threading.Event()
         self.correction_lock = threading.Lock()
-        self.threads: list[threading.Thread] = []
+        self.thread: threading.Thread | None = None
 
     def start(self) -> None:
-        """Recover interrupted jobs and start the configured worker pool."""
-        if any(
-            thread.is_alive()
-            for thread in self.threads
-        ):
+        """Recover interrupted jobs and start the heavy processing lane."""
+        if self.thread is not None and self.thread.is_alive():
             return
 
         self.stop_event.clear()
-
-        recovered = (
-            self.queue_store.recover_interrupted()
-        )
+        recovered = self.queue_store.recover_interrupted()
 
         if recovered:
-            log.warning(
-                "Recovered %s interrupted queue job(s).",
-                recovered,
-            )
+            log.warning("Recovered %s interrupted queue job(s).", recovered)
 
-        self.threads = []
-
-        for number in range(
-            1,
-            self.worker_count + 1,
-        ):
-            thread = threading.Thread(
-                target=self._loop,
-                name=f"stage-worker-{number}",
-                daemon=True,
-            )
-
-            thread.start()
-            self.threads.append(thread)
+        self.thread = threading.Thread(
+            target=self._loop,
+            name="heavy-worker",
+            daemon=True,
+        )
+        self.thread.start()
 
         log.info(
-            "Started %s stage worker(s); "
-            "correction serialisation=%s.",
-            self.worker_count,
+            "Started heavy worker; correction serialisation=%s.",
             self.serialise_correction,
         )
 
     def stop(self) -> None:
-        """Request shutdown and wait briefly for all worker threads."""
+        """Request shutdown and wait briefly for the heavy worker."""
         self.stop_event.set()
 
-        for thread in self.threads:
-            thread.join(
-                timeout=self.shutdown_timeout
-            )
+        if self.thread is not None:
+            self.thread.join(timeout=self.shutdown_timeout)
 
-        alive = [
-            thread.name
-            for thread in self.threads
-            if thread.is_alive()
-        ]
-
-        if alive:
+        if self.thread is not None and self.thread.is_alive():
             log.warning(
-                "Stage workers did not stop within the shutdown "
-                "timeout: %s",
-                alive,
+                "Heavy worker did not stop within the shutdown timeout."
             )
-        elif self.threads:
-            log.info(
-                "All stage workers stopped."
-            )
+        elif self.thread is not None:
+            log.info("Heavy worker stopped.")
 
-        self.threads = []
+        self.thread = None
+
+    @property
+    def is_running(self) -> bool:
+        return self.thread is not None and self.thread.is_alive()
 
     def _loop(self) -> None:
-        """Claim and execute jobs until shutdown is requested."""
-        worker_name = (
-            threading.current_thread().name
-        )
-
+        """Claim and execute heavy jobs until shutdown is requested."""
         while not self.stop_event.is_set():
             try:
-                job = (
-                    self.queue_store.claim_next()
-                )
-
+                job = self.queue_store.claim_next(worker_id=self.worker_id)
             except Exception:
-                log.exception(
-                    "%s could not claim the next queue job.",
-                    worker_name,
-                )
-
-                self.stop_event.wait(
-                    self.poll_seconds
-                )
-
+                log.exception("Heavy worker could not claim the next queue job.")
+                self.stop_event.wait(self.poll_seconds)
                 continue
 
             if job is None:
-                self.stop_event.wait(
-                    self.poll_seconds
-                )
-
+                self.stop_event.wait(self.poll_seconds)
                 continue
 
             self._execute_job(job)
 
-    def _execute_job(
-        self,
-        job: dict,
-    ) -> None:
-        """Execute a claimed job, discarding output when deletion is requested."""
+    def _execute_job(self, job: dict) -> None:
+        """Execute a claimed job, discarding output after cancellation."""
         job_id = str(job["job_id"])
         batch_id = str(job["batch_id"])
         page_id = str(job["page_id"])
         stage = str(job["stage"])
-        worker_name = threading.current_thread().name
+
         log.info(
-            "%s starting job %s: stage=%s page=%s attempt=%s",
-            worker_name, job_id, stage, page_id, job.get("attempt"),
+            "Heavy worker starting job %s: stage=%s page=%s attempt=%s",
+            job_id,
+            stage,
+            page_id,
+            job.get("attempt"),
         )
+
         try:
             if self.queue_store.is_batch_cancelling(batch_id):
                 self._cancel_claimed_job(job)
                 return
+
             if stage == JobStage.YOLO.value:
-                self._run_yolo_stage(page_id)
+                self._run_yolo_stage(page_id, batch_id)
             elif stage == JobStage.CORRECTION.value:
-                self._run_correction_stage(page_id, batch_id)
+                self._run_correction_stage(page_id, batch_id, job)
             else:
                 raise RuntimeError(f"Unknown queue stage: {stage}")
+
             if self.queue_store.is_batch_cancelling(batch_id):
                 self._cancel_claimed_job(job)
                 return
+
             self.queue_store.finish_job(job_id)
             log.info(
-                "%s completed job %s: stage=%s page=%s",
-                worker_name, job_id, stage, page_id,
+                "Heavy worker completed job %s: stage=%s page=%s",
+                job_id,
+                stage,
+                page_id,
             )
+
         except Exception as exc:
             if self.queue_store.is_batch_cancelling(batch_id):
                 log.info(
                     "Discarding exception from cancelled job %s: %s",
-                    job_id, exc,
+                    job_id,
+                    exc,
                 )
                 self._cancel_claimed_job(job)
                 return
+
             log.exception(
-                "%s background stage failed: job=%s stage=%s page=%s",
-                worker_name, job_id, stage, page_id,
+                "Heavy background stage failed: job=%s stage=%s page=%s",
+                job_id,
+                stage,
+                page_id,
             )
             self._record_failure(job=job, exc=exc)
 
@@ -211,26 +186,28 @@ class StageWorker:
         """Relinquish a cancelled job and complete deferred batch deletion."""
         job_id = str(job["job_id"])
         batch_id = str(job["batch_id"])
+
         self.queue_store.cancel_job(job_id)
         final = self.queue_store.finalize_cancelled_batch(batch_id)
         page_ids = final.get("page_ids") or []
+
         if page_ids:
             cleanup = store.delete_many(page_ids)
             if cleanup["failures"]:
                 log.error(
                     "Batch %s deleted but session cleanup had failures: %s",
-                    batch_id, cleanup["failures"],
+                    batch_id,
+                    cleanup["failures"],
                 )
+
         log.info(
             "Cancelled job %s and processed deletion for batch %s.",
-            job_id, batch_id,
+            job_id,
+            batch_id,
         )
 
-    def _run_yolo_stage(
-        self,
-        page_id: str,
-    ) -> None:
-        """Run YOLO preparation for one page without a global model lock."""
+    def _run_yolo_stage(self, page_id: str, batch_id: str) -> None:
+        """Run YOLO preparation in the heavy lane."""
         self.queue_store.update_page(
             page_id,
             yolo_status="RUNNING",
@@ -240,9 +217,13 @@ class StageWorker:
             last_error_message=None,
         )
 
-        self.run_yolo(
-            page_id
-        )
+        if self.queue_store.is_batch_cancelling(batch_id):
+            return
+
+        self.run_yolo(page_id)
+
+        if self.queue_store.is_batch_cancelling(batch_id):
+            return
 
         self.queue_store.update_page(
             page_id,
@@ -253,44 +234,27 @@ class StageWorker:
             last_error_message=None,
         )
 
-    def _run_correction_stage(
-        self,
-        page_id: str,
-        batch_id: str,
-    ) -> None:
+    def _run_correction_stage(self, page_id: str, batch_id: str, job: dict) -> None:
         """Run correction from the frozen authoritative reviewed mask."""
-        page = self.queue_store.get_page(
-            page_id
-        )
+        page = self.queue_store.get_page(page_id)
 
-        if (
-            page["mask_review_status"]
-            != "AUTHORISED"
-        ):
+        if page["mask_review_status"] != "AUTHORISED":
             raise RuntimeError(
-                "Correction cannot run before the "
-                "reviewed mask is authorised: "
+                "Correction cannot run before the reviewed mask is authorised: "
                 f"page={page_id}, "
-                "mask_review_status="
-                f"{page['mask_review_status']}"
+                f"mask_review_status={page['mask_review_status']}"
             )
 
-        if (
-            page["authoritative_revision"]
-            is None
-        ):
+        if page["authoritative_revision"] is None:
             raise RuntimeError(
-                "Correction cannot run without an "
-                "authoritative mask revision: "
+                "Correction cannot run without an authoritative mask revision: "
                 f"page={page_id}"
             )
 
         self.queue_store.update_page(
             page_id,
             correction_status="RUNNING",
-            correction_review_status=(
-                "NOT_READY"
-            ),
+            correction_review_status="NOT_READY",
             last_error_stage=None,
             last_error_type=None,
             last_error_message=None,
@@ -300,13 +264,30 @@ class StageWorker:
             with self.correction_lock:
                 if self.queue_store.is_batch_cancelling(batch_id):
                     return
+                if not self.queue_store.correction_job_is_current(str(job["job_id"])):
+                    raise RuntimeError("Correction job became obsolete before model execution")
                 self.run_correction(
-                    page_id
+                    page_id,
+                    authoritative_revision=int(job["authoritative_revision"]),
+                    job_id=str(job["job_id"]),
+                    worker_id=self.worker_id,
+                    validate_current=lambda: self.queue_store.correction_job_is_current(str(job["job_id"])),
                 )
         else:
+            if self.queue_store.is_batch_cancelling(batch_id):
+                return
+            if not self.queue_store.correction_job_is_current(str(job["job_id"])):
+                raise RuntimeError("Correction job became obsolete before model execution")
             self.run_correction(
-                page_id
+                page_id,
+                authoritative_revision=int(job["authoritative_revision"]),
+                job_id=str(job["job_id"]),
+                worker_id=self.worker_id,
+                validate_current=lambda: self.queue_store.correction_job_is_current(str(job["job_id"])),
             )
+
+        if self.queue_store.is_batch_cancelling(batch_id):
+            return
 
         self.queue_store.update_page(
             page_id,
@@ -317,82 +298,161 @@ class StageWorker:
             last_error_message=None,
         )
 
-    def _record_failure(
-        self,
-        *,
-        job: dict,
-        exc: Exception,
-    ) -> None:
-        """Persist a job/page failure without terminating the worker pool."""
-        job_id = str(
-            job["job_id"]
-        )
-
-        page_id = str(
-            job["page_id"]
-        )
-
-        stage = str(
-            job["stage"]
-        )
+    def _record_failure(self, *, job: dict, exc: Exception) -> None:
+        """Persist a job/page failure without terminating the heavy lane."""
+        job_id = str(job["job_id"])
+        page_id = str(job["page_id"])
+        stage = str(job["stage"])
 
         try:
-            self.queue_store.fail_job(
-                job_id,
-                exc,
-            )
-
+            self.queue_store.fail_job(job_id, exc)
         except Exception:
-            log.exception(
-                "Could not record failure for job %s.",
-                job_id,
-            )
+            log.exception("Could not record failure for job %s.", job_id)
 
         try:
             if stage == JobStage.YOLO.value:
                 self.queue_store.update_page(
                     page_id,
                     yolo_status="FAILED",
-                    mask_review_status=(
-                        "NOT_READY"
-                    ),
+                    mask_review_status="NOT_READY",
                     last_error_stage=stage,
-                    last_error_type=(
-                        type(exc).__name__
-                    ),
+                    last_error_type=type(exc).__name__,
                     last_error_message=str(exc),
                 )
-
-            elif (
-                stage
-                == JobStage.CORRECTION.value
-            ):
+            elif stage == JobStage.CORRECTION.value:
                 self.queue_store.update_page(
                     page_id,
                     correction_status="FAILED",
-                    correction_review_status=(
-                        "NOT_READY"
-                    ),
+                    correction_review_status="NOT_READY",
                     last_error_stage=stage,
-                    last_error_type=(
-                        type(exc).__name__
-                    ),
+                    last_error_type=type(exc).__name__,
                     last_error_message=str(exc),
                 )
-
             else:
                 log.error(
-                    "Job %s failed with unknown stage %s; "
-                    "no page-stage status was changed.",
+                    "Job %s failed with unknown stage %s; no page-stage status "
+                    "was changed.",
                     job_id,
                     stage,
                 )
-
         except Exception:
             log.exception(
-                "Could not update page failure state: "
-                "job=%s page=%s stage=%s",
+                "Could not update page failure state: job=%s page=%s stage=%s",
                 job_id,
                 page_id,
                 stage,
             )
+
+
+class ServiceExecutor:
+    """Bounded executor for short, non-model blocking tasks.
+
+    Appropriate work:
+      * render an already stored page;
+      * compose a mask overlay;
+      * encode a PNG/JPEG;
+      * render one PDF page;
+      * create a thumbnail;
+      * perform another short file transformation.
+
+    Inappropriate work:
+      * YOLO inference;
+      * correction/reconstruction model calls;
+      * large multi-page ingestion;
+      * any function that shares non-thread-safe model runtime objects.
+
+    SQLite batch listings and status reads should normally remain direct API
+    calls. They are deliberately not routed through this executor.
+    """
+
+    def __init__(
+        self,
+        max_workers: int = 2,
+        max_pending_tasks: int = 8,
+        shutdown_timeout: float = 10.0,
+    ):
+        if max_workers < 1:
+            raise ValueError("max_workers must be at least 1")
+        if max_pending_tasks < max_workers:
+            raise ValueError(
+                "max_pending_tasks must be at least max_workers"
+            )
+        if shutdown_timeout <= 0:
+            raise ValueError("shutdown_timeout must be greater than zero")
+
+        self.max_workers = max_workers
+        self.max_pending_tasks = max_pending_tasks
+        self.shutdown_timeout = shutdown_timeout
+        self._slots = threading.BoundedSemaphore(max_pending_tasks)
+        self._lock = threading.Lock()
+        self._executor: ThreadPoolExecutor | None = None
+        self._accepting = False
+
+    def start(self) -> None:
+        """Start accepting lightweight service tasks."""
+        with self._lock:
+            if self._executor is not None:
+                return
+            self._executor = ThreadPoolExecutor(
+                max_workers=self.max_workers,
+                thread_name_prefix="service-executor",
+            )
+            self._accepting = True
+
+        log.info(
+            "Started service executor with %s worker(s) and %s total slots.",
+            self.max_workers,
+            self.max_pending_tasks,
+        )
+
+    def submit(
+        self,
+        function: Callable[..., T],
+        /,
+        *args: Any,
+        **kwargs: Any,
+    ) -> Future[T]:
+        """Submit one short task, failing fast when the service lane is full."""
+        with self._lock:
+            executor = self._executor
+            accepting = self._accepting
+
+        if executor is None or not accepting:
+            raise RuntimeError("ServiceExecutor is not running")
+
+        if not self._slots.acquire(blocking=False):
+            raise RuntimeError(
+                "ServiceExecutor is busy; the lightweight task limit has "
+                "been reached"
+            )
+
+        try:
+            future: Future[T] = executor.submit(function, *args, **kwargs)
+        except Exception:
+            self._slots.release()
+            raise
+
+        future.add_done_callback(lambda _: self._slots.release())
+        return future
+
+    def stop(self, wait: bool = True) -> None:
+        """Stop accepting tasks and shut down the service executor."""
+        with self._lock:
+            executor = self._executor
+            if executor is None:
+                return
+            self._accepting = False
+            self._executor = None
+
+        executor.shutdown(wait=wait, cancel_futures=True)
+        log.info("Service executor stopped.")
+
+    @property
+    def is_running(self) -> bool:
+        with self._lock:
+            return self._executor is not None and self._accepting
+
+
+# Compatibility name for existing application imports. New startup code should
+# prefer HeavyWorker so the lane's purpose is explicit.
+StageWorker = HeavyWorker
