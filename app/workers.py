@@ -62,6 +62,10 @@ class HeavyWorker:
         self.serialise_correction = serialise_correction
         self.shutdown_timeout = shutdown_timeout
 
+        self.worker_id = (
+            f"heavy-worker-{uuid.uuid4().hex[:12]}"
+        )
+
         self.stop_event = threading.Event()
         self.correction_lock = threading.Lock()
         self.thread: threading.Thread | None = None
