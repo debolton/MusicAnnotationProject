@@ -18,7 +18,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 
 V89_DIR = ROOT / "frozen" / "v8_9"
-V89_OPERATOR_PATH = V89_DIR / "v8_9_operator.py"
+V89_OPERATOR_PATH = V89_DIR / "v8_9_1_operator.py"
 
 P_PRINT_BUNDLE = (
     ROOT
