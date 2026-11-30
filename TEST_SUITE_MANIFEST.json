@@ -1,0 +1,24 @@
+{
+  "created_files": [
+    ".github/workflows/tests.yml",
+    "README_TESTS.md",
+    "pytest.ini",
+    "requirements-test.txt",
+    "tests/__init__.py",
+    "tests/conftest.py",
+    "tests/test_authoritative_mask_invariants.py",
+    "tests/test_heavy_worker.py",
+    "tests/test_image_contracts.py",
+    "tests/test_main_import.py",
+    "tests/test_queue_store_contract.py",
+    "tests/test_upload_security.py",
+    "tests/test_worker_runtime_smoke.py",
+    "tests/test_yolo_contract.py"
+  ],
+  "source_files_detected": {
+    "queue_store.py": null,
+    "workers.py": null,
+    "queue_models.py": null
+  },
+  "purpose": "Initial regression and integration contract suite for HeavyWorker/ServiceExecutor queue migration."
+}

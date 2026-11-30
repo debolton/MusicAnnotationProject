@@ -22,9 +22,11 @@ from pathlib import Path
 import logging
 
 import torch
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from app.yolo_library.router import router as yolo_library_router
 
 from . import yolo
 from .a1_operator import A1Operator
@@ -57,7 +59,7 @@ log = logging.getLogger(__name__)
 # Application identity and paths
 # ---------------------------------------------------------------------------
 
-APP_VERSION = "4.15.0-alpha"
+APP_VERSION = "4.15.1-alpha"
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -370,6 +372,17 @@ def home():
     return TEMPLATE_PATH.read_text(
         encoding="utf-8"
     )
+
+# ---------------------------------------------------------------------------
+# Add in YOLO functionality
+# ---------------------------------------------------------------------------
+
+templates = Jinja2Templates(directory="templates")
+app.include_router(yolo_library_router)
+
+@app.get("/training-library", response_class=HTMLResponse)
+def training_library_page(request: Request):
+    return templates.TemplateResponse("training_library.html", {"request": request})
 
 
 # ---------------------------------------------------------------------------
