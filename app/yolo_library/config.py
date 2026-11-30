@@ -3,7 +3,7 @@ import os
 
 @dataclass(frozen=True)
 class YoloLibrarySettings:
-    repo_id: str = os.getenv("YOLO_DATASET_REPO", "")
+    repo_id: str = os.getenv("YOLO_DATASET_REPO", "MusicAnnotationProject")
     repo_type: str = os.getenv("YOLO_REPO_TYPE", "dataset")
     working_revision: str = os.getenv("YOLO_WORKING_REVISION", "main")
     releases_prefix: str = os.getenv("YOLO_RELEASES_PREFIX", "releases")
