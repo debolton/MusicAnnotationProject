@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, model_validator, field_validator
 from typing import Literal, Optional
 
 Status = Literal["approved", "needs_review", "quarantined", "protected"]
@@ -21,11 +21,23 @@ class ReleaseRequest(BaseModel):
     note: str = Field(default="", max_length=2000)
 
 class TrainingRequest(BaseModel):
-    release_id: str
-    epochs: int = Field(default=100, ge=1, le=1000)
-    imgsz: int = Field(default=1024, ge=256, le=4096)
-    batch: int = Field(default=4, ge=1, le=128)
-    device: str = Field(default="0", max_length=30)
+    release_id: str = Field(min_length=1, max_length=100, pattern=r'^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$')
+    epochs: int = Field(default=100, ge=1, le=300)
+    imgsz: int = Field(default=640, ge=128, le=2048)
+    batch: int = Field(default=16, ge=1, le=128)
+    device: str = Field(default='auto', min_length=1, max_length=40)
+    model: str = Field(default='yolo11n-seg.pt', min_length=1, max_length=300)
+    patience: int = Field(default=30, ge=0, le=300)
+    workers: int = Field(default=4, ge=0, le=32)
+
+    @field_validator('device')
+    @classmethod
+    def validate_device(cls, value: str) -> str:
+        value = value.strip().lower()
+        if value not in {'auto', 'cpu'} and not all(part.isdigit() for part in value.split(',')):
+            raise ValueError('Use auto, cpu, or GPU indexes such as 0 or 0,1.')
+        return value
+
 
 class CorrectedMaskInBatch(BaseModel):
     item_id: str = Field(min_length=8, max_length=100)
