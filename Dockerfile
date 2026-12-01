@@ -11,9 +11,11 @@ RUN apt-get update \
 
 WORKDIR /code
 
+RUN pip install --upgrade pip --root-user-action
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+
+RUN pip install --no-cache-dir --root-user-action -r requirements.txt 
 
 COPY . .
 
