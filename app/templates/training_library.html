@@ -110,35 +110,25 @@
             </section>
         </main>
         
-        <dialog id="review-dialog">
-            <form method="dialog" class="review-dialog">
-                <button class="dialog-close">Close</button>
-                <h2 id="review-title">Review item</h2>
-                <div class="review-pair">
-                    <figure>
-                        <img id="review-image">
-                        <figcaption>Training image</figcaption>
-                    </figure>
-                    <figure>
-                        <img id="review-mask">
-                        <figcaption>Authoritative mask</figcaption>
-                    </figure>
-                </div>
-                <label>Status
-                    <select id="review-status">
-                        <option value="approved">Approved</option>
-                        <option value="needs_review">Needs review</option>
-                        <option value="quarantined">Quarantined</option>
-                    </select>
-                </label>
-                <label>Reason
-                    <input id="review-reason" required>
-                </label>
-                <label>Audit note
-                    <textarea id="review-note"></textarea>
-                </label>
-                <button id="save-review" type="button" class="button button--primary">Save review</button>
-            </form>
+        <dialog id="review-dialog" class="mask-editor-dialog">
+        <div class="mask-editor-layout">
+            <div class="mask-editor-header"><h2 id="review-title">Review / correct</h2><button type="button" onclick="document.getElementById('review-dialog').close()">Close</button></div>
+            <div class="mask-editor-toolbar">
+            <button id="mask-paint" type="button" class="is-active">Paint mask</button><button id="mask-erase" type="button">Erase mask</button>
+            <label>Brush <input id="mask-brush" type="range" min="2" max="80" value="18"><span id="mask-brush-value">18px</span></label>
+            <button id="mask-undo" type="button" disabled>Undo</button><button id="mask-redo" type="button" disabled>Redo</button><button id="mask-reset" type="button">Reset</button><button id="mask-fit" type="button">Fit</button>
+            <span class="mask-editor-hint">Mouse wheel zooms. Red is the current mask.</span>
+            </div>
+            <div id="mask-editor-stage" class="mask-editor-stage"><canvas id="mask-editor-canvas"></canvas></div>
+            <div>
+            <div class="mask-editor-fields">
+                <label for="review-status">Status</label><select id="review-status"><option value="needs_review">Needs review</option><option value="approved">Approved</option><option value="quarantined">Quarantined</option></select>
+                <label for="review-reason">Reason</label><input id="review-reason" type="text">
+                <label for="review-note">Audit note</label><textarea id="review-note" rows="2"></textarea>
+            </div>
+            <div class="mask-editor-actions"><button id="save-review" type="button">Stage status only</button><button id="stage-mask-correction" type="button" class="button button--primary">Stage corrected mask</button></div>
+            </div>
+        </div>
         </dialog>
         
         <script src="/static/yolo-library/library.js"></script>

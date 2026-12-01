@@ -219,6 +219,54 @@ def repository_file(
     )
 
 
+@router.get('/items/{item_id}/mask-preview')
+def mask_preview(item_id: str) -> Response:
+    """Return the current authoritative mask as a binary PNG for the editor.
+
+    Corrected/raster masks are preferred. Legacy YOLO segmentation labels are
+    rasterised against the training image dimensions.
+    """
+    storage = store()
+    item = _find_item_by_id(storage, item_id)
+    try:
+        image_bytes = storage.file_bytes(_safe_repo_path(item['image_path']))
+        if item.get('mask_path'):
+            raw = storage.file_bytes(_safe_repo_path(item['mask_path']))
+            with Image.open(io.BytesIO(raw)) as source:
+                mask = source.convert('L')
+            with Image.open(io.BytesIO(image_bytes)) as source_image:
+                size = source_image.size
+            if mask.size != size:
+                mask = mask.resize(size, Image.Resampling.NEAREST)
+            mask = mask.point(lambda value: 255 if value > 0 else 0, mode='L')
+            buffer = io.BytesIO()
+            mask.save(buffer, format='PNG')
+            output = buffer.getvalue()
+        elif item.get('label_path'):
+            label_bytes = storage.file_bytes(_safe_repo_path(item['label_path']))
+            output = _yolo_label_mask(image_bytes, label_bytes)
+        else:
+            raise HTTPException(
+                status_code=404,
+                detail='No raster mask or YOLO segmentation label is recorded for this item.',
+            )
+    except HTTPException:
+        raise
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except Exception as error:
+        raise HTTPException(status_code=409, detail='Unable to create the mask preview.') from error
+
+    return Response(
+        content=output,
+        media_type='image/png',
+        headers={
+            'Cache-Control': 'private, max-age=300',
+            'X-Content-Type-Options': 'nosniff',
+        },
+    )
+
+
 @router.get('/items/{item_id}/annotated-preview')
 def annotated_preview(
     item_id: str,

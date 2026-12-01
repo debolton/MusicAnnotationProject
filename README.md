@@ -10,7 +10,7 @@ license: mit
 
 # Music Annotation Removal Tool - HF-05.2 Alpha
 
-Updates to YOLO review tool.  Accept functionality amended and 'quarantine for later review' functionality added.  Still needs an 'amend mask' functionality adding.
+Updates to YOLO review tool.  Accept functionality amended and 'quarantine for later review' functionality added.  Adds an 'amend mask' functionality.
 
 Testing suite not yet up and running.
 
