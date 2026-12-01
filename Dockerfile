@@ -13,7 +13,7 @@ WORKDIR /code
 
 COPY requirements.txt .
 
-RUN pip install --no-cache-dir --root-user-action -r requirements.txt 
+RUN pip install --no-cache-dir -r requirements.txt 
 
 COPY . .
 
