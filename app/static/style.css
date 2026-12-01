@@ -44,6 +44,10 @@ main{max-width:1280px;margin:auto;padding:30px 22px 56px}
 .hero-note div{display:flex;flex-direction:column}
 .hero-note span:last-child{color:var(--muted);font-size:.86rem}
 
+.library-tabs{display:flex;gap:8px;margin:22px 0}
+.library-tabs a{background:#fff}
+.library-tabs a.active{background:var(--navy);color:#fff}
+
 .steps{display:grid;grid-template-columns:repeat(4,1fr);margin:24px 0;box-shadow:var(--shadow)}
 .step{display:flex;align-items:center;gap:11px;padding:13px 16px;background:var(--paper);border:1px solid var(--line);border-right:0}
 .step:last-child{border-right:1px solid var(--line)}
