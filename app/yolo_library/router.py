@@ -99,6 +99,7 @@ def mask_preview(item_id:str,revision:Annotated[str|None,Query(max_length=100)]=
     try:
         image_bytes=storage.file_bytes(_safe_repo_path(item['image_path']))
         if item.get('mask_path'):
+            mask_source='raster_mask'
             raw=storage.file_bytes(_safe_repo_path(item['mask_path']))
             with Image.open(io.BytesIO(raw)) as source:mask=source.convert('L')
             with Image.open(io.BytesIO(image_bytes)) as source_image:size=source_image.size
@@ -106,11 +107,17 @@ def mask_preview(item_id:str,revision:Annotated[str|None,Query(max_length=100)]=
             mask=mask.point(lambda v:255 if v>0 else 0,mode='L');buf=io.BytesIO();mask.save(buf,'PNG');output=buf.getvalue()
         elif item.get('label_path'):
             output=_yolo_label_mask(image_bytes,storage.file_bytes(_safe_repo_path(item['label_path'])))
-        else:raise HTTPException(status_code=404,detail='No raster mask or YOLO segmentation label is recorded for this item.')
+            mask_source='yolo_label'
+        else:
+            with Image.open(io.BytesIO(image_bytes)) as source_image:
+                size=source_image.size
+            mask=Image.new('L',size,0)
+            buf=io.BytesIO();mask.save(buf,'PNG');output=buf.getvalue()
+            mask_source='blank'
     except HTTPException:raise
     except ValueError as error:raise HTTPException(status_code=422,detail=str(error)) from error
     except Exception as error:raise HTTPException(status_code=409,detail='Unable to create the mask preview.') from error
-    return Response(content=output,media_type='image/png',headers={'Cache-Control':'private, max-age=31536000, immutable','X-Content-Type-Options':'nosniff'})
+    return Response(content=output,media_type='image/png',headers={'Cache-Control':'private, max-age=31536000, immutable','X-Content-Type-Options':'nosniff','X-Mask-Source':mask_source})
 
 @router.get('/items/{item_id}/annotated-preview')
 def annotated_preview(item_id:str,alpha:Annotated[float,Query(ge=0,le=.90)]=.48,revision:Annotated[str|None,Query(max_length=100)]=None)->Response:
