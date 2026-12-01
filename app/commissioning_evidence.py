@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any
 
 
-APP_VERSION = "4.5.1"
-HF_VERSION = "HF-04.5.1"
+APP_VERSION = "5.2.0"
+HF_VERSION = "HF-05.2"
 
 A1_POLICY_ID = "NOTEBOOK87_A1_FROM_FROZEN_V8_9"
 A5_POLICY_ID = "A5-v1-print-p0980-margin0960-run2"

@@ -1,5 +1,5 @@
 ---
-title: Music Annotation HF-05.1 (ALPHA version)
+title: Music Annotation HF-05.2 (ALPHA version)
 emoji: 🎼
 colorFrom: blue
 colorTo: green
@@ -8,15 +8,21 @@ app_port: 7860
 license: mit
 ---
 
-# Music Annotation Removal Tool - HF-05.1 Alpha
+# Music Annotation Removal Tool - HF-05.2 Alpha
+
+Updates to YOLO review tool.  Accept functionality amended and 'quarantine for later review' functionality added.  Still needs an 'amend mask' functionality adding.
+
+Testing suite not yet up and running.
+
+# Music Annotation Removal Tool - HF-05.1 
 
 Add testing and YOLO review
 
-# Music Annotation Removal Tool - HF-05.0 Alpha
+# Music Annotation Removal Tool - HF-05.0 
 
 Re-engineer the workers to split between service_executive and heavy_worker.  Should make UX more friendly.
 
-# Music Annotation Removal Tool - HF-04.13 Alpha
+# Music Annotation Removal Tool - HF-04.13 
 
 Add
 - Delete batches
@@ -24,7 +30,7 @@ Add
 - Skip back to step 1 when you get bored of the batch you are running
 
 
-# Music Annotation Removal Tool — HF-04.12 Alpha
+# Music Annotation Removal Tool — HF-04.12 
 
 Add in 'resume batches' functionality from the start page, as well as uploading a new file.  This allows a user to come back to previously started batches rather than 'wasting' them.  Batches clear when the HF Space is restarted.
 
