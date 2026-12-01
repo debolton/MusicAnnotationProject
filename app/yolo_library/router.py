@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, Response, Body
 from fastapi.responses import HTMLResponse, Response
-from PIL import image
+from PIL import Image
 import io, numpy as np
 from pathlib import Path
 from .storage import HFTrainingStore
