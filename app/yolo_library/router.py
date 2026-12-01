@@ -66,6 +66,18 @@ def _yolo_label_mask(image_bytes:bytes,label_bytes:bytes)->bytes:
     if polygons==0:raise ValueError('The YOLO label contains no segmentation polygons.')
     out=io.BytesIO();mask.save(out,'PNG');return out.getvalue()
 
+def _blank_mask_for_image(image_bytes: bytes) -> bytes:
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as source:
+            size = source.size
+    except UnidentifiedImageError as error:
+        raise ValueError('The training image is not readable.') from error
+    mask = Image.new('L', size, 0)
+    output = io.BytesIO()
+    mask.save(output, format='PNG')
+    return output.getvalue()
+
+
 def _find_item_by_id(storage:HFTrainingStore,requested_item_id:str)->dict[str,Any]:
     if not requested_item_id or len(requested_item_id)>MAX_ITEM_ID_LENGTH:raise HTTPException(status_code=422,detail='Invalid training item ID.')
     inventory=storage.inventory();records=storage.records().get('items',{})
@@ -93,31 +105,63 @@ def repository_file(path:Annotated[str,Query(min_length=1,max_length=MAX_PATH_LE
     return Response(content=payload,media_type=_content_type(safe,payload),headers={'Cache-Control':'private, max-age=31536000, immutable','X-Content-Type-Options':'nosniff'})
 
 @router.get('/items/{item_id}/mask-preview')
-def mask_preview(item_id:str,revision:Annotated[str|None,Query(max_length=100)]=None)->Response:
+def mask_preview(
+    item_id: str,
+    revision: Annotated[str | None, Query(max_length=100)] = None,
+) -> Response:
     del revision
-    storage=store();item=_find_item_by_id(storage,item_id)
+    storage = store()
+    item = _find_item_by_id(storage, item_id)
+    mask_source = 'blank'
     try:
-        image_bytes=storage.file_bytes(_safe_repo_path(item['image_path']))
+        image_bytes = storage.file_bytes(_safe_repo_path(item['image_path']))
         if item.get('mask_path'):
-            mask_source='raster_mask'
-            raw=storage.file_bytes(_safe_repo_path(item['mask_path']))
-            with Image.open(io.BytesIO(raw)) as source:mask=source.convert('L')
-            with Image.open(io.BytesIO(image_bytes)) as source_image:size=source_image.size
-            if mask.size!=size:mask=mask.resize(size,Image.Resampling.NEAREST)
-            mask=mask.point(lambda v:255 if v>0 else 0,mode='L');buf=io.BytesIO();mask.save(buf,'PNG');output=buf.getvalue()
-        elif item.get('label_path'):
-            output=_yolo_label_mask(image_bytes,storage.file_bytes(_safe_repo_path(item['label_path'])))
-            mask_source='yolo_label'
-        else:
+            raw = storage.file_bytes(_safe_repo_path(item['mask_path']))
+            with Image.open(io.BytesIO(raw)) as source:
+                mask = source.convert('L')
             with Image.open(io.BytesIO(image_bytes)) as source_image:
-                size=source_image.size
-            mask=Image.new('L',size,0)
-            buf=io.BytesIO();mask.save(buf,'PNG');output=buf.getvalue()
-            mask_source='blank'
-    except HTTPException:raise
-    except ValueError as error:raise HTTPException(status_code=422,detail=str(error)) from error
-    except Exception as error:raise HTTPException(status_code=409,detail='Unable to create the mask preview.') from error
-    return Response(content=output,media_type='image/png',headers={'Cache-Control':'private, max-age=31536000, immutable','X-Content-Type-Options':'nosniff','X-Mask-Source':mask_source})
+                size = source_image.size
+            if mask.size != size:
+                mask = mask.resize(size, Image.Resampling.NEAREST)
+            mask = mask.point(lambda value: 255 if value > 0 else 0, mode='L')
+            buffer = io.BytesIO()
+            mask.save(buffer, format='PNG')
+            output = buffer.getvalue()
+            mask_source = 'raster_mask'
+        elif item.get('label_path'):
+            label_bytes = storage.file_bytes(_safe_repo_path(item['label_path']))
+            try:
+                output = _yolo_label_mask(image_bytes, label_bytes)
+                mask_source = 'yolo_label'
+            except ValueError as error:
+                # An existing but empty/non-segmentation YOLO label is a valid
+                # negative starting point for manual mask creation. Other label
+                # corruption remains a visible 422 rather than being hidden.
+                if str(error) == 'The YOLO label contains no segmentation polygons.':
+                    output = _blank_mask_for_image(image_bytes)
+                    mask_source = 'blank'
+                else:
+                    raise
+        else:
+            output = _blank_mask_for_image(image_bytes)
+            mask_source = 'blank'
+    except HTTPException:
+        raise
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except Exception as error:
+        raise HTTPException(status_code=409, detail='Unable to create the mask preview.') from error
+
+    return Response(
+        content=output,
+        media_type='image/png',
+        headers={
+            'Cache-Control':'private, max-age=31536000, immutable',
+            'X-Content-Type-Options':'nosniff',
+            'X-Mask-Source':mask_source,
+        },
+    )
+
 
 @router.get('/items/{item_id}/annotated-preview')
 def annotated_preview(item_id:str,alpha:Annotated[float,Query(ge=0,le=.90)]=.48,revision:Annotated[str|None,Query(max_length=100)]=None)->Response:
@@ -126,7 +170,15 @@ def annotated_preview(item_id:str,alpha:Annotated[float,Query(ge=0,le=.90)]=.48,
     try:
         image_bytes=storage.file_bytes(_safe_repo_path(item['image_path']))
         if item.get('mask_path'):mask_bytes=storage.file_bytes(_safe_repo_path(item['mask_path']))
-        elif item.get('label_path'):mask_bytes=_yolo_label_mask(image_bytes,storage.file_bytes(_safe_repo_path(item['label_path'])))
+        elif item.get('label_path'):
+            label_bytes=storage.file_bytes(_safe_repo_path(item['label_path']))
+            try:
+                mask_bytes=_yolo_label_mask(image_bytes,label_bytes)
+            except ValueError as error:
+                if str(error)=='The YOLO label contains no segmentation polygons.':
+                    mask_bytes=_blank_mask_for_image(image_bytes)
+                else:
+                    raise
         else:raise HTTPException(status_code=404,detail='No raster mask or YOLO segmentation label is recorded for this item.')
         output=_red_overlay(image_bytes,mask_bytes,alpha)
     except HTTPException:raise

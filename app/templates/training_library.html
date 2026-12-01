@@ -116,16 +116,20 @@
             <header class="mask-editor-header"><div><p class="mask-editor-kicker">Correct training mask</p><h2 id="review-title">Review / correct</h2></div><button type="button" onclick="document.getElementById('review-dialog').close()">Close</button></header>
             <div class="mask-editor-toolbar" role="toolbar" aria-label="Mask editing controls">
             <button id="mask-paint" type="button" class="is-active">Paint</button><button id="mask-erase" type="button">Erase</button><button id="mask-pan" type="button">Pan</button>
-            <label>Brush <input id="mask-brush" type="range" min="2" max="80" value="18"><output id="mask-brush-value">18px</output></label>
-            <label>Mask opacity <input id="mask-opacity" type="range" min="0" max="80" value="48"><output id="mask-opacity-value">48%</output></label>
+            <label class="mask-editor-brush">Brush <input id="mask-brush" type="range" min="2" max="80" value="18"><output id="mask-brush-value">18px</output></label>
+            <span class="mask-editor-toolbar-spacer"></span>
             <button id="mask-undo" type="button" disabled>Undo</button><button id="mask-redo" type="button" disabled>Redo</button><button id="mask-reset" type="button">Reset</button>
             <button id="mask-zoom-out" type="button" aria-label="Zoom out">−</button><output id="mask-zoom-value">100%</output><button id="mask-zoom-in" type="button" aria-label="Zoom in">+</button><button id="mask-fit" type="button">Fit</button>
             </div>
-            <p class="mask-editor-hint">Paint adds mask; Erase removes it. Pan with the Pan tool, Shift-drag, right-drag or middle-drag. Mouse wheel zooms around the pointer.</p>
+            <p class="mask-editor-hint">Paint adds mask; Erase removes it. Pan with Pan, Shift-drag, right-drag or middle-drag. Mouse wheel zooms around the pointer.</p>
+            <div id="mask-editor-notice" class="mask-editor-notice" role="status" hidden></div>
             <div id="mask-editor-error" class="mask-editor-error" role="alert" hidden></div>
             <div id="mask-editor-stage" class="mask-editor-stage"><div id="mask-editor-loading" class="mask-editor-loading">Loading image and mask…</div><canvas id="mask-editor-canvas"></canvas></div>
             <footer class="mask-editor-footer">
-            <div class="mask-editor-fields"><label for="review-reason">Correction reason</label><input id="review-reason" type="text" maxlength="300"><label for="review-note">Audit note</label><textarea id="review-note" rows="2" maxlength="2000"></textarea></div>
+            <div class="mask-editor-fields">
+                <label for="review-reason">Correction reason</label><input id="review-reason" type="text" maxlength="300">
+                <label for="review-note">Audit note</label><textarea id="review-note" rows="2" maxlength="2000"></textarea>
+            </div>
             <div class="mask-editor-actions"><button type="button" onclick="document.getElementById('review-dialog').close()">Cancel</button><button id="stage-mask-correction" type="button" class="button button--primary" disabled>Stage corrected mask</button></div>
             </footer>
         </div>
