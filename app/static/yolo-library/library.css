@@ -46,18 +46,7 @@
 .tri-check--approved{background:#2f7d32;border-color:#2f7d32}.tri-check--quarantined{background:#b42318;border-color:#b42318}.tri-check--neutral{background:#fff}
 .training-card.is-staged-approve{outline:3px solid #2f7d32}.training-card.is-staged-reject{outline:3px solid #b42318}.status-pill--quarantined{background:#fbe7e5;color:#b42318}.status-pill--approved{background:#dcefd7;color:#285c25}
 
-.mask-editor-dialog{width:min(1180px,96vw);height:min(900px,94vh);padding:0;border:2px solid #0b2442;background:#fff}
-.mask-editor-layout{display:grid;grid-template-rows:auto auto 1fr auto;gap:10px;height:100%;padding:18px;box-sizing:border-box}
-.mask-editor-header{display:flex;justify-content:space-between;align-items:center;gap:16px}
-.mask-editor-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
-.mask-editor-toolbar button.is-active{background:#17365d;color:#fff}
-.mask-editor-stage{position:relative;min-height:420px;overflow:hidden;background:#d9d9d9;border:1px solid #aab6c4;touch-action:none}
-.mask-editor-stage canvas{display:block;width:100%;height:100%;cursor:crosshair}
-.mask-editor-fields{display:grid;grid-template-columns:180px 1fr;gap:8px 12px;align-items:center}
-.mask-editor-actions{display:flex;justify-content:flex-end;gap:10px}
-.mask-editor-hint{color:#52657a;font-size:.92rem}
-.tri-check{will-change:auto}
-.training-card img{backface-visibility:hidden;transform:translateZ(0)}
+
 
 
 @media(max-width:800px){

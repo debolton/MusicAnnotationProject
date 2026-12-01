@@ -98,68 +98,200 @@ function updateSummary() {
 }
 
 const editor = {
-  canvas:null, ctx:null, image:null, mask:null, original:null, history:[], future:[], tool:'paint', brush:18, zoom:1, panX:0, panY:0, drawing:false, last:null
+  canvas: null, ctx: null, image: null, mask: null, original: null,
+  history: [], future: [], tool: 'paint', brush: 18, opacity: 0.48,
+  zoom: 1, panX: 0, panY: 0, mode: 'idle', last: null,
+  boundCanvas: null, resizeObserver: null, loadToken: 0
 };
 
-function editorElements() { editor.canvas=$('mask-editor-canvas'); editor.ctx=editor.canvas?.getContext('2d',{willReadFrequently:true}); }
-function snapshot() { editor.history.push(new Uint8ClampedArray(editor.mask)); if (editor.history.length>30) editor.history.shift(); editor.future.length=0; updateEditorButtons(); }
-function updateEditorButtons() { if ($('mask-undo')) $('mask-undo').disabled=!editor.history.length; if ($('mask-redo')) $('mask-redo').disabled=!editor.future.length; }
+function setEditorError(message = '') {
+  const box = $('mask-editor-error');
+  if (!box) return;
+  box.textContent = message;
+  box.hidden = !message;
+}
+function setEditorBusy(busy, text = '') {
+  const loading = $('mask-editor-loading');
+  if (loading) { loading.hidden = !busy; loading.textContent = text || 'Loading image and mask…'; }
+  if ($('stage-mask-correction')) $('stage-mask-correction').disabled = busy || !editor.mask || active?.protected;
+}
+function editorRasterSize() {
+  return editor.image ? { width: editor.image.naturalWidth, height: editor.image.naturalHeight } : { width: 0, height: 0 };
+}
+function ensureEditorCanvas() {
+  const canvas = $('mask-editor-canvas');
+  const stage = $('mask-editor-stage');
+  if (!canvas || !stage) throw new Error('Mask editor markup is missing from the page.');
+  editor.canvas = canvas;
+  editor.ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!editor.ctx) throw new Error('This browser could not create the mask-editing canvas.');
+  if (editor.boundCanvas !== canvas) bindCanvasEvents(canvas);
+  if (!editor.resizeObserver) {
+    editor.resizeObserver = new ResizeObserver(() => {
+      if ($('review-dialog')?.open && editor.image) resizeDisplayCanvas();
+    });
+    editor.resizeObserver.observe(stage);
+  }
+}
+function resizeDisplayCanvas() {
+  const stage = $('mask-editor-stage');
+  if (!stage || !editor.canvas || !editor.ctx) return;
+  const rect = stage.getBoundingClientRect();
+  const ratio = Math.max(1, window.devicePixelRatio || 1);
+  const cssWidth = Math.max(320, Math.floor(rect.width));
+  const cssHeight = Math.max(360, Math.floor(rect.height));
+  editor.canvas.width = Math.floor(cssWidth * ratio);
+  editor.canvas.height = Math.floor(cssHeight * ratio);
+  editor.canvas.style.width = `${cssWidth}px`;
+  editor.canvas.style.height = `${cssHeight}px`;
+  editor.ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  drawEditor();
+}
+function snapshot() {
+  if (!editor.mask) return;
+  editor.history.push(new Uint8ClampedArray(editor.mask));
+  if (editor.history.length > 40) editor.history.shift();
+  editor.future.length = 0;
+  updateEditorButtons();
+}
+function updateEditorButtons() {
+  if ($('mask-undo')) $('mask-undo').disabled = !editor.history.length;
+  if ($('mask-redo')) $('mask-redo').disabled = !editor.future.length;
+}
+function updateZoomLabel() {
+  if ($('mask-zoom-value')) $('mask-zoom-value').textContent = `${Math.round(editor.zoom * 100)}%`;
+}
 function fitEditor() {
-  const box=$('mask-editor-stage'); if (!box || !editor.image) return;
-  editor.zoom=Math.min((box.clientWidth-20)/editor.image.naturalWidth,(box.clientHeight-20)/editor.image.naturalHeight,1);
-  editor.panX=(box.clientWidth-editor.image.naturalWidth*editor.zoom)/2; editor.panY=(box.clientHeight-editor.image.naturalHeight*editor.zoom)/2; drawEditor();
+  const stage = $('mask-editor-stage');
+  if (!stage || !editor.image) return;
+  const rect = stage.getBoundingClientRect();
+  editor.zoom = Math.max(0.05, Math.min((rect.width - 24) / editor.image.naturalWidth, (rect.height - 24) / editor.image.naturalHeight));
+  editor.panX = (rect.width - editor.image.naturalWidth * editor.zoom) / 2;
+  editor.panY = (rect.height - editor.image.naturalHeight * editor.zoom) / 2;
+  updateZoomLabel(); drawEditor();
+}
+function setZoom(next, anchorX, anchorY) {
+  if (!editor.image) return;
+  const old = editor.zoom;
+  const value = Math.max(0.05, Math.min(12, next));
+  const rect = editor.canvas.getBoundingClientRect();
+  const ax = anchorX ?? rect.width / 2, ay = anchorY ?? rect.height / 2;
+  editor.panX = ax - (ax - editor.panX) * (value / old);
+  editor.panY = ay - (ay - editor.panY) * (value / old);
+  editor.zoom = value; updateZoomLabel(); drawEditor();
 }
 function drawEditor() {
-  if (!editor.ctx || !editor.image || !editor.mask) return;
-  const c=editor.canvas, box=$('mask-editor-stage'); c.width=box.clientWidth; c.height=box.clientHeight;
-  const ctx=editor.ctx; ctx.clearRect(0,0,c.width,c.height); ctx.save(); ctx.translate(editor.panX,editor.panY); ctx.scale(editor.zoom,editor.zoom); ctx.drawImage(editor.image,0,0);
-  const overlay=document.createElement('canvas'); overlay.width=editor.image.naturalWidth; overlay.height=editor.image.naturalHeight; const o=overlay.getContext('2d'); const pixels=o.createImageData(overlay.width,overlay.height);
-  for(let i=0;i<editor.mask.length;i++){ if(editor.mask[i]){ const j=i*4; pixels.data[j]=255; pixels.data[j+1]=35; pixels.data[j+2]=35; pixels.data[j+3]=125; } }
-  o.putImageData(pixels,0,0); ctx.drawImage(overlay,0,0); ctx.restore();
+  if (!editor.ctx || !editor.canvas) return;
+  const ratio = Math.max(1, window.devicePixelRatio || 1);
+  const width = editor.canvas.width / ratio, height = editor.canvas.height / ratio;
+  const ctx = editor.ctx;
+  ctx.save(); ctx.setTransform(ratio, 0, 0, ratio, 0, 0); ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = '#d9dde2'; ctx.fillRect(0, 0, width, height);
+  if (!editor.image || !editor.mask) { ctx.restore(); return; }
+  ctx.translate(editor.panX, editor.panY); ctx.scale(editor.zoom, editor.zoom); ctx.drawImage(editor.image, 0, 0);
+  const { width: w, height: h } = editorRasterSize();
+  const overlay = document.createElement('canvas'); overlay.width = w; overlay.height = h;
+  const octx = overlay.getContext('2d'); const pixels = octx.createImageData(w, h);
+  const alpha = Math.round(editor.opacity * 255);
+  for (let i = 0; i < editor.mask.length; i++) if (editor.mask[i]) { const j=i*4; pixels.data[j]=255; pixels.data[j+1]=0; pixels.data[j+2]=0; pixels.data[j+3]=alpha; }
+  octx.putImageData(pixels, 0, 0); ctx.drawImage(overlay, 0, 0); ctx.restore();
 }
-function canvasPoint(event) { const r=editor.canvas.getBoundingClientRect(); return {x:(event.clientX-r.left-editor.panX)/editor.zoom,y:(event.clientY-r.top-editor.panY)/editor.zoom}; }
-function brushAt(point) {
-  const w=editor.image.naturalWidth,h=editor.image.naturalHeight,r=Math.max(1,editor.brush/2),x0=Math.max(0,Math.floor(point.x-r)),x1=Math.min(w-1,Math.ceil(point.x+r)),y0=Math.max(0,Math.floor(point.y-r)),y1=Math.min(h-1,Math.ceil(point.y+r));
-  const value=editor.tool==='paint'?255:0;
-  for(let y=y0;y<=y1;y++) for(let x=x0;x<=x1;x++) if((x-point.x)**2+(y-point.y)**2<=r*r) editor.mask[y*w+x]=value;
+function imagePoint(event) {
+  const rect = editor.canvas.getBoundingClientRect();
+  return { x: (event.clientX - rect.left - editor.panX) / editor.zoom, y: (event.clientY - rect.top - editor.panY) / editor.zoom };
 }
-function stroke(a,b) { const d=Math.hypot(b.x-a.x,b.y-a.y), steps=Math.max(1,Math.ceil(d/Math.max(1,editor.brush/4))); for(let i=0;i<=steps;i++) brushAt({x:a.x+(b.x-a.x)*i/steps,y:a.y+(b.y-a.y)*i/steps}); drawEditor(); }
-
-async function openReview(id) {
-  const item=state.items.find(x=>x.id===id); if(!item) return; active=item; editorElements();
-  if($('review-title')) $('review-title').textContent=item.image_path;
-  if($('review-status')) { $('review-status').value=item.protected?'needs_review':item.status; $('review-status').disabled=!!item.protected; }
-  if($('review-reason')) $('review-reason').value=item.issue||''; if($('review-note')) $('review-note').value='';
+function paintAt(point) {
+  const { width:w, height:h } = editorRasterSize();
+  const radius = Math.max(1, editor.brush / 2), value = editor.tool === 'paint' ? 255 : 0;
+  const x0=Math.max(0,Math.floor(point.x-radius)), x1=Math.min(w-1,Math.ceil(point.x+radius));
+  const y0=Math.max(0,Math.floor(point.y-radius)), y1=Math.min(h-1,Math.ceil(point.y+radius));
+  for(let y=y0;y<=y1;y++) for(let x=x0;x<=x1;x++) if((x-point.x)**2+(y-point.y)**2<=radius**2) editor.mask[y*w+x]=value;
+}
+function paintStroke(a,b) {
+  const distance=Math.hypot(b.x-a.x,b.y-a.y), steps=Math.max(1,Math.ceil(distance/Math.max(1,editor.brush/4)));
+  for(let i=0;i<=steps;i++) paintAt({x:a.x+(b.x-a.x)*i/steps,y:a.y+(b.y-a.y)*i/steps});
+  drawEditor();
+}
+function bindCanvasEvents(canvas) {
+  editor.boundCanvas = canvas;
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  canvas.addEventListener('pointerdown', event => {
+    if (!editor.mask || active?.protected) return;
+    canvas.setPointerCapture(event.pointerId);
+    const pan = event.button === 1 || event.button === 2 || event.shiftKey || editor.tool === 'pan';
+    editor.mode = pan ? 'pan' : 'draw'; editor.last = { clientX:event.clientX, clientY:event.clientY };
+    if (!pan) { snapshot(); const point=imagePoint(event); paintAt(point); editor.lastPoint=point; drawEditor(); }
+    canvas.classList.toggle('is-panning', pan);
+  });
+  canvas.addEventListener('pointermove', event => {
+    if (editor.mode === 'pan') {
+      editor.panX += event.clientX-editor.last.clientX; editor.panY += event.clientY-editor.last.clientY;
+      editor.last={clientX:event.clientX,clientY:event.clientY}; drawEditor();
+    } else if (editor.mode === 'draw') {
+      const point=imagePoint(event); paintStroke(editor.lastPoint,point); editor.lastPoint=point;
+    }
+  });
+  const finish=event=>{ editor.mode='idle'; editor.last=null; editor.lastPoint=null; canvas.classList.remove('is-panning'); if(event?.pointerId!=null && canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId); };
+  canvas.addEventListener('pointerup',finish); canvas.addEventListener('pointercancel',finish); canvas.addEventListener('pointerleave',event=>{if(editor.mode==='draw')finish(event);});
+  canvas.addEventListener('wheel', event => { if(!editor.image)return; event.preventDefault(); const r=canvas.getBoundingClientRect(); setZoom(editor.zoom*(event.deltaY<0?1.12:0.89),event.clientX-r.left,event.clientY-r.top); }, {passive:false});
+}
+function loadImage(src) { return new Promise((resolve,reject)=>{ const image=new Image(); image.onload=()=>resolve(image); image.onerror=()=>reject(new Error('The server did not return a readable image.')); image.src=`${src}${src.includes('?')?'&':'?'}_=${Date.now()}`; }); }
+async function initialiseEditor(item, token) {
+  setEditorError(''); setEditorBusy(true, 'Loading training image and current mask…');
   try {
-    const [image,maskImage]=await Promise.all([loadImage(fileUrl(item.image_path)),loadImage(maskUrl(item))]);
-    editor.image=image; const temp=document.createElement('canvas'); temp.width=image.naturalWidth; temp.height=image.naturalHeight; const t=temp.getContext('2d'); t.drawImage(maskImage,0,0,temp.width,temp.height); const rgba=t.getImageData(0,0,temp.width,temp.height).data;
-    editor.mask=new Uint8ClampedArray(temp.width*temp.height); for(let i=0;i<editor.mask.length;i++) editor.mask[i]=rgba[i*4]>127?255:0;
-    editor.original=new Uint8ClampedArray(editor.mask); editor.history=[]; editor.future=[]; editor.tool='paint'; editor.zoom=1; updateEditorButtons();
-    $('review-dialog')?.showModal(); requestAnimationFrame(fitEditor);
-  } catch(error) { msg(`Mask editor could not open: ${error.message}`); }
+    ensureEditorCanvas(); resizeDisplayCanvas();
+    const [image, maskImage] = await Promise.all([loadImage(fileUrl(item.image_path)), loadImage(maskUrl(item))]);
+    if (token !== editor.loadToken || !$('review-dialog')?.open) return;
+    editor.image = image;
+    const raster=document.createElement('canvas'); raster.width=image.naturalWidth; raster.height=image.naturalHeight;
+    const rctx=raster.getContext('2d',{willReadFrequently:true}); rctx.imageSmoothingEnabled=false; rctx.drawImage(maskImage,0,0,raster.width,raster.height);
+    const rgba=rctx.getImageData(0,0,raster.width,raster.height).data;
+    editor.mask=new Uint8ClampedArray(raster.width*raster.height);
+    for(let i=0;i<editor.mask.length;i++) editor.mask[i]=(rgba[i*4]||rgba[i*4+1]||rgba[i*4+2])>127?255:0;
+    if (!editor.mask.some(Boolean)) throw new Error('The mask endpoint returned an empty mask. Correction has been disabled.');
+    editor.original=new Uint8ClampedArray(editor.mask); editor.history=[]; editor.future=[]; updateEditorButtons();
+    setEditorBusy(false); fitEditor();
+  } catch(error) {
+    if (token !== editor.loadToken) return;
+    editor.image=null; editor.mask=null; editor.original=null; drawEditor(); setEditorBusy(false);
+    setEditorError(`Mask could not be loaded. Correction is disabled. ${error.message}`);
+  }
+}
+async function openReview(id) {
+  const item=state.items.find(x=>x.id===id); if(!item)return; active=item;
+  const dialog=$('review-dialog'); if(!dialog){msg('Mask editor dialog is missing from the page.');return;}
+  if($('review-title'))$('review-title').textContent=item.image_path;
+  if($('review-reason'))$('review-reason').value=item.issue||'Mask corrected';
+  if($('review-note'))$('review-note').value='';
+  editor.image=null; editor.mask=null; editor.original=null; editor.history=[]; editor.future=[]; editor.tool='paint';
+  setEditorError(''); dialog.showModal(); const token=++editor.loadToken;
+  requestAnimationFrame(()=>requestAnimationFrame(()=>initialiseEditor(item,token)));
 }
 window.openReview=openReview;
-function loadImage(src){return new Promise((resolve,reject)=>{const im=new Image();im.onload=()=>resolve(im);im.onerror=()=>reject(new Error(`Unable to load ${src}`));im.src=src;});}
-function maskDataUrl(){ const c=document.createElement('canvas');c.width=editor.image.naturalWidth;c.height=editor.image.naturalHeight;const x=c.getContext('2d'),d=x.createImageData(c.width,c.height);for(let i=0;i<editor.mask.length;i++){const v=editor.mask[i],j=i*4;d.data[j]=v;d.data[j+1]=v;d.data[j+2]=v;d.data[j+3]=255;}x.putImageData(d,0,0);return c.toDataURL('image/png'); }
-
-function bindEditor() {
-  editorElements(); if(!editor.canvas) return;
-  editor.canvas.onpointerdown=e=>{ if(!active?.protected){ snapshot();editor.drawing=true;editor.last=canvasPoint(e);editor.canvas.setPointerCapture(e.pointerId);brushAt(editor.last);drawEditor(); } };
-  editor.canvas.onpointermove=e=>{if(editor.drawing){const p=canvasPoint(e);stroke(editor.last,p);editor.last=p;}};
-  editor.canvas.onpointerup=editor.canvas.onpointercancel=()=>{editor.drawing=false;editor.last=null;};
-  editor.canvas.onwheel=e=>{e.preventDefault();const p={x:e.offsetX,y:e.offsetY},old=editor.zoom;editor.zoom=Math.max(.2,Math.min(5,editor.zoom*(e.deltaY<0?1.12:.89)));editor.panX=p.x-(p.x-editor.panX)*(editor.zoom/old);editor.panY=p.y-(p.y-editor.panY)*(editor.zoom/old);drawEditor();};
-  $('mask-paint').onclick=()=>{editor.tool='paint';$('mask-paint').classList.add('is-active');$('mask-erase').classList.remove('is-active');};
-  $('mask-erase').onclick=()=>{editor.tool='erase';$('mask-erase').classList.add('is-active');$('mask-paint').classList.remove('is-active');};
-  $('mask-brush').oninput=e=>{editor.brush=Number(e.target.value);$('mask-brush-value').textContent=`${editor.brush}px`;};
-  $('mask-fit').onclick=fitEditor;
-  $('mask-undo').onclick=()=>{if(editor.history.length){editor.future.push(new Uint8ClampedArray(editor.mask));editor.mask=editor.history.pop();drawEditor();updateEditorButtons();}};
-  $('mask-redo').onclick=()=>{if(editor.future.length){editor.history.push(new Uint8ClampedArray(editor.mask));editor.mask=editor.future.pop();drawEditor();updateEditorButtons();}};
-  $('mask-reset').onclick=()=>{snapshot();editor.mask=new Uint8ClampedArray(editor.original);drawEditor();};
-  $('stage-mask-correction').onclick=()=>{if(!active)return;correctedMasks.set(active.id,{item_id:active.id,mask_png_base64:maskDataUrl(),reason:$('review-reason')?.value||'Mask corrected',note:$('review-note')?.value||'',mask_path:active.mask_path||null});staged.delete(active.id);updateCardState(active.id);updateSummary();$('review-dialog')?.close();msg('Corrected mask staged locally. It will join the next atomic Save.');};
+function maskDataUrl() {
+  const {width,height}=editorRasterSize(); const c=document.createElement('canvas'); c.width=width;c.height=height;
+  const x=c.getContext('2d'),d=x.createImageData(width,height); for(let i=0;i<editor.mask.length;i++){const v=editor.mask[i],j=i*4;d.data[j]=v;d.data[j+1]=v;d.data[j+2]=v;d.data[j+3]=255;} x.putImageData(d,0,0); return c.toDataURL('image/png');
+}
+function bindEditorControls() {
+  const bindings = [
+    ['mask-paint',()=>{editor.tool='paint';}],['mask-erase',()=>{editor.tool='erase';}],['mask-pan',()=>{editor.tool='pan';}],
+    ['mask-fit',fitEditor],['mask-zoom-in',()=>setZoom(editor.zoom*1.25)],['mask-zoom-out',()=>setZoom(editor.zoom/1.25)],
+    ['mask-undo',()=>{if(editor.history.length){editor.future.push(new Uint8ClampedArray(editor.mask));editor.mask=editor.history.pop();drawEditor();updateEditorButtons();}}],
+    ['mask-redo',()=>{if(editor.future.length){editor.history.push(new Uint8ClampedArray(editor.mask));editor.mask=editor.future.pop();drawEditor();updateEditorButtons();}}],
+    ['mask-reset',()=>{if(editor.original){snapshot();editor.mask=new Uint8ClampedArray(editor.original);drawEditor();}}]
+  ];
+  for(const [id,handler] of bindings) if($(id)) $(id).onclick=()=>{handler(); for(const key of ['mask-paint','mask-erase','mask-pan']) $(key)?.classList.toggle('is-active',key===id);};
+  if($('mask-brush')) $('mask-brush').oninput=e=>{editor.brush=Number(e.target.value);$('mask-brush-value').textContent=`${editor.brush}px`;};
+  if($('mask-opacity')) $('mask-opacity').oninput=e=>{editor.opacity=Number(e.target.value)/100;$('mask-opacity-value').textContent=`${e.target.value}%`;drawEditor();};
+  if($('stage-mask-correction')) $('stage-mask-correction').onclick=()=>{
+    if(!active||!editor.mask)return;
+    correctedMasks.set(active.id,{item_id:active.id,mask_png_base64:maskDataUrl(),reason:$('review-reason')?.value||'Mask corrected',note:$('review-note')?.value||'',mask_path:active.mask_path||null});
+    staged.delete(active.id); updateCardState(active.id);updateSummary();$('review-dialog').close();msg('Corrected mask staged locally. It will join the next atomic Save.');
+  };
+  $('review-dialog')?.addEventListener('close',()=>{editor.loadToken++;editor.mode='idle';});
 }
 
-if($('save-review')) $('save-review').onclick=()=>{if(!active||active.protected)return;const d=$('review-status')?.value||'needs_review';if(d==='approved'||d==='quarantined')staged.set(active.id,d);else staged.delete(active.id);updateCardState(active.id);updateSummary();$('review-dialog')?.close();msg('Decision staged locally.');};
 if($('save-staged')) $('save-staged').onclick=async()=>{const approve_ids=[],quarantine_ids=[];for(const[id,d]of staged)(d==='approved'?approve_ids:quarantine_ids).push(id);const corrected_masks=[...correctedMasks.values()];if(!approve_ids.length&&!quarantine_ids.length&&!corrected_masks.length)return;const request_id=newRequestId();$('save-staged').disabled=true;msg(`Saving one HF commit: ${approve_ids.length} approval(s), ${quarantine_ids.length} quarantine(s), ${corrected_masks.length} corrected mask(s)…`);try{const result=await read(await fetch(`${api}/save`,{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':request_id},body:JSON.stringify({approve_ids,quarantine_ids,corrected_masks,expected_revision:state.revision,note:'Staged on training-library screen',request_id})}));if(result.one_commit!==true||!result.commit_oid)throw new Error('Server did not confirm one-commit save semantics.');staged.clear();correctedMasks.clear();msg(`Saved as one HF commit ${result.commit_oid}. Refreshing…`);await load();}catch(error){msg(`Save failed. Staged work retained: ${error.message}`);$('save-staged').disabled=false;}};
 if($('clear-staged')) $('clear-staged').onclick=()=>{staged.clear();correctedMasks.clear();for(const id of cardNodes.keys())updateCardState(id);updateSummary();msg('Staged work cleared. No HF changes made.');};
 let searchTimer;if($('library-search'))$('library-search').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(load,350);};if($('library-filter'))$('library-filter').onchange=load;if($('library-limit'))$('library-limit').onchange=load;if($('library-refresh'))$('library-refresh').onclick=load;
-bindEditor();load();
+bindEditorControls();load();

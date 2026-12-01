@@ -6,6 +6,7 @@
         <title>YOLO Training Library</title>
         <link rel="stylesheet" href="/static/style.css">
         <link rel="stylesheet" href="/static/yolo-library/library.css">
+        <link rel="stylesheet" href="/static/yolo-library/mask_editor.css">
     </head>
     
     <body>
@@ -109,27 +110,27 @@
                 </div>
             </section>
         </main>
-        
-        <dialog id="review-dialog" class="mask-editor-dialog">
+                
+        <dialog id="review-dialog" class="mask-editor-dialog" aria-labelledby="review-title">
         <div class="mask-editor-layout">
-            <div class="mask-editor-header"><h2 id="review-title">Review / correct</h2><button type="button" onclick="document.getElementById('review-dialog').close()">Close</button></div>
-            <div class="mask-editor-toolbar">
-            <button id="mask-paint" type="button" class="is-active">Paint mask</button><button id="mask-erase" type="button">Erase mask</button>
-            <label>Brush <input id="mask-brush" type="range" min="2" max="80" value="18"><span id="mask-brush-value">18px</span></label>
-            <button id="mask-undo" type="button" disabled>Undo</button><button id="mask-redo" type="button" disabled>Redo</button><button id="mask-reset" type="button">Reset</button><button id="mask-fit" type="button">Fit</button>
-            <span class="mask-editor-hint">Mouse wheel zooms. Red is the current mask.</span>
+            <header class="mask-editor-header"><div><p class="mask-editor-kicker">Correct training mask</p><h2 id="review-title">Review / correct</h2></div><button type="button" onclick="document.getElementById('review-dialog').close()">Close</button></header>
+            <div class="mask-editor-toolbar" role="toolbar" aria-label="Mask editing controls">
+            <button id="mask-paint" type="button" class="is-active">Paint</button><button id="mask-erase" type="button">Erase</button><button id="mask-pan" type="button">Pan</button>
+            <label>Brush <input id="mask-brush" type="range" min="2" max="80" value="18"><output id="mask-brush-value">18px</output></label>
+            <label>Mask opacity <input id="mask-opacity" type="range" min="0" max="80" value="48"><output id="mask-opacity-value">48%</output></label>
+            <button id="mask-undo" type="button" disabled>Undo</button><button id="mask-redo" type="button" disabled>Redo</button><button id="mask-reset" type="button">Reset</button>
+            <button id="mask-zoom-out" type="button" aria-label="Zoom out">−</button><output id="mask-zoom-value">100%</output><button id="mask-zoom-in" type="button" aria-label="Zoom in">+</button><button id="mask-fit" type="button">Fit</button>
             </div>
-            <div id="mask-editor-stage" class="mask-editor-stage"><canvas id="mask-editor-canvas"></canvas></div>
-            <div>
-            <div class="mask-editor-fields">
-                <label for="review-status">Status</label><select id="review-status"><option value="needs_review">Needs review</option><option value="approved">Approved</option><option value="quarantined">Quarantined</option></select>
-                <label for="review-reason">Reason</label><input id="review-reason" type="text">
-                <label for="review-note">Audit note</label><textarea id="review-note" rows="2"></textarea>
-            </div>
-            <div class="mask-editor-actions"><button id="save-review" type="button">Stage status only</button><button id="stage-mask-correction" type="button" class="button button--primary">Stage corrected mask</button></div>
-            </div>
+            <p class="mask-editor-hint">Paint adds mask; Erase removes it. Pan with the Pan tool, Shift-drag, right-drag or middle-drag. Mouse wheel zooms around the pointer.</p>
+            <div id="mask-editor-error" class="mask-editor-error" role="alert" hidden></div>
+            <div id="mask-editor-stage" class="mask-editor-stage"><div id="mask-editor-loading" class="mask-editor-loading">Loading image and mask…</div><canvas id="mask-editor-canvas"></canvas></div>
+            <footer class="mask-editor-footer">
+            <div class="mask-editor-fields"><label for="review-reason">Correction reason</label><input id="review-reason" type="text" maxlength="300"><label for="review-note">Audit note</label><textarea id="review-note" rows="2" maxlength="2000"></textarea></div>
+            <div class="mask-editor-actions"><button type="button" onclick="document.getElementById('review-dialog').close()">Cancel</button><button id="stage-mask-correction" type="button" class="button button--primary" disabled>Stage corrected mask</button></div>
+            </footer>
         </div>
         </dialog>
+
         
         <script src="/static/yolo-library/library.js"></script>
     </body>
