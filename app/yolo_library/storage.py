@@ -13,7 +13,7 @@ from huggingface_hub import CommitOperationAdd, HfApi, hf_hub_download
 from PIL import Image
 
 from .config import settings
-from .source_group import populate_new_record
+from ..dataset_ingestion.source_group import authoritative_page_number
 
 IMAGE_EXTS = {'.png', '.jpg', '.jpeg', '.tif', '.tiff', '.bmp', '.webp'}
 MASK_HINTS = ('mask', 'masks', 'corrected')
@@ -170,18 +170,6 @@ class HFTrainingStore:
                 manifest = json.loads(self._download_bytes(manifest_path, revision).decode('utf-8'))
                 if not isinstance(manifest, dict):
                     raise ValueError('manifest root is not an object')
-                manifest_group = _text(manifest.get('source_group'))
-                manifest_origin = _text(manifest.get('source_group_origin'))
-                sample_id = _text(manifest.get('sample_id'))
-                source = manifest.get('source') if isinstance(manifest.get('source'), dict) else {}
-                source_group = manifest_group or _text(source.get('source_group')) or sample_id
-                source_origin = (
-                    manifest_origin
-                    or _text(source.get('source_group_origin'))
-                    or ('manifest.sample_id' if sample_id else '')
-                )
-                if not source_group:
-                    raise ValueError('manifest has no recoverable source_group')
                 rows = manifest.get('items')
                 if not isinstance(rows, list):
                     raise ValueError('manifest items is not a list')
@@ -192,21 +180,27 @@ class HFTrainingStore:
                     image_path = self._manifest_image_path(row)
                     if not image_path:
                         continue
-                    group = _text(row.get('source_group')) or source_group
-                    origin = _text(row.get('source_group_origin')) or source_origin
+                    try:
+                        group, origin = authoritative_page_number(
+                            image_path=image_path,
+                            manifest=manifest,
+                            item=row,
+                        )
+                    except Exception:
+                        group, origin = '', ''
                     candidate = {
-                        'sample_id': _text(row.get('sample_id')) or sample_id,
+                        'sample_id': _text(row.get('sample_id')) or _text(manifest.get('sample_id')) or None,
                         'source_group': group,
-                        'source_group_origin': origin or 'ingestion_manifest',
+                        'source_group_origin': origin or None,
                         'manifest_path': manifest_path,
                         'mask_path': self._manifest_path_value(row, 'mask_path', 'mask'),
                         'label_path': self._manifest_path_value(row, 'label_path', 'label'),
                     }
                     existing = by_image.get(image_path)
-                    if existing and existing.get('source_group') != group:
+                    if existing and existing.get('source_group') and group and existing['source_group'] != group:
                         raise ValueError(
                             f'conflicting source_group for {image_path}: '
-                            f'{existing.get("source_group")} versus {group}'
+                            f'{existing["source_group"]} versus {group}'
                         )
                     by_image[image_path] = candidate
             except Exception as error:
@@ -355,7 +349,7 @@ class HFTrainingStore:
             'server_limited': True,
             'inventory_cached': True,
             'ingestion_manifests': inventory.get('ingestion_manifests', 0),
-            'manifest_failures': inventory.get('manifest_failures', 0),
+            'manifest_failures': inventory.get('manifest_failures', []),
         }
 
     @staticmethod
@@ -407,16 +401,34 @@ class HFTrainingStore:
     ) -> dict[str, Any]:
         image_path = by_id.get(iid)
         if not image_path:
-            raise AtomicBatchValidation('Unknown training item: {iid}')
+            raise AtomicBatchValidation(f'Unknown training item: {iid}')
         current = items.setdefault(iid, {})
         if not isinstance(current, dict):
             raise AtomicBatchValidation(f'Invalid stored record for {iid}')
         inferred = pairs.get(image_path, {})
         provenance = self._merged_provenance(current, inferred)
+
+        if not provenance.get('source_group'):
+            try:
+                page, origin = authoritative_page_number(
+                    image_path=image_path,
+                    record=current,
+                )
+            except Exception:
+                page, origin = '', ''
+
+            if page:
+                current['source_group'] = page
+                current['source_group_origin'] = origin
+                current['source_group_authority'] = 'page_number'
+                provenance['source_group'] = page
+                provenance['source_group_origin'] = origin
+
         if not provenance.get('source_group'):
             raise AtomicBatchValidation(
                 f'{iid} has no source_group in its record or ingestion manifest.'
             )
+
         current.setdefault('image_path', image_path)
         current.setdefault('sample_id', provenance.get('sample_id'))
         current.setdefault('source_group', provenance['source_group'])
@@ -425,6 +437,172 @@ class HFTrainingStore:
         current.setdefault('mask_path', inferred.get('mask_path'))
         current.setdefault('label_path', inferred.get('label_path'))
         return current
+
+    def source_group_repair_preflight(self) -> dict[str, Any]:
+        """GET-safe preview. No repository mutation occurs."""
+        inventory = self.inventory(force=True)
+        records_doc = self.records()
+        records = records_doc.get('items', {})
+        proposed_rows = []
+        unresolved = []
+        unchanged = 0
+        changed = 0
+        approved_changed = 0
+
+        for image_path in inventory['images']:
+            iid = item_id(image_path)
+            record = records.get(iid, {})
+            if not isinstance(record, dict):
+                unresolved.append({
+                    'item_id': iid,
+                    'image_path': image_path,
+                    'reason': 'stored record is not an object',
+                })
+                continue
+
+            current = _text(record.get('source_group'))
+            if current:
+                unchanged += 1
+                continue
+
+            try:
+                source_group, origin = authoritative_page_number(
+                    image_path=image_path,
+                    record=record,
+                    manifest={},
+                )
+            except Exception as error:
+                unresolved.append({
+                    'item_id': iid,
+                    'image_path': image_path,
+                    'status': record.get('status', 'needs_review'),
+                    'reason': str(error),
+                })
+                continue
+
+            changed += 1
+            if record.get('status') == 'approved':
+                approved_changed += 1
+            proposed_rows.append({
+                'item_id': iid,
+                'image_path': image_path,
+                'status': record.get('status', 'needs_review'),
+                'previous_source_group': None,
+                'source_group': source_group,
+                'source_group_origin': origin,
+                'source_group_authority': 'page_number',
+            })
+
+        return {
+            'revision': inventory['revision'],
+            'policy': 'page_number_is_authoritative_source_group',
+            'records_scanned': len(inventory['images']),
+            'unchanged': unchanged,
+            'changed': changed,
+            'approved_changed': approved_changed,
+            'unresolved': unresolved,
+            'ready': changed > 0 and not unresolved,
+            'proposed_rows': proposed_rows,
+        }
+
+    def repair_source_groups_atomic(
+        self,
+        *,
+        expected_revision: Optional[str],
+        request_id: str,
+    ) -> dict[str, Any]:
+        """Apply the GET preflight proposal in one parent-guarded commit."""
+        parent_commit = self._validate_expected_revision(expected_revision)
+        if not request_id or len(request_id) < 8:
+            raise AtomicBatchValidation('A stable request_id is required.')
+
+        preflight = self.source_group_repair_preflight()
+        if preflight['revision'] != parent_commit:
+            raise AtomicBatchConflict(
+                'Repository changed while page-number source-group repair was prepared.'
+            )
+        if not preflight['ready']:
+            raise AtomicBatchValidation(
+                'Page-number source-group repair is not ready. '
+                'Resolve every unresolved or conflicting page number first.'
+            )
+
+        records = self.records()
+        items = records.setdefault('items', {})
+        now = utcnow()
+        changed = 0
+
+        for row in preflight['proposed_rows']:
+            current = items.setdefault(row['item_id'], {})
+            if not isinstance(current, dict):
+                raise AtomicBatchValidation(
+                    f"Invalid stored record for {row['item_id']}"
+                )
+            if _text(current.get('source_group')):
+                raise AtomicBatchConflict(
+                    f"Source group appeared during repair preparation for {row['item_id']}"
+                )
+
+            resolved, origin = authoritative_page_number(
+                image_path=row['image_path'],
+                record=current,
+            )
+            if resolved != row['source_group']:
+                raise AtomicBatchConflict(
+                    f"Page-number evidence changed for {row['item_id']}"
+                )
+
+            current.setdefault('image_path', row['image_path'])
+            current['source_group'] = resolved
+            current['source_group_origin'] = origin
+            current['source_group_authority'] = 'page_number'
+            current['source_group_updated_utc'] = now
+            current['source_group_repair_request_id'] = request_id
+            changed += 1
+
+        records['source_group_repair'] = {
+            'updated_utc': now,
+            'request_id': request_id,
+            'expected_parent': parent_commit,
+            'changed_records': changed,
+            'approved_changed': preflight['approved_changed'],
+            'policy': 'page_number_is_authoritative_source_group',
+        }
+        operation = CommitOperationAdd(
+            path_in_repo=self.records_path,
+            path_or_fileobj=self._records_bytes(records),
+        )
+        commit = self.api.create_commit(
+            repo_id=settings.repo_id,
+            repo_type=settings.repo_type,
+            revision=settings.working_revision,
+            operations=[operation],
+            commit_message=(
+                f'training-library: set page-number source groups for '
+                f'{changed} records [{request_id}]'
+            ),
+            commit_description=json.dumps(
+                {
+                    'request_id': request_id,
+                    'expected_parent': parent_commit,
+                    'policy': 'page_number_is_authoritative_source_group',
+                },
+                sort_keys=True,
+            ),
+            parent_commit=parent_commit,
+        )
+        self.__class__._inventory_revision = None
+        return {
+            'ok': True,
+            'one_commit': True,
+            'commit_oid': commit.oid,
+            'commit_url': getattr(commit, 'commit_url', None),
+            'request_id': request_id,
+            'changed': changed,
+            'approved_changed': preflight['approved_changed'],
+            'operations': 1,
+            'policy': 'page_number_is_authoritative_source_group',
+        }
 
     def save_review_batch_atomic(
         self,
@@ -436,14 +614,14 @@ class HFTrainingStore:
         note: str,
         request_id: str,
     ) -> dict[str, Any]:
-        """Persist a staged review as one parent-guarded Hugging Face commit."""
+        """Persist staged reviews and corrected masks in one HF commit."""
         approve_ids = list(dict.fromkeys(str(value) for value in approve_ids))
         quarantine_ids = list(dict.fromkeys(str(value) for value in quarantine_ids))
         if len(approve_ids) > MAX_BATCH_ITEMS or len(quarantine_ids) > MAX_BATCH_ITEMS:
             raise AtomicBatchValidation('A batch may contain at most 500 approvals or quarantines.')
         if len(corrected_masks) > MAX_CORRECTED_MASKS:
             raise AtomicBatchValidation('A batch may contain at most 100 corrected masks.')
-        if len(set(approve_ids) & set(quarantine_ids)):
+        if set(approve_ids) & set(quarantine_ids):
             raise AtomicBatchValidation('Items cannot be both approved and quarantined.')
         if not approve_ids and not quarantine_ids and not corrected_masks:
             raise AtomicBatchValidation('Batch is empty.')
@@ -455,10 +633,7 @@ class HFTrainingStore:
         if inventory['revision'] != parent_commit:
             raise AtomicBatchConflict('Repository changed while the review batch was prepared.')
 
-        by_id = {
-            item_id(image_path): image_path
-            for image_path in inventory['images']
-        }
+        by_id = {item_id(image_path): image_path for image_path in inventory['images']}
         records = self.records()
         items = records.setdefault('items', {})
         if not isinstance(items, dict):
@@ -506,10 +681,7 @@ class HFTrainingStore:
                 or str(PurePosixPath(image_path).with_name(PurePosixPath(image_path).stem + '_mask.png')).replace('/images/', '/corrected_masks/', 1)
             )
 
-            operations.append(CommitOperationAdd(
-                path_in_repo=mask_path,
-                path_or_fileobj=raw,
-            ))
+            operations.append(CommitOperationAdd(path_in_repo=mask_path, path_or_fileobj=raw))
             record['status'] = 'approved'
             record['mask_path'] = mask_path
             record['reason'] = str(correction.get('reason') or 'Mask corrected')[:200]
