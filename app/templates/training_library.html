@@ -7,7 +7,6 @@
         <link rel="stylesheet" href="/static/style.css">
         <link rel="stylesheet" href="/static/yolo-library/library.css">
         <link rel="stylesheet" href="/static/yolo-library/mask_editor.css">
-
     </head>
     
     <body>
@@ -61,6 +60,54 @@
                     <strong id="count-quarantined">0</strong>
                     <span>quarantined</span>
                 </article>
+            </section>
+            
+            <section class="panel">
+                <div class="panel-heading">
+                    <div class="panel-number">01</div>
+                    <div>
+                        <p class="eyebrow">CURATE</p>
+                        <h2>Review training evidence</h2>
+                        <p>Red shows the authoritative mask over the annotated training image. Quick approve stages decisions locally; Save commits the staged batch.</p>
+                    </div>
+                </div>
+                <div class="library-controls">
+                <input id="library-search" type="search" placeholder="Search path, source group or issue">
+                <select id="library-filter"><option value="all">All statuses</option><option value="needs_review" selected>Needs review</option><option value="approved">Approved</option><option value="quarantined">Quarantined</option><option value="protected">Protected</option></select>
+                <label>Show<select id="library-limit"><option value="50">First 50</option><option value="100">First 100</option><option value="250" selected>First 250</option><option value="500">First 500</option></select></label>
+                <button id="save-staged" class="button button--primary" disabled>Save staged decisions</button>
+                <button id="clear-staged">Clear staged</button><button id="duplicate-scan">Scan exact duplicates</button><button id="library-refresh">Refresh</button>
+                </div>
+                <div class="staging-strip"><strong id="staged-count">0 approvals, 0 quarantines staged</strong><span>Checkbox: first click approves, second click quarantines, third click clears. Nothing is written until Save.</span></div>
+
+                <div id="library-grid" class="library-grid"></div>
+            </section>
+
+            <section class="panel">
+                <div class="panel-heading">
+                    <div class="panel-number">02</div>
+                    <div>
+                        <p class="eyebrow">RETRAIN</p>
+                        <h2>Build a release and train a challenger</h2>
+                        <p>The trainer never promotes or overwrites the incumbent automatically.</p>
+                    </div>
+                </div>
+                <div class="training-form">
+                    <label>Immutable release ID
+                        <input id="release-id" placeholder="release created by the existing dataset builder">
+                    </label>
+                    <label>Epochs
+                        <input id="epochs" type="number" value="100" min="1">
+                    </label>
+                    <label>Image size
+                        <input id="imgsz" type="number" value="1024" min="256">
+                    </label>
+                    <label>Batch
+                        <input id="batch" type="number" value="4" min="1">
+                    </label>
+                    <button id="train" class="button button--primary">Launch challenger</button>
+                    <pre id="training-status"></pre>
+                </div>
             </section>
         </main>
                 
