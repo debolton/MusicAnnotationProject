@@ -18,7 +18,7 @@ from app.commissioning_evidence import write_commissioning_evidence
 
 ROOT = Path(__file__).resolve().parent
 
-APP_VERSION = "5.3.0"
+APP_VERSION = "5.4.0"
 HF_VERSION = f"HF-0{APP_VERSION}"
 
 A5_BUNDLE = ROOT / "frozen" / "a5_v1"

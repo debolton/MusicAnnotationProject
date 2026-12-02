@@ -1,5 +1,5 @@
 ---
-title: Music Annotation HF-05.3 (ALPHA version)
+title: Music Annotation HF-05.4 (ALPHA version)
 emoji: 🎼
 colorFrom: blue
 colorTo: green
@@ -8,11 +8,16 @@ app_port: 7860
 license: mit
 ---
 
+# Music Annotation Removal Tool - HF-05.4 Alpha
+
+Added in hamburger navigation menu and removed existing clumsy/inconsistent navigation buttons.
+Completed adding in YOLO trainer functionality
+
 # Music Annotation Removal Tool - HF-05.3 Alpha
 
-Add in YOLO trainer
+Starting to add in YOLO trainer funcionality
 
-# Music Annotation Removal Tool - HF-05.2 Alpha
+# Music Annotation Removal Tool - HF-05.2
 
 Updates to YOLO review tool.  Accept functionality amended and 'quarantine for later review' functionality added.  Adds an 'amend mask' functionality.
 

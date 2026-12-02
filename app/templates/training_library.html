@@ -7,10 +7,12 @@
         <link rel="stylesheet" href="/static/style.css">
         <link rel="stylesheet" href="/static/yolo-library/library.css">
         <link rel="stylesheet" href="/static/yolo-library/mask_editor.css">
-        <link rel="stylesheet" href="/static/yolo-library/yolo_trainer.css"
+        <link rel="stylesheet" href="/static/yolo-library/yolo_trainer.css">
+        <link rel="stylesheet" href="/static/control-centre/suite-nav.css">
     </head>
     
-    <body>
+    <body data-suite-page="review" data-release-name="Training suite">
+        {% include 'partials/control_centre_nav.html' %}
         <header class="site-header">
             <div class="site-header__inner">
                 <a class="brand" href="/">
@@ -37,11 +39,6 @@
                     </div>
                 </div>
             </section>
-            
-            <nav class="library-tabs">
-                <a href="/">Restoration tool</a>
-                <a class="active" href="/training-library">Training library</a>
-            </nav>
             
             <div id="library-status" class="status-banner">Loading HF training index…</div>
             <section class="library-summary">
@@ -129,6 +126,7 @@
 
         
         <script src="/static/yolo-library/library.js"></script>
-        <script src="/static/yolo-library/yolo_trainer.js"></script>
+        <script src="/static/yolo-library/yolo_trainer.js" defer></script>
+        <script src="/static/control-centre/suite-nav.js" defer></script>
     </body>
 </html>

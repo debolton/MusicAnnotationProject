@@ -1,0 +1,32 @@
+<!-- Include immediately after <body> on every Control Centre page. Set body data-suite-page to one of: ingestion, review, release, evaluation. -->
+<header class="suite-header">
+  <a class="suite-brand" href="/" aria-label="Music Annotation Control Centre home">
+    <span class="suite-brand__name">Music Annotation Control Centre</span>
+  </a>
+  <div class="suite-header__right">
+    <button id="suite-release-menu-button" class="suite-release-button" type="button" aria-expanded="false" aria-controls="suite-menu">
+      <span class="suite-release-button__label">Release</span>
+      <strong id="suite-release-name">Current</strong>
+      <span class="suite-hamburger" aria-hidden="true"><i></i><i></i><i></i></span>
+    </button>
+    <nav id="suite-menu" class="suite-menu" aria-label="Control Centre pages" hidden>
+      <a href="/" data-suite-link="home"><span>↩</span><b>Control Centre</b><small>Main project launcher and tools</small></a>
+      <a href="/dataset-ingestion" data-suite-link="ingestion"><span>01</span><b>Dataset ingestion</b><small>Import authoritative page/mask evidence</small></a>
+      <a href="/training-library" data-suite-link="review"><span>02</span><b>Training library</b><small>Review, correct and approve masks</small></a>
+      <a href="/release-trainer" data-suite-link="release"><span>03</span><b>Releases &amp; training</b><small>Freeze dataset and train challenger</small></a>
+      <a href="/model-evaluation" data-suite-link="evaluation"><span>04</span><b>Model evaluation</b><small>Compare challenger and incumbent</small></a>
+    </nav>
+  </div>
+</header>
+
+<nav class="workflow-steps" aria-label="Training workflow">
+  <a href="/dataset-ingestion" data-workflow-step="ingestion"><span class="workflow-steps__number">1</span><span><b>Ingest</b><small>Page + authoritative mask</small></span></a>
+  <i aria-hidden="true">›</i>
+  <a href="/training-library" data-workflow-step="review"><span class="workflow-steps__number">2</span><span><b>Review</b><small>Tile-level QA</small></span></a>
+  <i aria-hidden="true">›</i>
+  <a href="/release-trainer#dataset-release" data-workflow-step="release"><span class="workflow-steps__number">3</span><span><b>Create dataset</b><small>Immutable release</small></span></a>
+  <i aria-hidden="true">›</i>
+  <a href="/release-trainer#model-training" data-workflow-step="training"><span class="workflow-steps__number">4</span><span><b>Train model</b><small>Challenger checkpoint</small></span></a>
+  <i aria-hidden="true">›</i>
+  <a href="/model-evaluation" data-workflow-step="evaluation"><span class="workflow-steps__number">5</span><span><b>Review model</b><small>Promotion evidence</small></span></a>
+</nav>

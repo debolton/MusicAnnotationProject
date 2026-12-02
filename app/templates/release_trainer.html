@@ -7,9 +7,11 @@
         <link rel="stylesheet" href="/static/style.css">
         <link rel="stylesheet" href="/static/release-trainer/release-trainer.css">
         <link rel="stylesheet" href="/static/release-trainer/training-strategy.css">
+        <link rel="stylesheet" href="/static/control-centre/suite-nav.css">
     </head>
     
-    <body>
+    <body data-suite-page="release" data-release-name="Training suite">
+        {% include 'partials/control_centre_nav.html' %}
         <header class="site-header">
             <div class="site-header__inner">
                 <a class="brand" href="/">Music Annotation Control Centre</a>
@@ -18,10 +20,6 @@
         </header>
         
         <main class="rt-page">
-            <nav class="rt-nav">
-                <a href="/training-library">Training library</a>
-                <a class="active" href="/release-trainer">Releases & training</a>
-            </nav>
             <section class="hero-panel">
                 <div>
                     <p class="eyebrow">YOLO GOVERNANCE</p>
@@ -32,7 +30,7 @@
             </section>
             
             <section class="panel">
-                <div class="panel-heading">
+                <div id="dataset-release" class="panel-heading">
                     <div class="panel-number">01</div>
                     <div>
                         <p class="eyebrow">FREEZE</p>
@@ -61,7 +59,7 @@
                 <pre id="preflight-output" class="rt-output">No preflight run.</pre>
             </section>
             
-            <section class="panel">
+            <section id="model-training" class="panel">
                 <div class="panel-heading">
                     <div class="panel-number">02</div>
                     <div>
@@ -95,6 +93,7 @@
         
         <script src="/static/release-trainer/release-trainer.js" defer></script>
         <script src="/static/release-trainer/training-strategy.js" defer></script>
+        <script src="/static/control-centre/suite-nav.js" defer></script>
 
     </body>
     </html>
