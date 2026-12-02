@@ -12,18 +12,27 @@
     </head>
     
     <body data-suite-page="review" data-release-name="Training suite">
-        {% include 'partials/control_centre_nav.html' %}
-        <header class="site-header">
-            <div class="site-header__inner">
-                <a class="brand" href="/">
-                    <img class="bandsync-logo" src="/static/icons/bandsync-horizontal.svg" alt="Music Library Annotation Restoration">
-                </a>
-                <div class="header-badge">
-                    TRAINING LIBRARY
-                </div>
-            </div>
+
+        <header class="suite-header">
+        <a class="suite-brand" href="/" aria-label="Music Annotation Control Centre home">
+            <span class="suite-brand__name">Music Annotation Control Centre</span>
+        </a>
+        <div class="suite-header__right">
+            <button id="suite-release-menu-button" class="suite-release-button" type="button" aria-expanded="false" aria-controls="suite-menu">
+            <span class="suite-release-button__label">Training</span>
+            <strong id="suite-release-name">Current</strong>
+            <span class="suite-hamburger" aria-hidden="true"><i></i><i></i><i></i></span>
+            </button>
+            <nav id="suite-menu" class="suite-menu" aria-label="Control Centre pages" hidden>
+                <a href="/" data-suite-link="home"><span>↩</span><b>Control Centre</b><small>Main project launcher and tools</small></a>
+                <a href="/dataset-ingestion" data-suite-link="ingestion"><span>01</span><b>Dataset ingestion</b><small>Import authoritative page/mask evidence</small></a>
+                <a href="/training-library" data-suite-link="review"><span>02</span><b>Training library</b><small>Review, correct and approve masks</small></a>
+                <a href="/release-trainer" data-suite-link="release"><span>03</span><b>Releases &amp; training</b><small>Freeze dataset and train challenger</small></a>
+                <a href="/model-evaluation" data-suite-link="evaluation"><span>04</span><b>Model evaluation</b><small>Compare challenger and incumbent</small></a>
+            </nav>
+        </div>
         </header>
-        
+
         <main>
             <section class="hero-panel">
                 <div>
@@ -39,6 +48,8 @@
                     </div>
                 </div>
             </section>
+
+            {% include 'partials/control_centre_nav.html' %}
             
             <div id="library-status" class="status-banner">Loading HF training index…</div>
             <section class="library-summary">

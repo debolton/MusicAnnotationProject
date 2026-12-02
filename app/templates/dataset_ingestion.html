@@ -10,13 +10,28 @@
     </head>
     
     <body data-suite-page="ingestion" data-release-name="Training suite">
-        {% include 'partials/control_centre_nav.html' %}
-        <header class="site-header">
-            <div class="site-header__inner">
-                <a class="brand" href="/">Music Annotation Control Centre</a>
-                <div class="header-badge">DATASET INGESTION</div>
-            </div>
+
+       <header class="suite-header">
+        <a class="suite-brand" href="/" aria-label="Music Annotation Control Centre home">
+            <span class="suite-brand__name">Music Annotation Control Centre</span>
+        </a>
+        <div class="suite-header__right">
+            <button id="suite-release-menu-button" class="suite-release-button" type="button" aria-expanded="false" aria-controls="suite-menu">
+            <span class="suite-release-button__label">Ingestion</span>
+            <strong id="suite-release-name">Current</strong>
+            <span class="suite-hamburger" aria-hidden="true"><i></i><i></i><i></i></span>
+            </button>
+            <nav id="suite-menu" class="suite-menu" aria-label="Control Centre pages" hidden>
+                <a href="/" data-suite-link="home"><span>↩</span><b>Control Centre</b><small>Main project launcher and tools</small></a>
+                <a href="/dataset-ingestion" data-suite-link="ingestion"><span>01</span><b>Dataset ingestion</b><small>Import authoritative page/mask evidence</small></a>
+                <a href="/training-library" data-suite-link="review"><span>02</span><b>Training library</b><small>Review, correct and approve masks</small></a>
+                <a href="/release-trainer" data-suite-link="release"><span>03</span><b>Releases &amp; training</b><small>Freeze dataset and train challenger</small></a>
+                <a href="/model-evaluation" data-suite-link="evaluation"><span>04</span><b>Model evaluation</b><small>Compare challenger and incumbent</small></a>
+            </nav>
+        </div>
         </header>
+
+
         
         <main class="di-page">
             
@@ -28,6 +43,9 @@
                 </div>
                 <button id="scan" class="button button--primary">Scan bucket</button>
             </section>
+
+            {% include 'partials/control_centre_nav.html' %}
+
             <section class="panel">
                 <div id="summary" class="di-summary">No scan run.</div>
                 <div class="di-actions">
