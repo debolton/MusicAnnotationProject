@@ -13,24 +13,120 @@
     
     <body data-suite-page="review" data-release-name="Training suite">
 
-        <header class="suite-header">
-        <a class="suite-brand" href="/" aria-label="Music Annotation Control Centre home">
-            <span class="suite-brand__name">Music Annotation Control Centre</span>
-        </a>
-        <div class="suite-header__right">
-            <button id="suite-release-menu-button" class="suite-release-button" type="button" aria-expanded="false" aria-controls="suite-menu">
-            <span class="suite-release-button__label">Training</span>
-            <strong id="suite-release-name">Current</strong>
-            <span class="suite-hamburger" aria-hidden="true"><i></i><i></i><i></i></span>
-            </button>
-            <nav id="suite-menu" class="suite-menu" aria-label="Control Centre pages" hidden>
-                <a href="/" data-suite-link="home"><span>↩</span><b>Control Centre</b><small>Main project launcher and tools</small></a>
-                <a href="/dataset-ingestion" data-suite-link="ingestion"><span>01</span><b>Dataset ingestion</b><small>Import authoritative page/mask evidence</small></a>
-                <a href="/training-library" data-suite-link="review"><span>02</span><b>Training library</b><small>Review, correct and approve masks</small></a>
-                <a href="/release-trainer" data-suite-link="release"><span>03</span><b>Releases &amp; training</b><small>Freeze dataset and train challenger</small></a>
-                <a href="/model-evaluation" data-suite-link="evaluation"><span>04</span><b>Model evaluation</b><small>Compare challenger and incumbent</small></a>
-            </nav>
-        </div>
+        <header class="site-header">
+            <div class="site-header__inner">
+
+                <a
+                    class="brand"
+                    href="/"
+                    aria-label="Music Annotation Control Centre home"
+                >
+                    <img
+                        class="bandsync-logo"
+                        src="/static/icons/bandsync-horizontal.svg"
+                        alt="Music Library Annotation Restoration"
+                    >
+                </a>
+
+                <div class="suite-header__right">
+
+                    <div class="suite-page-identity">
+                        <span>TRAINING LIBRARY</span>
+                        <small>HF-05.4 ALPHA</small>
+                    </div>
+
+                    <button
+                        id="suite-release-menu-button"
+                        class="suite-menu-button"
+                        type="button"
+                        aria-expanded="false"
+                        aria-controls="suite-menu"
+                        aria-label="Open application menu"
+                    >
+                        <span
+                            class="suite-hamburger"
+                            aria-hidden="true"
+                        >
+                            <i></i>
+                            <i></i>
+                            <i></i>
+                        </span>
+                    </button>
+
+                    <nav
+                        id="suite-menu"
+                        class="suite-menu"
+                        aria-label="Music Annotation Control Centre"
+                        hidden
+                    >
+                        <a
+                            href="/"
+                            data-suite-link="home"
+                        >
+                            <span>00</span>
+
+                            <b>Restoration tool</b>
+
+                            <small>
+                                Process and review annotated music
+                            </small>
+                        </a>
+
+                        <a
+                            href="/dataset-ingestion"
+                            data-suite-link="ingestion"
+                        >
+                            <span>01</span>
+
+                            <b>Dataset ingestion</b>
+
+                            <small>
+                                Import authoritative page/mask evidence
+                            </small>
+                        </a>
+
+                        <a
+                            href="/training-library"
+                            data-suite-link="review"
+                        >
+                            <span>02</span>
+
+                            <b>Training library</b>
+
+                            <small>
+                                Review, correct and approve training masks
+                            </small>
+                        </a>
+
+                        <a
+                            href="/release-trainer"
+                            data-suite-link="release"
+                        >
+                            <span>03</span>
+
+                            <b>Releases &amp; training</b>
+
+                            <small>
+                                Build datasets and train challengers
+                            </small>
+                        </a>
+
+                        <a
+                            href="/model-evaluation"
+                            data-suite-link="evaluation"
+                        >
+                            <span>04</span>
+
+                            <b>Model evaluation</b>
+
+                            <small>
+                                Compare challenger and incumbent
+                            </small>
+                        </a>
+                    </nav>
+
+                </div>
+            </div>
         </header>
 
         <main>
