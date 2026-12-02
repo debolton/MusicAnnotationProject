@@ -19,10 +19,16 @@ def build_release(body:ReleaseBuildRequest):
 @router.get('/capabilities')
 def caps():return capabilities()
 @router.post('/training-runs')
-def train(body:TrainingRequest):
-    try:return launch(body.release_id,body.epochs,body.imgsz,body.batch,body.device,body.patience,body.workers)
-    except ValueError as e:raise HTTPException(422,str(e))
-    except Exception as e:raise HTTPException(409,str(e))
+def train(body: TrainingRequest):
+    try:
+        return launch(body.release_id, body.strategy, body.foundation_checkpoint,
+                      body.architecture_label, body.epochs, body.imgsz, body.batch,
+                      body.device, body.patience, body.workers)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    except Exception as error:
+        raise HTTPException(409, str(error)) from error
+
 @router.get('/training-runs/{run_id}')
 def run_status(run_id:str):
     try:return status(run_id)

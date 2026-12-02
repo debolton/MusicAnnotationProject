@@ -5,6 +5,25 @@ async function loadReleases(){const rows=await read(await fetch(`${api}/releases
 $('preflight').onclick=async()=>{try{out('preflight-output',await read(await fetch(`${api}/preflight?validation_percent=${$('validation').value}`,{cache:'no-store'})))}catch(e){out('preflight-output',e.message)}};
 $('build-release').onclick=async()=>{try{const d=await read(await fetch(`${api}/releases`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({release_id:$('release-id').value,validation_percent:+$('validation').value,seed:+$('seed').value,note:$('release-note').value})}));out('preflight-output',d);await loadReleases()}catch(e){out('preflight-output',e.message)}};
 async function poll(){if(!runId)return;try{const d=await read(await fetch(`${api}/training-runs/${runId}`,{cache:'no-store'}));$('run-state').textContent=d.state;$('run-id').textContent=d.run_id;out('training-log',(d.log_tail||[]).join('\n'));$('training-log').scrollTop=$('training-log').scrollHeight;const active=['queued','running','uploading','cancelling'].includes(d.state);$('cancel-training').disabled=!active;if(!active){clearInterval(timer);timer=null}}catch(e){out('training-log',e.message)}}
-$('start-training').onclick=async()=>{try{const d=await read(await fetch(`${api}/training-runs`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({release_id:$('training-release').value,epochs:+$('epochs').value,imgsz:+$('imgsz').value,batch:+$('batch').value,device:$('device').value,patience:+$('patience').value,workers:+$('workers').value})}));runId=d.run_id;timer=setInterval(poll,3000);await poll()}catch(e){out('training-log',e.message)}};
+$('start-training').onclick = async () => {
+  try {
+    const d = await read(
+      await fetch(`${api}/training-runs`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(trainingPayload())
+      })
+    );
+
+    runId = d.run_id;
+    timer = setInterval(poll, 3000);
+    await poll();
+
+  } catch (e) {
+    out('training-log', e.message);
+  }
+};
 $('cancel-training').onclick=async()=>{if(runId)await read(await fetch(`${api}/training-runs/${runId}/cancel`,{method:'POST'}));};
 (async()=>{try{const c=await read(await fetch(`${api}/capabilities`,{cache:'no-store'}));out('capability',c);await loadReleases()}catch(e){out('capability',e.message)}})();
