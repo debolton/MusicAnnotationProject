@@ -128,9 +128,10 @@
             </div>
         </header>
         
-        {% include 'partials/control_centre_nav.html' %}
+
 
         <main class="rt-page">
+            {% include 'partials/control_centre_nav.html' %}
             <section class="hero-panel">
                 <div>
                     <p class="eyebrow">YOLO GOVERNANCE</p>
@@ -142,7 +143,7 @@
             
             <section class="panel">
                 <div id="dataset-release" class="panel-heading">
-                    <div class="panel-number">01</div>
+                    <div class="panel-number">03</div>
                     <div>
                         <p class="eyebrow">FREEZE</p>
                         <h2>Build dataset release</h2>
@@ -172,7 +173,7 @@
             
             <section id="model-training" class="panel">
                 <div class="panel-heading">
-                    <div class="panel-number">02</div>
+                    <div class="panel-number">04</div>
                     <div>
                         <p class="eyebrow">TRAIN</p>
                         <h2>Train challenger</h2>
@@ -181,9 +182,9 @@
                 
                 <div class="rt-form">
                 <label>Dataset release<select id="training-release"></select></label>
-                <fieldset class="strategy-fieldset"><legend>Training strategy</legend>
-                    <label class="strategy-choice"><input type="radio" name="strategy" value="refresh_incumbent" checked><span><strong>Refresh current incumbent</strong><small>Continue from /frozen/yolo_detector/best.pt</small></span></label>
-                    <label class="strategy-choice"><input type="radio" name="strategy" value="architecture_experiment"><span><strong>Architecture experiment</strong><small>Start from a different pretrained segmentation checkpoint</small></span></label>
+                <fieldset class="strategy-fieldset"><legend><strong>Training strategy</strong></legend>
+                    <label class="strategy-choice"><input type="radio" name="strategy" value="refresh_incumbent" checked><span><strong>Refresh current incumbent</strong><br><small>Continue from /frozen/yolo_detector/best.pt</small></span></label>
+                    <label class="strategy-choice"><input type="radio" name="strategy" value="architecture_experiment"><span><strong>Architecture experiment</strong><br><small>Start from a different pretrained segmentation checkpoint</small></span></label>
                 </fieldset>
                 <label id="foundation-wrap" hidden>Foundation checkpoint<select id="foundation-checkpoint"><option value="yolo11s-seg.pt">YOLO11s segmentation</option><option value="yolo11m-seg.pt">YOLO11m segmentation</option><option value="custom">Custom compatible checkpoint…</option></select></label>
                 <label id="custom-checkpoint-wrap" hidden>Custom checkpoint<input id="custom-checkpoint" placeholder="e.g. a compatible Ultralytics segmentation .pt name"></label>
