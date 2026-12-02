@@ -378,11 +378,14 @@ def home():
 # ---------------------------------------------------------------------------
 
 templates = Jinja2Templates(directory='app/templates')
+
 app.include_router(release_trainer_router)
 
 @app.get('/release-trainer', response_class=HTMLResponse)
 def release_trainer_page(request: Request):
     return templates.TemplateResponse('release_trainer.html', {'request': request})
+
+app.include_router(yolo_library_router)
 
 @app.get("/training-library", response_class=HTMLResponse)
 def training_library_page(request: Request):
