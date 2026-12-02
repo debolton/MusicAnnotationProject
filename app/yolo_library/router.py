@@ -342,10 +342,14 @@ def save_atomic_batch(body: AtomicReviewBatch) -> dict[str, Any]:
 
 @router.get('/source-groups/preflight')
 def source_group_repair_preflight() -> dict[str, Any]:
+    """Read-only API GET preview of the page-number repair."""
     try:
         return store().source_group_repair_preflight()
     except Exception as error:
-        raise HTTPException(status_code=502, detail=f'Source-group preflight failed: {error}') from error
+        raise HTTPException(
+            status_code=502,
+            detail=f'Source-group preflight failed: {error}',
+        ) from error
 
 
 @router.post('/source-groups/repair')
@@ -353,6 +357,7 @@ def repair_source_groups(
     expected_revision: Annotated[str, Query(min_length=8, max_length=100)],
     request_id: Annotated[str, Query(min_length=8, max_length=200)],
 ) -> dict[str, Any]:
+    """Apply the exact GET proposal atomically after revision confirmation."""
     try:
         result = store().repair_source_groups_atomic(
             expected_revision=expected_revision,
@@ -363,10 +368,17 @@ def repair_source_groups(
     except AtomicBatchValidation as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     except Exception as error:
-        raise HTTPException(status_code=502, detail=f'Source-group repair failed: {error}') from error
+        raise HTTPException(
+            status_code=502,
+            detail=f'Source-group repair failed: {error}',
+        ) from error
     if result.get('one_commit') is not True or not result.get('commit_oid'):
-        raise HTTPException(status_code=502, detail='Storage did not confirm one-commit repair semantics.')
+        raise HTTPException(
+            status_code=502,
+            detail='Storage did not confirm one-commit repair semantics.',
+        )
     return result
+
 
 
 @router.post('/duplicates/scan')

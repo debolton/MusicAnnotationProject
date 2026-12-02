@@ -1,65 +1,103 @@
 from __future__ import annotations
 
+import re
 from pathlib import PurePosixPath
+from typing import Any
+
+# The page number is the authoritative source-group identity.
+# Examples accepted: Page036, page_036, page-036, page 036.
+_PAGE_TOKEN = re.compile(r"(?i)(?:^|[^a-z0-9])page[\s_-]*0*(\d+)(?=$|[^a-z0-9])")
 
 
-def _text(value) -> str:
+def _text(value: Any) -> str:
     return str(value or "").strip()
 
 
-def canonical_page_object_id(image_path: str) -> str | None:
-    parts = PurePosixPath(image_path).parts
-    try:
-        i = parts.index("page_objects")
-    except ValueError:
+def canonical_page_number(value: Any) -> str | None:
+    """Return the canonical PageNNN source-group value, or None."""
+    text = _text(value)
+    if not text:
         return None
-    return parts[i + 1] if len(parts) > i + 1 else None
+    match = _PAGE_TOKEN.search(text)
+    if not match:
+        return None
+    number = int(match.group(1))
+    width = max(3, len(match.group(1)))
+    return f"Page{number:0{width}d}"
 
 
-def source_group_for_new_record(*, image_path: str, ingestion_manifest: dict, item: dict | None = None) -> tuple[str, str]:
-    """Resolve source_group while creating a new Training Library record.
+def authoritative_page_number(*, image_path: str, manifest: dict[str, Any] | None = None,
+                              item: dict[str, Any] | None = None,
+                              record: dict[str, Any] | None = None) -> tuple[str, str]:
+    """Resolve source_group from authoritative page-number evidence.
 
-    Priority:
-      1. tile/item explicit source_group
-      2. manifest explicit source_group
-      3. manifest page/sample/source identifier
-      4. canonical page_objects/<sample_id>/ path
-
-    Unknown non-canonical inputs fail closed. Never use 'unclassified' and never
-    invent a different group per tile.
+    Explicit page fields are checked before filenames/paths. Existing source_group
+    values are accepted only when they themselves encode the same page number.
+    The function fails closed if no page number can be recovered or if evidence
+    conflicts.
     """
+    manifest = manifest or {}
     item = item or {}
-    for value, origin in (
-        (item.get("source_group"), "item.source_group"),
-        (ingestion_manifest.get("source_group"), "manifest.source_group"),
-    ):
-        value = _text(value)
-        if value:
-            return value, origin
+    record = record or {}
 
-    for key in ("sample_id", "page_id", "page", "source_id"):
-        value = _text(item.get(key) or ingestion_manifest.get(key))
-        if value:
-            return value, f"manifest_or_item.{key}"
+    candidates: list[tuple[str, str]] = []
 
-    value = canonical_page_object_id(image_path)
-    if value:
-        return value, "canonical_page_object_id"
+    def add(value: Any, origin: str) -> None:
+        page = canonical_page_number(value)
+        if page:
+            candidates.append((page, origin))
 
-    raise RuntimeError(
-        f"Cannot create Training Library record without source_group: {image_path}"
-    )
+    # Explicit page-number metadata is authoritative.
+    for container, name in ((item, "item"), (record, "record"), (manifest, "manifest")):
+        for key in ("page_number", "page", "page_id", "page_name", "sample_id"):
+            add(container.get(key), f"{name}.{key}")
+
+    # Nested metadata used by ingestion manifests.
+    for key in ("source", "metadata", "input"):
+        nested = manifest.get(key)
+        if isinstance(nested, dict):
+            for field in ("page_number", "page", "page_id", "page_name", "sample_id"):
+                add(nested.get(field), f"manifest.{key}.{field}")
+
+    # Existing/explicit source_group is supporting evidence only if page-shaped.
+    add(item.get("source_group"), "item.source_group")
+    add(record.get("source_group"), "record.source_group")
+    add(manifest.get("source_group"), "manifest.source_group")
+
+    # Finally inspect the actual repository path and filename stem.
+    add(image_path, "image_path.page_number")
+    add(PurePosixPath(image_path).stem, "image_filename.page_number")
+
+    if not candidates:
+        raise RuntimeError(
+            f"Cannot derive authoritative page-number source_group for {image_path}"
+        )
+
+    values = {value for value, _ in candidates}
+    if len(values) != 1:
+        evidence = ", ".join(f"{origin}={value}" for value, origin in candidates)
+        raise RuntimeError(
+            f"Conflicting page-number evidence for {image_path}: {evidence}"
+        )
+
+    value = candidates[0][0]
+    origins = [origin for candidate, origin in candidates if candidate == value]
+    return value, origins[0]
 
 
-def populate_new_record(*, record: dict, image_path: str, ingestion_manifest: dict, item: dict | None = None) -> dict:
-    """Call immediately before inserting a new record into records.json."""
-    value, origin = source_group_for_new_record(
+def populate_new_record(*, record: dict[str, Any], image_path: str,
+                        ingestion_manifest: dict[str, Any],
+                        item: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Populate a new record with the authoritative page-number source group."""
+    value, origin = authoritative_page_number(
         image_path=image_path,
-        ingestion_manifest=ingestion_manifest,
+        manifest=ingestion_manifest,
         item=item,
+        record=record,
     )
     result = dict(record)
     result["image_path"] = image_path
     result["source_group"] = value
     result["source_group_origin"] = origin
+    result["source_group_authority"] = "page_number"
     return result
