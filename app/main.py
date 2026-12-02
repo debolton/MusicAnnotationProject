@@ -27,6 +27,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from app.release_trainer.router import router as release_trainer_router
+from app.yolo_library.router import router as yolo_library_router
 
 from . import yolo
 from .a1_operator import A1Operator
