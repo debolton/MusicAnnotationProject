@@ -8,7 +8,7 @@ app_port: 7860
 license: mit
 ---
 
-# Music Annotation Removal Tool - HF-05.2 Alpha
+# Music Annotation Removal Tool - HF-05.3 Alpha
 
 Add in YOLO trainer
 

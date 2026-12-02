@@ -26,7 +26,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from app.yolo_library.router import router as yolo_library_router
+from app.release_trainer.router import router as release_trainer_router
 
 from . import yolo
 from .a1_operator import A1Operator
@@ -374,15 +374,15 @@ def home():
     )
 
 # ---------------------------------------------------------------------------
-# Add in YOLO functionality
+# Add in YOLO trainer functionality
 # ---------------------------------------------------------------------------
 
-templates = Jinja2Templates(directory="app/templates")
-app.include_router(yolo_library_router)
+templates = Jinja2Templates(directory='templates')
+app.include_router(release_trainer_router)
 
-@app.get("/training-library", response_class=HTMLResponse)
-def training_library_page(request: Request):
-    return templates.TemplateResponse("training_library.html", {"request": request})
+@app.get('/release-trainer', response_class=HTMLResponse)
+def release_trainer_page(request: Request):
+    return templates.TemplateResponse('release_trainer.html', {'request': request})
 
 
 # ---------------------------------------------------------------------------

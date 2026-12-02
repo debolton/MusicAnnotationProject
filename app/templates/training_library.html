@@ -62,46 +62,7 @@
                     <span>quarantined</span>
                 </article>
             </section>
-            
-            <section class="panel">
-                <div class="panel-heading">
-                    <div class="panel-number">01</div>
-                    <div>
-                        <p class="eyebrow">CURATE</p>
-                        <h2>Review training evidence</h2>
-                        <p>Red shows the authoritative mask over the annotated training image. Quick approve stages decisions locally; Save commits the staged batch.</p>
-                    </div>
-                </div>
-                <div class="library-controls">
-                <input id="library-search" type="search" placeholder="Search path, source group or issue">
-                <select id="library-filter"><option value="all">All statuses</option><option value="needs_review" selected>Needs review</option><option value="approved">Approved</option><option value="quarantined">Quarantined</option><option value="protected">Protected</option></select>
-                <label>Show<select id="library-limit"><option value="50">First 50</option><option value="100">First 100</option><option value="250" selected>First 250</option><option value="500">First 500</option></select></label>
-                <button id="save-staged" class="button button--primary" disabled>Save staged decisions</button>
-                <button id="clear-staged">Clear staged</button><button id="duplicate-scan">Scan exact duplicates</button><button id="library-refresh">Refresh</button>
-                </div>
-                <div class="staging-strip"><strong id="staged-count">0 approvals, 0 quarantines staged</strong><span>Checkbox: first click approves, second click quarantines, third click clears. Nothing is written until Save.</span></div>
-
-                <div id="library-grid" class="library-grid"></div>
-            </section>
-
-            <section class="yolo-trainer" aria-labelledby="yolo-trainer-heading">
-            <div class="yolo-trainer__heading"><div><p class="eyebrow">CHALLENGER TRAINING</p><h2 id="yolo-trainer-heading">YOLO segmentation trainer</h2><p>Train a challenger from an immutable dataset release. Training never promotes or overwrites the incumbent model.</p></div><span id="trainer-capability" class="trainer-pill">Checking runtime…</span></div>
-            <form id="trainer-form" class="trainer-form">
-                <label>Dataset release ID<input id="trainer-release" required maxlength="100" placeholder="release-2026-12-01"></label>
-                <label>Base model<input id="trainer-model" required value="yolo11n-seg.pt"></label>
-                <label>Epochs<input id="trainer-epochs" type="number" min="1" max="300" value="100" required></label>
-                <label>Image size<input id="trainer-imgsz" type="number" min="128" max="2048" step="32" value="640" required></label>
-                <label>Batch<input id="trainer-batch" type="number" min="1" max="128" value="16" required></label>
-                <label>Device<select id="trainer-device"><option value="auto">Auto</option><option value="0">GPU 0</option><option value="cpu">CPU</option></select></label>
-                <label>Early-stop patience<input id="trainer-patience" type="number" min="0" max="300" value="30"></label>
-                <label>Data workers<input id="trainer-workers" type="number" min="0" max="32" value="4"></label>
-                <div class="trainer-form__actions"><button id="trainer-start" type="submit" class="button button--primary">Start challenger training</button><button id="trainer-cancel" type="button" disabled>Cancel run</button></div>
-            </form>
-            <div class="trainer-status-grid"><div><span>Run</span><strong id="trainer-run">None</strong></div><div><span>State</span><strong id="trainer-state">Idle</strong></div><div><span>Dataset</span><strong id="trainer-dataset">—</strong></div><div><span>Best checkpoint</span><strong id="trainer-best">—</strong></div></div>
-            <p id="trainer-message" role="status"></p><pre id="trainer-log" class="trainer-log" aria-label="Training log">No training run started.</pre>
-            <div id="trainer-artifacts" class="trainer-artifacts"></div>
-            </section>
-       </main>
+        </main>
                 
         <dialog id="review-dialog" class="mask-editor-dialog" aria-labelledby="review-title">
         <div class="mask-editor-layout">

@@ -45,11 +45,69 @@ function updateStageCorrectionButton(busy=false){if($('stage-mask-correction'))$
 function setEditorBusy(busy,text=''){const loading=$('mask-editor-loading');if(loading){loading.hidden=!busy;loading.textContent=text||'Loading image and mask…';}updateStageCorrectionButton(busy);}
 function editorRasterSize(){return editor.image?{width:editor.image.naturalWidth,height:editor.image.naturalHeight}:{width:0,height:0};}
 function ensureEditorCanvas(){const canvas=$('mask-editor-canvas'),stage=$('mask-editor-stage');if(!canvas||!stage)throw new Error('Mask editor markup is missing from the page.');editor.canvas=canvas;editor.ctx=canvas.getContext('2d',{willReadFrequently:true});if(!editor.ctx)throw new Error('This browser could not create the mask-editing canvas.');if(editor.boundCanvas!==canvas)bindCanvasEvents(canvas);if(!editor.resizeObserver){editor.resizeObserver=new ResizeObserver(()=>{if($('review-dialog')?.open&&editor.image)resizeDisplayCanvas();});editor.resizeObserver.observe(stage);}}
-function resizeDisplayCanvas(){const stage=$('mask-editor-stage');if(!stage||!editor.canvas||!editor.ctx)return;const rect=stage.getBoundingClientRect(),ratio=Math.max(1,window.devicePixelRatio||1),cssWidth=Math.max(320,Math.floor(rect.width)),cssHeight=Math.max(260,Math.floor(rect.height));editor.canvas.width=Math.floor(cssWidth*ratio);editor.canvas.height=Math.floor(cssHeight*ratio);editor.canvas.style.width=`${cssWidth}px`;editor.canvas.style.height=`${cssHeight}px`;editor.ctx.setTransform(ratio,0,0,ratio,0,0);drawEditor();}
+function editorStageRect() {
+  const stage = $('mask-editor-stage');
+  if (!stage) throw new Error('Mask editor stage is missing from the page.');
+  const rect = stage.getBoundingClientRect();
+  if (rect.width < 100 || rect.height < 100) {
+    throw new Error(`Mask editor stage did not lay out correctly (${Math.round(rect.width)} x ${Math.round(rect.height)} px).`);
+  }
+  return rect;
+}
 function snapshot(){if(!editor.mask)return;editor.history.push(new Uint8ClampedArray(editor.mask));if(editor.history.length>40)editor.history.shift();editor.future.length=0;updateEditorButtons();}
 function updateEditorButtons(){if($('mask-undo'))$('mask-undo').disabled=!editor.history.length;if($('mask-redo'))$('mask-redo').disabled=!editor.future.length;}
 function updateZoomLabel(){if($('mask-zoom-value'))$('mask-zoom-value').textContent=`${Math.round(editor.zoom*100)}%`;}
-function fitEditor(){const stage=$('mask-editor-stage');if(!stage||!editor.image)return;const rect=stage.getBoundingClientRect();editor.zoom=Math.max(.05,Math.min((rect.width-24)/editor.image.naturalWidth,(rect.height-24)/editor.image.naturalHeight));editor.panX=(rect.width-editor.image.naturalWidth*editor.zoom)/2;editor.panY=(rect.height-editor.image.naturalHeight*editor.zoom)/2;updateZoomLabel();drawEditor();}
+function resizeDisplayCanvas() {
+  if (!editor.canvas || !editor.ctx) return;
+  let rect;
+  try {
+    rect = editorStageRect();
+  } catch (_) {
+    return;
+  }
+  const ratio = Math.max(1, window.devicePixelRatio || 1);
+  const cssWidth = Math.floor(rect.width);
+  const cssHeight = Math.floor(rect.height);
+  editor.canvas.width = Math.floor(cssWidth * ratio);
+  editor.canvas.height = Math.floor(cssHeight * ratio);
+  editor.canvas.style.width = `${cssWidth}px`;
+  editor.canvas.style.height = `${cssHeight}px`;
+  editor.ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  drawEditor();
+}
+
+function fitEditor() {
+  if (!editor.image) return;
+  const rect = editorStageRect();
+  const availableWidth = Math.max(1, rect.width - 24);
+  const availableHeight = Math.max(1, rect.height - 24);
+  editor.zoom = Math.max(
+    0.05,
+    Math.min(
+      availableWidth / editor.image.naturalWidth,
+      availableHeight / editor.image.naturalHeight
+    )
+  );
+  editor.panX = (rect.width - editor.image.naturalWidth * editor.zoom) / 2;
+  editor.panY = (rect.height - editor.image.naturalHeight * editor.zoom) / 2;
+  updateZoomLabel();
+  drawEditor();
+}
+
+function initialiseEditorAfterLayout(item, token, attempt = 0) {
+  const stage = $('mask-editor-stage');
+  const rect = stage?.getBoundingClientRect();
+  if ((!rect || rect.width < 100 || rect.height < 100) && attempt < 10) {
+    requestAnimationFrame(() => initialiseEditorAfterLayout(item, token, attempt + 1));
+    return;
+  }
+  if (!rect || rect.width < 100 || rect.height < 100) {
+    setEditorBusy(false);
+    setEditorError('Mask editor could not be opened because its canvas area has zero size. Reload the page after checking the editor stylesheet.');
+    return;
+  }
+  initialiseEditor(item, token);
+
 function setZoom(next,anchorX,anchorY){if(!editor.image)return;const old=editor.zoom,value=Math.max(.05,Math.min(12,next)),rect=editor.canvas.getBoundingClientRect(),ax=anchorX??rect.width/2,ay=anchorY??rect.height/2;editor.panX=ax-(ax-editor.panX)*(value/old);editor.panY=ay-(ay-editor.panY)*(value/old);editor.zoom=value;updateZoomLabel();drawEditor();}
 function drawEditor(){if(!editor.ctx||!editor.canvas)return;const ratio=Math.max(1,window.devicePixelRatio||1),width=editor.canvas.width/ratio,height=editor.canvas.height/ratio,ctx=editor.ctx;ctx.save();ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,width,height);ctx.fillStyle='#d9dde2';ctx.fillRect(0,0,width,height);if(!editor.image||!editor.mask){ctx.restore();return;}ctx.translate(editor.panX,editor.panY);ctx.scale(editor.zoom,editor.zoom);ctx.drawImage(editor.image,0,0);const {width:w,height:h}=editorRasterSize(),overlay=document.createElement('canvas');overlay.width=w;overlay.height=h;const octx=overlay.getContext('2d'),pixels=octx.createImageData(w,h),alpha=Math.round(editor.opacity*255);for(let i=0;i<editor.mask.length;i++)if(editor.mask[i]){const j=i*4;pixels.data[j]=255;pixels.data[j+3]=alpha;}octx.putImageData(pixels,0,0);ctx.drawImage(overlay,0,0);ctx.restore();}
 function imagePoint(event){const rect=editor.canvas.getBoundingClientRect();return{x:(event.clientX-rect.left-editor.panX)/editor.zoom,y:(event.clientY-rect.top-editor.panY)/editor.zoom};}
@@ -77,7 +135,7 @@ async function initialiseEditor(item,token){
     if(token!==editor.loadToken)return;editor.image=null;editor.mask=null;editor.original=null;drawEditor();setEditorBusy(false);setEditorNotice('');setEditorError(`Mask could not be loaded. Correction is disabled. ${error.message}`);
   }
 }
-async function openReview(id){const item=state.items.find(x=>x.id===id);if(!item)return;active=item;const dialog=$('review-dialog');if(!dialog){msg('Mask editor dialog is missing from the page.');return;}if($('review-title'))$('review-title').textContent=item.image_path;if($('review-reason'))$('review-reason').value=item.issue||'Mask corrected';if($('review-note'))$('review-note').value='';resetEditorControls();editor.maskSource=null;setEditorNotice('');editor.image=null;editor.mask=null;editor.original=null;editor.history=[];editor.future=[];setEditorError('');setEditorBusy(true,'Loading training image and current mask…');dialog.showModal();const token=++editor.loadToken;requestAnimationFrame(()=>requestAnimationFrame(()=>initialiseEditor(item,token)));}
+async function openReview(id){const item=state.items.find(x=>x.id===id);if(!item)return;active=item;const dialog=$('review-dialog');if(!dialog){msg('Mask editor dialog is missing from the page.');return;}if($('review-title'))$('review-title').textContent=item.image_path;if($('review-reason'))$('review-reason').value=item.issue||'Mask corrected';if($('review-note'))$('review-note').value='';resetEditorControls();editor.maskSource=null;setEditorNotice('');editor.image=null;editor.mask=null;editor.original=null;editor.history=[];editor.future=[];setEditorError('');setEditorBusy(true,'Loading training image and current mask…');dialog.showModal();const token=++editor.loadToken;requestAnimationFrame(() => initialiseEditorAfterLayout(item, token));}
 window.openReview=openReview;
 function maskDataUrl(){const {width,height}=editorRasterSize(),c=document.createElement('canvas');c.width=width;c.height=height;const x=c.getContext('2d'),d=x.createImageData(width,height);for(let i=0;i<editor.mask.length;i++){const v=editor.mask[i],j=i*4;d.data[j]=v;d.data[j+1]=v;d.data[j+2]=v;d.data[j+3]=255;}x.putImageData(d,0,0);return c.toDataURL('image/png');}
 function bindEditorControls(){const bindings=[['mask-paint',()=>{editor.tool='paint';}],['mask-erase',()=>{editor.tool='erase';}],['mask-pan',()=>{editor.tool='pan';}],['mask-fit',fitEditor],['mask-zoom-in',()=>setZoom(editor.zoom*1.25)],['mask-zoom-out',()=>setZoom(editor.zoom/1.25)],['mask-undo',()=>{if(editor.history.length){editor.future.push(new Uint8ClampedArray(editor.mask));editor.mask=editor.history.pop();drawEditor();updateEditorButtons();updateStageCorrectionButton(false);}}],['mask-redo',()=>{if(editor.future.length){editor.history.push(new Uint8ClampedArray(editor.mask));editor.mask=editor.future.pop();drawEditor();updateEditorButtons();updateStageCorrectionButton(false);}}],['mask-reset',()=>{if(editor.original){snapshot();editor.mask=new Uint8ClampedArray(editor.original);drawEditor();updateStageCorrectionButton(false);}}]];for(const [id,handler] of bindings)if($(id))$(id).onclick=()=>{handler();for(const key of ['mask-paint','mask-erase','mask-pan'])$(key)?.classList.toggle('is-active',key===id);};if($('mask-brush'))$('mask-brush').oninput=e=>{editor.brush=Number(e.target.value);$('mask-brush-value').textContent=`${editor.brush}px`;};if($('stage-mask-correction'))$('stage-mask-correction').onclick=()=>{if(!active||!editor.mask||!maskHasPixels())return;correctedMasks.set(active.id,{item_id:active.id,mask_png_base64:maskDataUrl(),reason:$('review-reason')?.value||'Mask corrected',note:$('review-note')?.value||'',mask_path:active.mask_path||null});staged.delete(active.id);updateCardState(active.id);updateSummary();$('review-dialog').close();msg('Corrected mask staged locally. It will join the next atomic Save.');};$('review-dialog')?.addEventListener('close',()=>{editor.loadToken++;editor.mode='idle';});}
