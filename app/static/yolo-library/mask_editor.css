@@ -1,14 +1,30 @@
 /* ============================================================
    Training Library mask editor
+   Build: mask-editor-20261202-6
+
+   Layout contract:
+   - The native dialog receives an explicit viewport-sized box.
+   - .mask-editor-layout fills that box.
+   - .mask-editor-dialog__body owns the remaining grid row.
+   - .mask-editor-stage-wrap fills the body.
+   - .mask-editor-stage absolutely fills the wrapper.
    ============================================================ */
+
+
+/* ------------------------------------------------------------
+   Native dialog
+   ------------------------------------------------------------ */
 
 .mask-editor-dialog {
     position: fixed;
 
-    inset: 2vh 1vw;
+    inset: 1.5vh 0.75vw;
 
     width: auto;
     height: auto;
+
+    min-width: 0;
+    min-height: 0;
 
     max-width: none;
     max-height: none;
@@ -16,14 +32,20 @@
     margin: 0;
     padding: 0;
 
-    border: 2px solid #0b2442;
-
-    background: #fff;
-    color: #071a33;
-
     overflow: hidden;
 
+    border: 2px solid #17365d;
+    background: #fff;
+
     box-sizing: border-box;
+}
+
+.mask-editor-dialog:not([open]) {
+    display: none;
+}
+
+.mask-editor-dialog[open] {
+    display: block;
 }
 
 .mask-editor-dialog::backdrop {
@@ -32,15 +54,15 @@
 
 
 /* ------------------------------------------------------------
-   Main layout
+   Main dialog layout
 
-   Rows:
-   1. heading
+   Direct children:
+   1. header
    2. toolbar
    3. hint
    4. notice
    5. error
-   6. editor canvas - receives ALL remaining space
+   6. editor body
    7. footer
    ------------------------------------------------------------ */
 
@@ -51,24 +73,30 @@
 
     display: grid;
 
+    grid-template-columns: minmax(0, 1fr);
+
     grid-template-rows:
         auto
         auto
         auto
         auto
         auto
-        minmax(0, 1fr)
+        minmax(180px, 1fr)
         auto;
 
     gap: 7px;
+
+    width: auto;
+    height: auto;
 
     min-width: 0;
     min-height: 0;
 
     padding: 12px 16px;
 
-    box-sizing: border-box;
     overflow: hidden;
+
+    box-sizing: border-box;
 }
 
 
@@ -88,8 +116,9 @@
 }
 
 .mask-editor-header > div {
-    min-width: 0;
     flex: 1 1 auto;
+
+    min-width: 0;
 }
 
 .mask-editor-header h2 {
@@ -178,7 +207,7 @@
 
 
 /* ------------------------------------------------------------
-   Help / notices
+   Help, notices and errors
    ------------------------------------------------------------ */
 
 .mask-editor-hint {
@@ -222,18 +251,57 @@
 
 
 /* ------------------------------------------------------------
-   Editor
+   Editor height chain
 
-   Important:
-   Do NOT give this a fixed/minimum height.
-   The grid's minmax(0, 1fr) row determines its size.
+   Every link in this chain has a real allocated height:
+   grid row -> body -> wrapper -> stage -> canvas
    ------------------------------------------------------------ */
 
-.mask-editor-stage {
+.mask-editor-dialog__body {
     position: relative;
+
+    display: flex;
+    flex-direction: column;
 
     width: 100%;
     height: 100%;
+
+    min-width: 0;
+    min-height: 180px;
+
+    overflow: hidden;
+
+    box-sizing: border-box;
+}
+
+.mask-editor-stage-wrap {
+    position: relative;
+
+    flex: 1 1 auto;
+
+    width: 100%;
+    height: 100%;
+
+    min-width: 0;
+    min-height: 180px;
+
+    overflow: hidden;
+
+    border-top: 1px solid #cbd5e1;
+    border-bottom: 1px solid #cbd5e1;
+
+    background: #d9dde2;
+
+    box-sizing: border-box;
+}
+
+.mask-editor-stage {
+    position: absolute;
+
+    inset: 0;
+
+    width: auto;
+    height: auto;
 
     min-width: 0;
     min-height: 0;
@@ -257,9 +325,16 @@
     width: 100%;
     height: 100%;
 
+    padding: 0;
+    margin: 0;
+
+    border: 0;
+
     cursor: crosshair;
 
     touch-action: none;
+
+    box-sizing: border-box;
 }
 
 #mask-editor-canvas.is-panning {
@@ -277,10 +352,15 @@
 
     place-items: center;
 
+    padding: 20px;
+
     background: #eef1f4;
     color: #17365d;
 
     font-weight: 700;
+    text-align: center;
+
+    box-sizing: border-box;
 }
 
 
@@ -385,11 +465,10 @@
 
 
 /* ------------------------------------------------------------
-   Medium screens
+   Medium-width screens
    ------------------------------------------------------------ */
 
 @media (max-width: 1050px) {
-
     .mask-editor-toolbar {
         flex-wrap: wrap;
     }
@@ -407,6 +486,20 @@
 
     .mask-editor-layout {
         padding: 9px;
+
+        grid-template-rows:
+            auto
+            auto
+            auto
+            auto
+            auto
+            minmax(160px, 1fr)
+            auto;
+    }
+
+    .mask-editor-dialog__body,
+    .mask-editor-stage-wrap {
+        min-height: 160px;
     }
 
     .mask-editor-footer {
@@ -424,9 +517,26 @@
     }
 }
 
+
 @media (max-width: 600px) {
     .mask-editor-dialog {
         inset: 0.5vh 0.5vw;
+    }
+
+    .mask-editor-layout {
+        grid-template-rows:
+            auto
+            auto
+            auto
+            auto
+            auto
+            minmax(130px, 1fr)
+            auto;
+    }
+
+    .mask-editor-dialog__body,
+    .mask-editor-stage-wrap {
+        min-height: 130px;
     }
 
     .mask-editor-fields {
@@ -435,6 +545,7 @@
 
     .mask-editor-toolbar {
         max-height: 115px;
+
         overflow-y: auto;
     }
 
@@ -447,6 +558,11 @@
     }
 }
 
+
+/* ------------------------------------------------------------
+   Short screens
+   ------------------------------------------------------------ */
+
 @media (max-height: 700px) {
     .mask-editor-dialog {
         inset: 1vh 0.5vw;
@@ -454,12 +570,28 @@
 
     .mask-editor-layout {
         gap: 5px;
+
         padding-top: 8px;
         padding-bottom: 8px;
+
+        grid-template-rows:
+            auto
+            auto
+            auto
+            auto
+            auto
+            minmax(120px, 1fr)
+            auto;
+    }
+
+    .mask-editor-dialog__body,
+    .mask-editor-stage-wrap {
+        min-height: 120px;
     }
 
     .mask-editor-toolbar button {
         min-height: 34px;
+
         padding-top: 5px;
         padding-bottom: 5px;
     }

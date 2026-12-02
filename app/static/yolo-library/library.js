@@ -501,22 +501,39 @@ const EDITOR_DEFAULTS = Object.freeze({
 
 function applyEditorLayoutContract() {
   const dialog = $('review-dialog');
+
   const layout =
     dialog?.querySelector(
       '.mask-editor-layout'
     );
 
-  const stage = $('mask-editor-stage');
+  const body =
+    dialog?.querySelector(
+      '.mask-editor-dialog__body'
+    );
 
-  if (!dialog || !layout || !stage) {
+  const wrapper =
+    dialog?.querySelector(
+      '.mask-editor-stage-wrap'
+    );
+
+  const stage =
+    $('mask-editor-stage');
+
+  if (
+    !dialog ||
+    !layout ||
+    !body ||
+    !wrapper ||
+    !stage
+  ) {
     throw new Error(
       'Mask editor dialog markup is incomplete.'
     );
   }
 
   /*
-   * Give the native dialog an explicit viewport-relative box.
-   * The inset leaves a narrow visible backdrop around it.
+   * Give the native dialog one definite viewport-sized box.
    */
   Object.assign(dialog.style, {
     position: 'fixed',
@@ -532,9 +549,7 @@ function applyEditorLayoutContract() {
   });
 
   /*
-   * Pin the grid to the dialog content box rather than relying
-   * on height:100%, which was resolving to content height in
-   * the failing layout.
+   * Pin the grid to the dialog content box.
    */
   Object.assign(layout.style, {
     position: 'absolute',
@@ -548,12 +563,40 @@ function applyEditorLayoutContract() {
   });
 
   /*
-   * The stage fills the height assigned to the 1fr grid row.
+   * Preserve the complete height chain.
    */
-  Object.assign(stage.style, {
+  Object.assign(body.style, {
     position: 'relative',
+    display: 'flex',
+    flexDirection: 'column',
     width: '100%',
     height: '100%',
+    minWidth: '0',
+    minHeight: '180px',
+    overflow: 'hidden',
+    boxSizing: 'border-box'
+  });
+
+  Object.assign(wrapper.style, {
+    position: 'relative',
+    flex: '1 1 auto',
+    width: '100%',
+    height: '100%',
+    minWidth: '0',
+    minHeight: '180px',
+    overflow: 'hidden',
+    boxSizing: 'border-box'
+  });
+
+  /*
+   * The Stage absolutely fills the wrapper.
+   * Do not change this back to position: relative.
+   */
+  Object.assign(stage.style, {
+    position: 'absolute',
+    inset: '0',
+    width: 'auto',
+    height: 'auto',
     minWidth: '0',
     minHeight: '0',
     overflow: 'hidden',

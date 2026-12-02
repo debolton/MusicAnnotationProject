@@ -1,241 +1,967 @@
 <!doctype html>
 <html lang="en-GB">
-    <head>
-        <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width,initial-scale=1">
-        <title>YOLO Training Library</title>
-        <link rel="stylesheet" href="/static/style.css">
-        <link rel="stylesheet" href="/static/yolo-library/library.css">
-        <link rel="stylesheet" href="/static/yolo-library/mask_editor.css">
-        <link rel="stylesheet" href="/static/yolo-library/yolo_trainer.css">
-        <link rel="stylesheet" href="/static/control-centre/suite-nav.css">
-    </head>
-    
-    <body data-suite-page="review" data-release-name="Training suite">
 
-        <header class="site-header">
-            <div class="site-header__inner">
+<head>
+    <meta charset="utf-8">
 
-                <a
-                    class="brand"
-                    href="/"
-                    aria-label="Music Annotation Control Centre home"
+    <meta
+        name="viewport"
+        content="width=device-width,initial-scale=1"
+    >
+
+    <title>YOLO Training Library</title>
+
+    <link
+        rel="stylesheet"
+        href="/static/style.css"
+    >
+
+    <link
+        rel="stylesheet"
+        href="/static/yolo-library/library.css"
+    >
+
+    <link
+        rel="stylesheet"
+        href="/static/yolo-library/mask_editor.css?v=20261202-5"
+    >
+
+    <link
+        rel="stylesheet"
+        href="/static/yolo-library/yolo_trainer.css"
+    >
+
+    <link
+        rel="stylesheet"
+        href="/static/control-centre/suite-nav.css"
+    >
+</head>
+
+
+<body
+    data-suite-page="review"
+    data-release-name="HF-05.4 ALPHA"
+>
+
+    <!-- ======================================================
+         Shared application header
+         ====================================================== -->
+
+    <header class="site-header">
+        <div class="site-header__inner">
+
+            <a
+                class="brand"
+                href="/"
+                aria-label="Music Annotation Control Centre home"
+            >
+                <img
+                    class="bandsync-logo"
+                    src="/static/icons/bandsync-horizontal.svg"
+                    alt="Music Library Annotation Restoration"
                 >
-                    <img
-                        class="bandsync-logo"
-                        src="/static/icons/bandsync-horizontal.svg"
-                        alt="Music Library Annotation Restoration"
+            </a>
+
+
+            <div class="suite-header__right">
+
+                <div class="suite-page-identity">
+                    <span>TRAINING LIBRARY</span>
+                    <small>HF-05.4 ALPHA</small>
+                </div>
+
+
+                <button
+                    id="suite-release-menu-button"
+                    class="suite-menu-button"
+                    type="button"
+                    aria-expanded="false"
+                    aria-controls="suite-menu"
+                    aria-label="Open application menu"
+                >
+                    <span
+                        class="suite-hamburger"
+                        aria-hidden="true"
                     >
-                </a>
+                        <i></i>
+                        <i></i>
+                        <i></i>
+                    </span>
+                </button>
 
-                <div class="suite-header__right">
 
-                    <div class="suite-page-identity">
-                        <span>TRAINING LIBRARY</span>
-                        <small>HF-05.4 ALPHA</small>
-                    </div>
+                <nav
+                    id="suite-menu"
+                    class="suite-menu"
+                    aria-label="Music Annotation Control Centre"
+                    hidden
+                >
+
+                    <a
+                        href="/"
+                        data-suite-link="home"
+                    >
+                        <span>00</span>
+
+                        <b>Restoration tool</b>
+
+                        <small>
+                            Process and review annotated music
+                        </small>
+                    </a>
+
+
+                    <a
+                        href="/dataset-ingestion"
+                        data-suite-link="ingestion"
+                    >
+                        <span>01</span>
+
+                        <b>Dataset ingestion</b>
+
+                        <small>
+                            Import authoritative page/mask evidence
+                        </small>
+                    </a>
+
+
+                    <a
+                        href="/training-library"
+                        data-suite-link="review"
+                    >
+                        <span>02</span>
+
+                        <b>Training library</b>
+
+                        <small>
+                            Review, correct and approve training masks
+                        </small>
+                    </a>
+
+
+                    <a
+                        href="/release-trainer"
+                        data-suite-link="release"
+                    >
+                        <span>03</span>
+
+                        <b>Releases &amp; training</b>
+
+                        <small>
+                            Build datasets and train challengers
+                        </small>
+                    </a>
+
+
+                    <a
+                        href="/model-evaluation"
+                        data-suite-link="evaluation"
+                    >
+                        <span>04</span>
+
+                        <b>Model evaluation</b>
+
+                        <small>
+                            Compare challenger and incumbent
+                        </small>
+                    </a>
+
+                </nav>
+
+            </div>
+        </div>
+    </header>
+
+
+    <!-- Dataset / model development workflow -->
+
+    {% include 'partials/control_centre_nav.html' %}
+
+
+    <main>
+
+        <!-- ==================================================
+             Hero
+             ================================================== -->
+
+        <section class="hero-panel">
+
+            <div>
+                <p class="eyebrow">
+                    DIGITAL MUSIC LIBRARY
+                </p>
+
+                <h1>
+                    YOLO Training Library
+                </h1>
+
+                <p class="intro">
+                    Review authoritative image and mask evidence,
+                    quarantine errors, check duplicates and prepare
+                    reviewed evidence for the next immutable dataset
+                    release.
+                </p>
+            </div>
+
+
+            <div class="hero-note">
+
+                <span
+                    class="hero-note__icon"
+                    aria-hidden="true"
+                >
+                    ♪
+                </span>
+
+                <div>
+                    <strong>
+                        Fail-closed training evidence
+                    </strong>
+
+                    <span>
+                        Protected holdouts stay outside training.
+                        Published releases are not edited.
+                    </span>
+                </div>
+
+            </div>
+
+        </section>
+
+
+        <!-- ==================================================
+             Status
+             ================================================== -->
+
+        <div
+            id="library-status"
+            class="status-banner"
+            role="status"
+            aria-live="polite"
+        >
+            Loading HF training index…
+        </div>
+
+
+        <!-- ==================================================
+             Summary
+             ================================================== -->
+
+        <section class="library-summary">
+
+            <article>
+                <strong id="count-all">0</strong>
+                <span>items</span>
+            </article>
+
+            <article>
+                <strong id="count-review">0</strong>
+                <span>need review</span>
+            </article>
+
+            <article>
+                <strong id="count-approved">0</strong>
+                <span>approved</span>
+            </article>
+
+            <article>
+                <strong id="count-quarantined">0</strong>
+                <span>quarantined</span>
+            </article>
+
+        </section>
+
+
+        <!-- ==================================================
+             Review library
+             ================================================== -->
+
+        <section class="panel">
+
+            <div class="panel-heading">
+
+                <div class="panel-number">
+                    01
+                </div>
+
+                <div>
+                    <p class="eyebrow">
+                        CURATE
+                    </p>
+
+                    <h2>
+                        Review training evidence
+                    </h2>
+
+                    <p>
+                        Red shows the authoritative mask over the
+                        annotated training image. Quick approve stages
+                        decisions locally; Save commits the staged
+                        batch.
+                    </p>
+                </div>
+
+            </div>
+
+
+            <div class="library-controls">
+
+                <input
+                    id="library-search"
+                    type="search"
+                    placeholder="Search path, source group or issue"
+                >
+
+
+                <select
+                    id="library-filter"
+                    aria-label="Review status"
+                >
+                    <option value="all">
+                        All statuses
+                    </option>
+
+                    <option
+                        value="needs_review"
+                        selected
+                    >
+                        Needs review
+                    </option>
+
+                    <option value="approved">
+                        Approved
+                    </option>
+
+                    <option value="quarantined">
+                        Quarantined
+                    </option>
+
+                    <option value="protected">
+                        Protected
+                    </option>
+                </select>
+
+
+                <label>
+                    Show
+
+                    <select id="library-limit">
+                        <option value="50">
+                            First 50
+                        </option>
+
+                        <option value="100">
+                            First 100
+                        </option>
+
+                        <option
+                            value="250"
+                            selected
+                        >
+                            First 250
+                        </option>
+
+                        <option value="500">
+                            First 500
+                        </option>
+                    </select>
+                </label>
+
+
+                <button
+                    id="save-staged"
+                    type="button"
+                    class="button button--primary"
+                    disabled
+                >
+                    Save staged decisions
+                </button>
+
+
+                <button
+                    id="clear-staged"
+                    type="button"
+                >
+                    Clear staged
+                </button>
+
+
+                <button
+                    id="duplicate-scan"
+                    type="button"
+                >
+                    Scan exact duplicates
+                </button>
+
+
+                <button
+                    id="library-refresh"
+                    type="button"
+                >
+                    Refresh
+                </button>
+
+            </div>
+
+
+            <div class="staging-strip">
+
+                <strong id="staged-count">
+                    0 approvals, 0 quarantines staged
+                </strong>
+
+                <span>
+                    Checkbox: first click approves, second click
+                    quarantines, third click clears. Nothing is
+                    written until Save.
+                </span>
+
+            </div>
+
+
+            <div
+                id="library-grid"
+                class="library-grid"
+            ></div>
+
+        </section>
+
+
+        <!-- ==================================================
+             Challenger trainer
+
+             Kept for compatibility with the current page.
+             The dedicated Releases & Training page should remain
+             the normal controlled route for formal challenger runs.
+             ================================================== -->
+
+        <section
+            class="yolo-trainer"
+            aria-labelledby="yolo-trainer-heading"
+        >
+
+            <div class="yolo-trainer__heading">
+
+                <div>
+                    <p class="eyebrow">
+                        CHALLENGER TRAINING
+                    </p>
+
+                    <h2 id="yolo-trainer-heading">
+                        YOLO segmentation trainer
+                    </h2>
+
+                    <p>
+                        Train a challenger from an immutable dataset
+                        release. Training never promotes or overwrites
+                        the incumbent model.
+                    </p>
+                </div>
+
+                <span
+                    id="trainer-capability"
+                    class="trainer-pill"
+                >
+                    Checking runtime…
+                </span>
+
+            </div>
+
+
+            <form
+                id="trainer-form"
+                class="trainer-form"
+            >
+
+                <label>
+                    Dataset release ID
+
+                    <input
+                        id="trainer-release"
+                        required
+                        maxlength="100"
+                        placeholder="release-2026-12-01"
+                    >
+                </label>
+
+
+                <label>
+                    Base model
+
+                    <input
+                        id="trainer-model"
+                        required
+                        value="yolo11s-seg.pt"
+                    >
+                </label>
+
+
+                <label>
+                    Epochs
+
+                    <input
+                        id="trainer-epochs"
+                        type="number"
+                        min="1"
+                        max="300"
+                        value="200"
+                        required
+                    >
+                </label>
+
+
+                <label>
+                    Image size
+
+                    <input
+                        id="trainer-imgsz"
+                        type="number"
+                        min="128"
+                        max="2048"
+                        step="32"
+                        value="640"
+                        required
+                    >
+                </label>
+
+
+                <label>
+                    Batch
+
+                    <input
+                        id="trainer-batch"
+                        type="number"
+                        min="1"
+                        max="128"
+                        value="8"
+                        required
+                    >
+                </label>
+
+
+                <label>
+                    Device
+
+                    <select id="trainer-device">
+                        <option value="auto">
+                            Auto
+                        </option>
+
+                        <option value="0">
+                            GPU 0
+                        </option>
+
+                        <option value="cpu">
+                            CPU
+                        </option>
+                    </select>
+                </label>
+
+
+                <label>
+                    Early-stop patience
+
+                    <input
+                        id="trainer-patience"
+                        type="number"
+                        min="0"
+                        max="300"
+                        value="30"
+                    >
+                </label>
+
+
+                <label>
+                    Data workers
+
+                    <input
+                        id="trainer-workers"
+                        type="number"
+                        min="0"
+                        max="32"
+                        value="4"
+                    >
+                </label>
+
+
+                <div class="trainer-form__actions">
 
                     <button
-                        id="suite-release-menu-button"
-                        class="suite-menu-button"
-                        type="button"
-                        aria-expanded="false"
-                        aria-controls="suite-menu"
-                        aria-label="Open application menu"
+                        id="trainer-start"
+                        type="submit"
+                        class="button button--primary"
                     >
-                        <span
-                            class="suite-hamburger"
-                            aria-hidden="true"
-                        >
-                            <i></i>
-                            <i></i>
-                            <i></i>
-                        </span>
+                        Start challenger training
                     </button>
 
-                    <nav
-                        id="suite-menu"
-                        class="suite-menu"
-                        aria-label="Music Annotation Control Centre"
-                        hidden
+                    <button
+                        id="trainer-cancel"
+                        type="button"
+                        disabled
                     >
-                        <a
-                            href="/"
-                            data-suite-link="home"
-                        >
-                            <span>00</span>
-
-                            <b>Restoration tool</b>
-
-                            <small>
-                                Process and review annotated music
-                            </small>
-                        </a>
-
-                        <a
-                            href="/dataset-ingestion"
-                            data-suite-link="ingestion"
-                        >
-                            <span>01</span>
-
-                            <b>Dataset ingestion</b>
-
-                            <small>
-                                Import authoritative page/mask evidence
-                            </small>
-                        </a>
-
-                        <a
-                            href="/training-library"
-                            data-suite-link="review"
-                        >
-                            <span>02</span>
-
-                            <b>Training library</b>
-
-                            <small>
-                                Review, correct and approve training masks
-                            </small>
-                        </a>
-
-                        <a
-                            href="/release-trainer"
-                            data-suite-link="release"
-                        >
-                            <span>03</span>
-
-                            <b>Releases &amp; training</b>
-
-                            <small>
-                                Build datasets and train challengers
-                            </small>
-                        </a>
-
-                        <a
-                            href="/model-evaluation"
-                            data-suite-link="evaluation"
-                        >
-                            <span>04</span>
-
-                            <b>Model evaluation</b>
-
-                            <small>
-                                Compare challenger and incumbent
-                            </small>
-                        </a>
-                    </nav>
+                        Cancel run
+                    </button>
 
                 </div>
-            </div>
-        </header>
 
-        <main>
-            {% include 'partials/control_centre_nav.html' %}
-            
-            <section class="hero-panel">
-                <div>
-                    <p class="eyebrow">DIGITAL MUSIC LIBRARY</p>
-                    <h1>YOLO Training Library</h1>
-                    <p class="intro">Review authoritative image and mask evidence, quarantine errors, check duplicates and launch a challenger training run.</p>
-                </div>
-                <div class="hero-note">
-                    <span class="hero-note__icon">♪</span>
-                    <div>
-                        <strong>Fail-closed training</strong>
-                        <span>Protected holdouts stay outside training. Published releases are not edited.</span>
-                    </div>
-                </div>
-            </section>
-
-
-            
-            <div id="library-status" class="status-banner">Loading HF training index…</div>
-            <section class="library-summary">
-                <article>
-                    <strong id="count-all">0</strong>
-                    <span>items</span>
-                </article>
-                <article>
-                    <strong id="count-review">0</strong>
-                    <span>need review</span>
-                </article>
-                <article>
-                    <strong id="count-approved">0</strong>
-                    <span>approved</span>
-                </article>
-                <article>
-                    <strong id="count-quarantined">0</strong>
-                    <span>quarantined</span>
-                </article>
-            </section>
-            
-            <section class="panel">
-                <div class="panel-heading">
-                    <div class="panel-number">01</div>
-                    <div>
-                        <p class="eyebrow">CURATE</p>
-                        <h2>Review training evidence</h2>
-                        <p>Red shows the authoritative mask over the annotated training image. Quick approve stages decisions locally; Save commits the staged batch.</p>
-                    </div>
-                </div>
-                <div class="library-controls">
-                <input id="library-search" type="search" placeholder="Search path, source group or issue">
-                <select id="library-filter"><option value="all">All statuses</option><option value="needs_review" selected>Needs review</option><option value="approved">Approved</option><option value="quarantined">Quarantined</option><option value="protected">Protected</option></select>
-                <label>Show<select id="library-limit"><option value="50">First 50</option><option value="100">First 100</option><option value="250" selected>First 250</option><option value="500">First 500</option></select></label>
-                <button id="save-staged" class="button button--primary" disabled>Save staged decisions</button>
-                <button id="clear-staged">Clear staged</button><button id="duplicate-scan">Scan exact duplicates</button><button id="library-refresh">Refresh</button>
-                </div>
-                <div class="staging-strip"><strong id="staged-count">0 approvals, 0 quarantines staged</strong><span>Checkbox: first click approves, second click quarantines, third click clears. Nothing is written until Save.</span></div>
-
-                <div id="library-grid" class="library-grid"></div>
-            </section>
-
-            <section class="yolo-trainer" aria-labelledby="yolo-trainer-heading">
-            <div class="yolo-trainer__heading"><div><p class="eyebrow">CHALLENGER TRAINING</p><h2 id="yolo-trainer-heading">YOLO segmentation trainer</h2><p>Train a challenger from an immutable dataset release. Training never promotes or overwrites the incumbent model.</p></div><span id="trainer-capability" class="trainer-pill">Checking runtime…</span></div>
-            <form id="trainer-form" class="trainer-form">
-                <label>Dataset release ID<input id="trainer-release" required maxlength="100" placeholder="release-2026-12-01"></label>
-                <label>Base model<input id="trainer-model" required value="yolo11n-seg.pt"></label>
-                <label>Epochs<input id="trainer-epochs" type="number" min="1" max="300" value="100" required></label>
-                <label>Image size<input id="trainer-imgsz" type="number" min="128" max="2048" step="32" value="640" required></label>
-                <label>Batch<input id="trainer-batch" type="number" min="1" max="128" value="16" required></label>
-                <label>Device<select id="trainer-device"><option value="auto">Auto</option><option value="0">GPU 0</option><option value="cpu">CPU</option></select></label>
-                <label>Early-stop patience<input id="trainer-patience" type="number" min="0" max="300" value="30"></label>
-                <label>Data workers<input id="trainer-workers" type="number" min="0" max="32" value="4"></label>
-                <div class="trainer-form__actions"><button id="trainer-start" type="submit" class="button button--primary">Start challenger training</button><button id="trainer-cancel" type="button" disabled>Cancel run</button></div>
             </form>
-            <div class="trainer-status-grid"><div><span>Run</span><strong id="trainer-run">None</strong></div><div><span>State</span><strong id="trainer-state">Idle</strong></div><div><span>Dataset</span><strong id="trainer-dataset">—</strong></div><div><span>Best checkpoint</span><strong id="trainer-best">—</strong></div></div>
-            <p id="trainer-message" role="status"></p><pre id="trainer-log" class="trainer-log" aria-label="Training log">No training run started.</pre>
-            <div id="trainer-artifacts" class="trainer-artifacts"></div>
-            </section>
-       </main>
-                
-        <dialog id="review-dialog" class="mask-editor-dialog" aria-labelledby="review-title">
-        <div class="mask-editor-layout">
-            <header class="mask-editor-header"><div><p class="mask-editor-kicker">Correct training mask</p><h2 id="review-title">Review / correct</h2></div><button type="button" onclick="document.getElementById('review-dialog').close()">Close</button></header>
-            <div class="mask-editor-toolbar" role="toolbar" aria-label="Mask editing controls">
-            <button id="mask-paint" type="button" class="is-active">Paint</button><button id="mask-erase" type="button">Erase</button><button id="mask-pan" type="button">Pan</button>
-            <label class="mask-editor-brush">Brush <input id="mask-brush" type="range" min="2" max="80" value="18"><output id="mask-brush-value">18px</output></label>
-            <span class="mask-editor-toolbar-spacer"></span>
-            <button id="mask-undo" type="button" disabled>Undo</button><button id="mask-redo" type="button" disabled>Redo</button><button id="mask-reset" type="button">Reset</button>
-            <button id="mask-zoom-out" type="button" aria-label="Zoom out">−</button><output id="mask-zoom-value">100%</output><button id="mask-zoom-in" type="button" aria-label="Zoom in">+</button><button id="mask-fit" type="button">Fit</button>
-            </div>
-            <p class="mask-editor-hint">Paint adds mask; Erase removes it. Pan with Pan, Shift-drag, right-drag or middle-drag. Mouse wheel zooms around the pointer.</p>
-            <div id="mask-editor-notice" class="mask-editor-notice" role="status" hidden></div>
-            <div id="mask-editor-error" class="mask-editor-error" role="alert" hidden></div>
-            <div id="mask-editor-stage" class="mask-editor-stage"><div id="mask-editor-loading" class="mask-editor-loading">Loading image and mask…</div><canvas id="mask-editor-canvas"></canvas></div>
-            <footer class="mask-editor-footer">
-            <div class="mask-editor-fields">
-                <label for="review-reason">Correction reason</label><input id="review-reason" type="text" maxlength="300">
-                <label for="review-note">Audit note</label><textarea id="review-note" rows="2" maxlength="2000"></textarea>
-            </div>
-            <div class="mask-editor-actions"><button type="button" onclick="document.getElementById('review-dialog').close()">Cancel</button><button id="stage-mask-correction" type="button" class="button button--primary" disabled>Stage corrected mask</button></div>
-            </footer>
-        </div>
-        </dialog>
 
-        
-        <script src="/static/yolo-library/library.js"></script>
-        <script src="/static/yolo-library/yolo_trainer.js" defer></script>
-        <script src="/static/control-centre/suite-nav.js" defer></script>
-    </body>
+
+            <div class="trainer-status-grid">
+
+                <div>
+                    <span>Run</span>
+                    <strong id="trainer-run">None</strong>
+                </div>
+
+                <div>
+                    <span>State</span>
+                    <strong id="trainer-state">Idle</strong>
+                </div>
+
+                <div>
+                    <span>Dataset</span>
+                    <strong id="trainer-dataset">—</strong>
+                </div>
+
+                <div>
+                    <span>Best checkpoint</span>
+                    <strong id="trainer-best">—</strong>
+                </div>
+
+            </div>
+
+
+            <p
+                id="trainer-message"
+                role="status"
+            ></p>
+
+
+            <pre
+                id="trainer-log"
+                class="trainer-log"
+                aria-label="Training log"
+            >No training run started.</pre>
+
+
+            <div
+                id="trainer-artifacts"
+                class="trainer-artifacts"
+            ></div>
+
+        </section>
+
+    </main>
+
+
+    <!-- ======================================================
+         Training mask editor
+
+         IMPORTANT:
+         The editor stage now lives inside a dedicated flex-height
+         wrapper. The wrapper receives the remaining dialog space;
+         the stage fills that wrapper.
+
+         Do not remove mask-editor-stage-wrap.
+         ====================================================== -->
+
+    <dialog
+        id="review-dialog"
+        class="mask-editor-dialog"
+        aria-labelledby="review-title"
+    >
+
+        <div class="mask-editor-layout">
+
+            <!-- Header -->
+
+            <header class="mask-editor-header">
+
+                <div>
+                    <p class="mask-editor-kicker">
+                        Correct training mask
+                    </p>
+
+                    <h2 id="review-title">
+                        Review / correct
+                    </h2>
+                </div>
+
+
+                <button
+                    type="button"
+                    onclick="document.getElementById('review-dialog').close()"
+                >
+                    Close
+                </button>
+
+            </header>
+
+
+            <!-- Editing controls -->
+
+            <div
+                class="mask-editor-toolbar"
+                role="toolbar"
+                aria-label="Mask editing controls"
+            >
+
+                <button
+                    id="mask-paint"
+                    type="button"
+                    class="is-active"
+                >
+                    Paint
+                </button>
+
+
+                <button
+                    id="mask-erase"
+                    type="button"
+                >
+                    Erase
+                </button>
+
+
+                <button
+                    id="mask-pan"
+                    type="button"
+                >
+                    Pan
+                </button>
+
+
+                <label class="mask-editor-brush">
+
+                    Brush
+
+                    <input
+                        id="mask-brush"
+                        type="range"
+                        min="2"
+                        max="80"
+                        value="18"
+                    >
+
+                    <output id="mask-brush-value">
+                        18px
+                    </output>
+
+                </label>
+
+
+                <span
+                    class="mask-editor-toolbar-spacer"
+                    aria-hidden="true"
+                ></span>
+
+
+                <button
+                    id="mask-undo"
+                    type="button"
+                    disabled
+                >
+                    Undo
+                </button>
+
+
+                <button
+                    id="mask-redo"
+                    type="button"
+                    disabled
+                >
+                    Redo
+                </button>
+
+
+                <button
+                    id="mask-reset"
+                    type="button"
+                >
+                    Reset
+                </button>
+
+
+                <button
+                    id="mask-zoom-out"
+                    type="button"
+                    aria-label="Zoom out"
+                >
+                    −
+                </button>
+
+
+                <output
+                    id="mask-zoom-value"
+                    aria-live="polite"
+                >
+                    100%
+                </output>
+
+
+                <button
+                    id="mask-zoom-in"
+                    type="button"
+                    aria-label="Zoom in"
+                >
+                    +
+                </button>
+
+
+                <button
+                    id="mask-fit"
+                    type="button"
+                >
+                    Fit
+                </button>
+
+            </div>
+
+
+            <!-- Instructions -->
+
+            <p class="mask-editor-hint">
+                Paint adds mask; Erase removes it. Pan with Pan,
+                Shift-drag, right-drag or middle-drag. Mouse wheel
+                zooms around the pointer.
+            </p>
+
+
+            <!-- Status / error rows -->
+
+            <div
+                id="mask-editor-notice"
+                class="mask-editor-notice"
+                role="status"
+                aria-live="polite"
+                hidden
+            ></div>
+
+
+            <div
+                id="mask-editor-error"
+                class="mask-editor-error"
+                role="alert"
+                hidden
+            ></div>
+
+
+            <!--
+                CRITICAL STRUCTURE
+
+                This wrapper owns the available editor height.
+                The stage must not itself be responsible for
+                creating the remaining-height row.
+            -->
+
+            <div class="mask-editor-dialog__body">
+
+                <div class="mask-editor-stage-wrap">
+
+                    <div
+                        id="mask-editor-stage"
+                        class="mask-editor-stage"
+                    >
+
+                        <div
+                            id="mask-editor-loading"
+                            class="mask-editor-loading"
+                            role="status"
+                            aria-live="polite"
+                        >
+                            Loading image and mask…
+                        </div>
+
+
+                        <canvas
+                            id="mask-editor-canvas"
+                            aria-label="Editable training mask"
+                        ></canvas>
+
+                    </div>
+
+                </div>
+
+            </div>
+
+
+            <!-- Audit / staging footer -->
+
+            <footer class="mask-editor-footer">
+
+                <div class="mask-editor-fields">
+
+                    <label for="review-reason">
+                        Correction reason
+                    </label>
+
+                    <input
+                        id="review-reason"
+                        type="text"
+                        maxlength="300"
+                    >
+
+
+                    <label for="review-note">
+                        Audit note
+                    </label>
+
+                    <textarea
+                        id="review-note"
+                        rows="2"
+                        maxlength="2000"
+                    ></textarea>
+
+                </div>
+
+
+                <div class="mask-editor-actions">
+
+                    <button
+                        type="button"
+                        onclick="document.getElementById('review-dialog').close()"
+                    >
+                        Cancel
+                    </button>
+
+
+                    <button
+                        id="stage-mask-correction"
+                        type="button"
+                        class="button button--primary"
+                        disabled
+                    >
+                        Stage corrected mask
+                    </button>
+
+                </div>
+
+            </footer>
+
+        </div>
+
+    </dialog>
+
+
+    <!-- ======================================================
+         Scripts
+
+         Version query on library.js and mask_editor.css prevents
+         an old cached mask-editor pair being mixed with this HTML.
+         ====================================================== -->
+
+    <script src="/static/yolo-library/library.js?v=20261202-5"></script>
+
+    <script
+        src="/static/yolo-library/yolo_trainer.js"
+        defer
+    ></script>
+
+    <script
+        src="/static/control-centre/suite-nav.js"
+        defer
+    ></script>
+
+</body>
 </html>
