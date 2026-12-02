@@ -15,7 +15,8 @@ const cardNodes = new Map();
 
 window.correctedMasks = correctedMasks;
 
-const $ = id => document.getElementById(id);
+const $ = id =>
+  document.getElementById(id);
 
 
 /* ============================================================
@@ -179,6 +180,11 @@ function cardMarkup(item) {
     )
     : '';
 
+  const imageFallback =
+    fileUrl(item.image_path)
+      .replaceAll('&', '&amp;')
+      .replaceAll("'", '&#39;');
+
   return `
     <article
       class="training-card"
@@ -187,12 +193,9 @@ function cardMarkup(item) {
       <div class="training-card__imagewrap">
         <img
           loading="lazy"
-          src="${overlayUrl(item)}"
+          src="${esc(overlayUrl(item))}"
           alt="${esc(item.image_path)}"
-          onerror="
-            this.onerror = null;
-            this.src = '${fileUrl(item.image_path)}';
-          "
+          data-fallback-src="${esc(fileUrl(item.image_path))}"
         >
 
         <button
@@ -200,11 +203,7 @@ function cardMarkup(item) {
           type="button"
           data-action="cycle"
           ${item.protected ? 'disabled' : ''}
-          title="
-            Click once: approve.
-            Click twice: quarantine.
-            Click three times: clear.
-          "
+          title="Click once: approve. Click twice: quarantine. Click three times: clear."
         ></button>
       </div>
 
@@ -264,6 +263,30 @@ function renderGrid() {
       );
     });
 
+  grid
+    .querySelectorAll(
+      '.training-card__imagewrap img'
+    )
+    .forEach(image => {
+      image.addEventListener(
+        'error',
+        () => {
+          const fallback =
+            image.dataset.fallbackSrc;
+
+          if (
+            fallback &&
+            image.src !== fallback
+          ) {
+            image.src = fallback;
+          }
+        },
+        {
+          once: true
+        }
+      );
+    });
+
   grid.onclick = event => {
     const button =
       event.target.closest(
@@ -285,6 +308,7 @@ function renderGrid() {
 
     if (button.dataset.action === 'cycle') {
       cycle(id);
+      return;
     }
 
     if (button.dataset.action === 'review') {
@@ -305,6 +329,7 @@ function cycle(id) {
       'Protected regression/independent evidence ' +
       'cannot be batch-disposed.'
     );
+
     return;
   }
 
@@ -453,6 +478,7 @@ function updateSummary() {
 const editor = {
   canvas: null,
   ctx: null,
+
   image: null,
   mask: null,
   original: null,
@@ -474,8 +500,12 @@ const editor = {
   lastPoint: null,
 
   boundCanvas: null,
+  observedStage: null,
   resizeObserver: null,
   resizeTimer: null,
+
+  displayWidth: 0,
+  displayHeight: 0,
 
   loadToken: 0
 };
@@ -491,12 +521,20 @@ const EDITOR_DEFAULTS = Object.freeze({
 });
 
 
-/* ============================================================
-   Native dialog geometry
+const EDITOR_LAYOUT_MINIMUM = Object.freeze({
+  width: 300,
+  height: 180
+});
 
-   This deliberately establishes a concrete dialog content box.
-   It avoids relying on percentage-height inheritance inside the
-   native <dialog> implementation.
+
+/* ============================================================
+   Layout ownership
+
+   CSS is the sole owner of dialog and stage geometry.
+
+   Older builds wrote inline geometry onto the dialog, layout,
+   body, wrapper and stage. Those inline declarations overrode
+   later CSS fixes, so they are removed before each measurement.
    ============================================================ */
 
 function applyEditorLayoutContract() {
@@ -533,75 +571,56 @@ function applyEditorLayoutContract() {
   }
 
   /*
-   * Give the native dialog one definite viewport-sized box.
+   * Remove only geometry declarations previously written by
+   * JavaScript. Do not remove unrelated inline properties such
+   * as the hidden state, which is represented by an attribute.
    */
-  Object.assign(dialog.style, {
-    position: 'fixed',
-    inset: '1.5vh 0.75vw',
-    width: 'auto',
-    height: 'auto',
-    maxWidth: 'none',
-    maxHeight: 'none',
-    margin: '0',
-    padding: '0',
-    overflow: 'hidden',
-    boxSizing: 'border-box'
-  });
+  const geometryProperties = [
+    'position',
+    'inset',
+    'top',
+    'right',
+    'bottom',
+    'left',
+    'display',
+    'flex',
+    'flex-direction',
+    'width',
+    'height',
+    'min-width',
+    'min-height',
+    'max-width',
+    'max-height',
+    'margin',
+    'padding',
+    'overflow',
+    'box-sizing'
+  ];
 
-  /*
-   * Pin the grid to the dialog content box.
-   */
-  Object.assign(layout.style, {
-    position: 'absolute',
-    inset: '0',
-    width: 'auto',
-    height: 'auto',
-    minWidth: '0',
-    minHeight: '0',
-    overflow: 'hidden',
-    boxSizing: 'border-box'
-  });
+  for (
+    const element of [
+      dialog,
+      layout,
+      body,
+      wrapper,
+      stage
+    ]
+  ) {
+    for (
+      const property
+      of geometryProperties
+    ) {
+      element.style.removeProperty(
+        property
+      );
+    }
 
-  /*
-   * Preserve the complete height chain.
-   */
-  Object.assign(body.style, {
-    position: 'relative',
-    display: 'flex',
-    flexDirection: 'column',
-    width: '100%',
-    height: '100%',
-    minWidth: '0',
-    minHeight: '180px',
-    overflow: 'hidden',
-    boxSizing: 'border-box'
-  });
-
-  Object.assign(wrapper.style, {
-    position: 'relative',
-    flex: '1 1 auto',
-    width: '100%',
-    height: '100%',
-    minWidth: '0',
-    minHeight: '180px',
-    overflow: 'hidden',
-    boxSizing: 'border-box'
-  });
-
-  /*
-   * The Stage absolutely fills the wrapper.
-   * Do not change this back to position: relative.
-   */
-  Object.assign(stage.style, {
-    position: 'absolute',
-    inset: '0',
-    width: 'auto',
-    height: 'auto',
-    minWidth: '0',
-    minHeight: '0',
-    overflow: 'hidden',
-    boxSizing: 'border-box'
-  });
+    if (
+      !element.getAttribute('style')?.trim()
+    ) {
+      element.removeAttribute('style');
+    }
+  }
 }
 
 
@@ -612,6 +631,7 @@ function applyEditorLayoutContract() {
 function resetEditorControls() {
   editor.tool = EDITOR_DEFAULTS.tool;
   editor.brush = EDITOR_DEFAULTS.brush;
+
   editor.opacity =
     EDITOR_DEFAULTS.opacityPercent / 100;
 
@@ -713,6 +733,7 @@ function setEditorBusy(
 
   if (loading) {
     loading.hidden = !busy;
+
     loading.textContent =
       text ||
       'Loading image and mask…';
@@ -755,38 +776,49 @@ function editorStageRect() {
 }
 
 
+function stageIsUsable(rect) {
+  return (
+    Number.isFinite(rect.width) &&
+    Number.isFinite(rect.height) &&
+    rect.width >=
+      EDITOR_LAYOUT_MINIMUM.width &&
+    rect.height >=
+      EDITOR_LAYOUT_MINIMUM.height
+  );
+}
+
+
 function waitForEditorLayout(
   callback,
   token,
   attempt = 0
 ) {
+  const dialog =
+    $('review-dialog');
+
   if (
     token !== editor.loadToken ||
-    !$('review-dialog')?.open
+    !dialog?.open
   ) {
     return;
   }
 
+  applyEditorLayoutContract();
+
+  /*
+   * Force one measurement after CSS has become the sole owner
+   * of the element geometry.
+   */
+  void dialog.offsetHeight;
+
   const rect = editorStageRect();
 
-  if (
-    rect.width >= 300 &&
-    rect.height >= 180
-  ) {
+  if (stageIsUsable(rect)) {
     callback(rect);
     return;
   }
 
-  /*
-   * Give the browser several frames to complete native-dialog
-   * layout. A style/layout flush is requested on each attempt.
-   */
-  applyEditorLayoutContract();
-
-  void $('review-dialog').offsetHeight;
-  void $('mask-editor-stage').offsetHeight;
-
-  if (attempt >= 30) {
+  if (attempt >= 60) {
     setEditorBusy(false);
 
     setEditorError(
@@ -845,12 +877,47 @@ function ensureEditorCanvas() {
     bindCanvasEvents(canvas);
   }
 
+  if (
+    editor.resizeObserver &&
+    editor.observedStage !== stage
+  ) {
+    editor.resizeObserver.disconnect();
+    editor.resizeObserver = null;
+    editor.observedStage = null;
+  }
+
   if (!editor.resizeObserver) {
     editor.resizeObserver =
-      new ResizeObserver(() => {
+      new ResizeObserver(entries => {
         if (
           !$('review-dialog')?.open ||
           !editor.image
+        ) {
+          return;
+        }
+
+        const entry =
+          entries.find(candidate =>
+            candidate.target === stage
+          );
+
+        if (!entry) {
+          return;
+        }
+
+        const nextWidth =
+          Math.floor(
+            entry.contentRect.width
+          );
+
+        const nextHeight =
+          Math.floor(
+            entry.contentRect.height
+          );
+
+        if (
+          nextWidth === editor.displayWidth &&
+          nextHeight === editor.displayHeight
         ) {
           return;
         }
@@ -859,13 +926,17 @@ function ensureEditorCanvas() {
 
         editor.resizeTimer =
           setTimeout(() => {
-            if (resizeDisplayCanvas()) {
+            if (
+              resizeDisplayCanvas() &&
+              editor.image
+            ) {
               fitEditor();
             }
           }, 50);
       });
 
     editor.resizeObserver.observe(stage);
+    editor.observedStage = stage;
   }
 }
 
@@ -891,10 +962,6 @@ function resizeDisplayCanvas() {
   const cssHeight =
     Math.floor(rect.height);
 
-  /*
-   * Do not create a minimum-sized canvas inside a collapsed
-   * parent. That hid the layout problem in the old version.
-   */
   if (
     cssWidth < 100 ||
     cssHeight < 100
@@ -908,10 +975,16 @@ function resizeDisplayCanvas() {
   );
 
   const pixelWidth =
-    Math.floor(cssWidth * ratio);
+    Math.max(
+      1,
+      Math.floor(cssWidth * ratio)
+    );
 
   const pixelHeight =
-    Math.floor(cssHeight * ratio);
+    Math.max(
+      1,
+      Math.floor(cssHeight * ratio)
+    );
 
   if (
     editor.canvas.width !== pixelWidth ||
@@ -926,6 +999,9 @@ function resizeDisplayCanvas() {
 
   editor.canvas.style.height =
     `${cssHeight}px`;
+
+  editor.displayWidth = cssWidth;
+  editor.displayHeight = cssHeight;
 
   editor.ctx.setTransform(
     ratio,
@@ -997,10 +1073,6 @@ function fitEditor() {
   const rect =
     stage.getBoundingClientRect();
 
-  /*
-   * Do not set the zoom to the old 5% floor because the stage
-   * has collapsed. Wait for valid layout instead.
-   */
   if (
     rect.width < 100 ||
     rect.height < 100
@@ -1051,7 +1123,10 @@ function setZoom(
   anchorX,
   anchorY
 ) {
-  if (!editor.image) {
+  if (
+    !editor.image ||
+    !editor.canvas
+  ) {
     return;
   }
 
@@ -1178,6 +1253,16 @@ function drawEditor() {
   const overlayContext =
     overlay.getContext('2d');
 
+  if (!overlayContext) {
+    ctx.restore();
+
+    setEditorError(
+      'The browser could not create the mask overlay.'
+    );
+
+    return;
+  }
+
   const pixels =
     overlayContext.createImageData(
       rasterWidth,
@@ -1252,6 +1337,14 @@ function paintAt(point) {
     height
   } = editorRasterSize();
 
+  if (
+    !width ||
+    !height ||
+    !editor.mask
+  ) {
+    return;
+  }
+
   const radius = Math.max(
     1,
     editor.brush / 2
@@ -1312,6 +1405,10 @@ function paintAt(point) {
 
 
 function paintStroke(start, end) {
+  if (!start || !end) {
+    return;
+  }
+
   const distance = Math.hypot(
     end.x - start.x,
     end.y - start.y
@@ -1380,6 +1477,8 @@ function bindCanvasEvents(canvas) {
         return;
       }
 
+      event.preventDefault();
+
       canvas.setPointerCapture(
         event.pointerId
       );
@@ -1422,6 +1521,10 @@ function bindCanvasEvents(canvas) {
     'pointermove',
     event => {
       if (editor.mode === 'pan') {
+        if (!editor.last) {
+          return;
+        }
+
         editor.panX +=
           event.clientX -
           editor.last.clientX;
@@ -1552,7 +1655,7 @@ async function loadMaskImage(src) {
   const response = await fetch(
     src,
     {
-      cache: 'default'
+      cache: 'no-store'
     }
   );
 
@@ -1591,6 +1694,7 @@ async function loadMaskImage(src) {
     return {
       image:
         await loadImage(objectUrl),
+
       source
     };
   } finally {
@@ -1631,6 +1735,7 @@ async function initialiseEditor(
       loadImage(
         fileUrl(item.image_path)
       ),
+
       loadMaskImage(
         maskUrl(item)
       )
@@ -1666,6 +1771,12 @@ async function initialiseEditor(
           willReadFrequently: true
         }
       );
+
+    if (!rasterContext) {
+      throw new Error(
+        'The browser could not rasterise the mask.'
+      );
+    }
 
     rasterContext.imageSmoothingEnabled =
       false;
@@ -1724,10 +1835,6 @@ async function initialiseEditor(
 
     setEditorBusy(false);
 
-    /*
-     * Re-measure now that loading and native-dialog layout have
-     * completed. The fit must use the real current stage.
-     */
     if (!resizeDisplayCanvas()) {
       throw new Error(
         'The editor stage collapsed after the image was loaded.'
@@ -1840,6 +1947,7 @@ async function openReview(id) {
     msg(
       'Mask editor dialog is missing from the page.'
     );
+
     return;
   }
 
@@ -1875,6 +1983,9 @@ async function openReview(id) {
   editor.history = [];
   editor.future = [];
 
+  editor.displayWidth = 0;
+  editor.displayHeight = 0;
+
   setEditorError('');
   setEditorNotice('');
 
@@ -1884,30 +1995,35 @@ async function openReview(id) {
   );
 
   /*
-   * Establish the concrete dialog geometry before showModal().
+   * Remove geometry written by previous builds before opening.
+   * CSS now establishes the complete dialog layout.
    */
   applyEditorLayoutContract();
 
-  dialog.showModal();
+  if (!dialog.open) {
+    dialog.showModal();
+  }
 
   /*
-   * Reapply after showModal() because the browser may update
-   * user-agent dialog positioning during the open operation.
+   * Native dialog user-agent styles are applied during
+   * showModal(). Re-remove only the obsolete inline geometry.
    */
   applyEditorLayoutContract();
 
   const token =
     ++editor.loadToken;
 
-  waitForEditorLayout(
-    () => {
-      initialiseEditor(
-        item,
-        token
-      );
-    },
-    token
-  );
+  requestAnimationFrame(() => {
+    waitForEditorLayout(
+      () => {
+        initialiseEditor(
+          item,
+          token
+        );
+      },
+      token
+    );
+  });
 }
 
 
@@ -1924,6 +2040,16 @@ function maskDataUrl() {
     height
   } = editorRasterSize();
 
+  if (
+    !width ||
+    !height ||
+    !editor.mask
+  ) {
+    throw new Error(
+      'No editable mask is loaded.'
+    );
+  }
+
   const canvas =
     document.createElement('canvas');
 
@@ -1932,6 +2058,12 @@ function maskDataUrl() {
 
   const context =
     canvas.getContext('2d');
+
+  if (!context) {
+    throw new Error(
+      'The browser could not serialise the mask.'
+    );
+  }
 
   const imageData =
     context.createImageData(
@@ -2147,26 +2279,38 @@ function bindEditorControls() {
           return;
         }
 
-        correctedMasks.set(
-          active.id,
-          {
-            item_id: active.id,
+        try {
+          correctedMasks.set(
+            active.id,
+            {
+              item_id: active.id,
 
-            mask_png_base64:
-              maskDataUrl(),
+              mask_png_base64:
+                maskDataUrl(),
 
-            reason:
-              $('review-reason')?.value?.trim() ||
-              'Mask corrected',
+              reason:
+                $('review-reason')
+                  ?.value
+                  ?.trim() ||
+                'Mask corrected',
 
-            note:
-              $('review-note')?.value?.trim() ||
-              '',
+              note:
+                $('review-note')
+                  ?.value
+                  ?.trim() ||
+                '',
 
-            mask_path:
-              active.mask_path || null
-          }
-        );
+              mask_path:
+                active.mask_path || null
+            }
+          );
+        } catch (error) {
+          setEditorError(
+            `Mask could not be staged. ${error.message}`
+          );
+
+          return;
+        }
 
         staged.delete(active.id);
 
@@ -2186,9 +2330,15 @@ function bindEditorControls() {
     'close',
     () => {
       editor.loadToken += 1;
+
       editor.mode = 'idle';
       editor.last = null;
       editor.lastPoint = null;
+
+      editor.displayWidth = 0;
+      editor.displayHeight = 0;
+
+      clearTimeout(editor.resizeTimer);
 
       editor.canvas?.classList.remove(
         'is-panning'
@@ -2196,6 +2346,7 @@ function bindEditorControls() {
 
       setEditorError('');
       setEditorNotice('');
+      setEditorBusy(false);
     }
   );
 
@@ -2208,15 +2359,20 @@ function bindEditorControls() {
         return;
       }
 
-      applyEditorLayoutContract();
-
+      /*
+       * CSS automatically recalculates geometry. The following
+       * frame only resizes the bitmap backing store and refits
+       * the image once the new CSS layout has settled.
+       */
       requestAnimationFrame(() => {
-        if (
-          editor.image &&
-          resizeDisplayCanvas()
-        ) {
-          fitEditor();
-        }
+        requestAnimationFrame(() => {
+          if (
+            editor.image &&
+            resizeDisplayCanvas()
+          ) {
+            fitEditor();
+          }
+        });
       });
     }
   );

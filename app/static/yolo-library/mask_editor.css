@@ -1,13 +1,25 @@
 /* ============================================================
    Training Library mask editor
-   Build: mask-editor-20261202-6
+   Build: mask-editor-20261202-7
 
-   Layout contract:
-   - The native dialog receives an explicit viewport-sized box.
-   - .mask-editor-layout fills that box.
-   - .mask-editor-dialog__body owns the remaining grid row.
-   - .mask-editor-stage-wrap fills the body.
-   - .mask-editor-stage absolutely fills the wrapper.
+   SIMPLE LAYOUT CONTRACT
+
+   dialog
+     └── .mask-editor-layout          flex column, full dialog
+           ├── header                 natural height
+           ├── toolbar                natural height
+           ├── hint                   natural height
+           ├── notice                 natural height when visible
+           ├── error                  natural height when visible
+           ├── .mask-editor-dialog__body
+           │      └── .mask-editor-stage-wrap
+           │             └── .mask-editor-stage
+           │                    └── canvas
+           └── footer                 natural height
+
+   No grid.
+   No absolute positioning of the main layout.
+   No percentage-height dependency chain for the editor row.
    ============================================================ */
 
 
@@ -35,7 +47,8 @@
     overflow: hidden;
 
     border: 2px solid #17365d;
-    background: #fff;
+    background: #ffffff;
+    color: #071a33;
 
     box-sizing: border-box;
 }
@@ -54,16 +67,14 @@
 
 
 /* ------------------------------------------------------------
-   Main dialog layout
+   Main layout
 
-   Direct children:
-   1. header
-   2. toolbar
-   3. hint
-   4. notice
-   5. error
-   6. editor body
-   7. footer
+   IMPORTANT:
+   This is intentionally FLEX, not GRID.
+
+   Because the dialog has a definite size through inset, the
+   absolutely inset layout also has a definite size. The body
+   receives whatever space remains after the controls/footer.
    ------------------------------------------------------------ */
 
 .mask-editor-layout {
@@ -71,26 +82,16 @@
 
     inset: 0;
 
-    display: grid;
-
-    grid-template-columns: minmax(0, 1fr);
-
-    grid-template-rows:
-        auto
-        auto
-        auto
-        auto
-        auto
-        minmax(180px, 1fr)
-        auto;
-
-    gap: 7px;
+    display: flex;
+    flex-direction: column;
 
     width: auto;
     height: auto;
 
     min-width: 0;
     min-height: 0;
+
+    gap: 7px;
 
     padding: 12px 16px;
 
@@ -105,6 +106,8 @@
    ------------------------------------------------------------ */
 
 .mask-editor-header {
+    flex: 0 0 auto;
+
     display: flex;
 
     justify-content: space-between;
@@ -159,6 +162,8 @@
    ------------------------------------------------------------ */
 
 .mask-editor-toolbar {
+    flex: 0 0 auto;
+
     display: flex;
 
     align-items: center;
@@ -178,7 +183,7 @@
 
 .mask-editor-toolbar button.is-active {
     background: #17365d;
-    color: #fff;
+    color: #ffffff;
 }
 
 .mask-editor-toolbar label {
@@ -200,6 +205,8 @@
 }
 
 #mask-zoom-value {
+    flex: 0 0 auto;
+
     min-width: 42px;
 
     text-align: center;
@@ -207,10 +214,12 @@
 
 
 /* ------------------------------------------------------------
-   Help, notices and errors
+   Help, notice and error areas
    ------------------------------------------------------------ */
 
 .mask-editor-hint {
+    flex: 0 0 auto;
+
     margin: 0;
 
     color: #52657a;
@@ -221,6 +230,8 @@
 
 .mask-editor-notice,
 .mask-editor-error {
+    flex: 0 0 auto;
+
     padding: 7px 10px;
 
     font-size: 0.84rem;
@@ -251,69 +262,86 @@
 
 
 /* ------------------------------------------------------------
-   Editor height chain
+   EDITOR BODY
 
-   Every link in this chain has a real allocated height:
-   grid row -> body -> wrapper -> stage -> canvas
+   This is the important part.
+
+   It consumes ALL remaining vertical space in the dialog.
    ------------------------------------------------------------ */
 
 .mask-editor-dialog__body {
     position: relative;
 
+    flex: 1 1 0;
+
     display: flex;
     flex-direction: column;
 
     width: 100%;
-    height: 100%;
-
-    min-width: 0;
-    min-height: 300px;
-
-    overflow: hidden;
-
-    box-sizing: border-box;
-}
-
-.mask-editor-stage-wrap {
-    position: relative;
-
-    flex: 1 1 auto;
-
-    width: 100%;
-    height: 100%;
-
-    min-width: 0;
-    min-height: 180px;
-
-    overflow: hidden;
-
-    border-top: 1px solid #cbd5e1;
-    border-bottom: 1px solid #cbd5e1;
-
-    background: #d9dde2;
-
-    box-sizing: border-box;
-}
-
-.mask-editor-stage {
-    position: absolute;
-
-    inset: 0;
-
-    width: auto;
-    height: auto;
 
     min-width: 0;
     min-height: 0;
 
     overflow: hidden;
 
-    border: 1px solid #8d9bab;
-
     background: #d9dde2;
 
     box-sizing: border-box;
 }
+
+
+/* ------------------------------------------------------------
+   Stage wrapper
+
+   This directly consumes the flexible body.
+   ------------------------------------------------------------ */
+
+.mask-editor-stage-wrap {
+    position: relative;
+
+    flex: 1 1 0;
+
+    width: 100%;
+
+    min-width: 0;
+    min-height: 0;
+
+    overflow: hidden;
+
+    background: #d9dde2;
+
+    border-top: 1px solid #8d9bab;
+    border-bottom: 1px solid #8d9bab;
+
+    box-sizing: border-box;
+}
+
+
+/* ------------------------------------------------------------
+   Actual editor stage
+
+   Absolute fill is safe here because stage-wrap has a real flex-
+   allocated height.
+   ------------------------------------------------------------ */
+
+.mask-editor-stage {
+    position: absolute;
+
+    inset: 0;
+
+    overflow: hidden;
+
+    background: #d9dde2;
+
+    border: 1px solid #8d9bab;
+
+    box-sizing: border-box;
+}
+
+
+/* ------------------------------------------------------------
+   Canvas
+   ------------------------------------------------------------ */
 
 #mask-editor-canvas {
     position: absolute;
@@ -325,8 +353,8 @@
     width: 100%;
     height: 100%;
 
-    padding: 0;
     margin: 0;
+    padding: 0;
 
     border: 0;
 
@@ -340,6 +368,11 @@
 #mask-editor-canvas.is-panning {
     cursor: grabbing;
 }
+
+
+/* ------------------------------------------------------------
+   Loading overlay
+   ------------------------------------------------------------ */
 
 .mask-editor-loading {
     position: absolute;
@@ -366,9 +399,14 @@
 
 /* ------------------------------------------------------------
    Footer
+
+   Always remains visible. It does not participate in editor
+   height calculation except through its natural height.
    ------------------------------------------------------------ */
 
 .mask-editor-footer {
+    flex: 0 0 auto;
+
     display: grid;
 
     grid-template-columns:
@@ -385,7 +423,7 @@
 
     border-top: 1px solid #d7dee7;
 
-    background: #fff;
+    background: #ffffff;
 
     box-sizing: border-box;
 }
@@ -427,6 +465,7 @@
 
 .mask-editor-fields textarea {
     height: 46px;
+
     min-height: 46px;
     max-height: 90px;
 
@@ -455,7 +494,7 @@
 
 
 /* ------------------------------------------------------------
-   Training cards
+   Training-card rendering stability
    ------------------------------------------------------------ */
 
 .training-card img {
@@ -469,6 +508,7 @@
    ------------------------------------------------------------ */
 
 @media (max-width: 1050px) {
+
     .mask-editor-toolbar {
         flex-wrap: wrap;
     }
@@ -479,27 +519,20 @@
 }
 
 
+/* ------------------------------------------------------------
+   Narrow screens
+   ------------------------------------------------------------ */
+
 @media (max-width: 850px) {
+
     .mask-editor-dialog {
         inset: 1vh 1vw;
     }
 
     .mask-editor-layout {
+        gap: 6px;
+
         padding: 9px;
-
-        grid-template-rows:
-            auto
-            auto
-            auto
-            auto
-            auto
-            minmax(160px, 1fr)
-            auto;
-    }
-
-    .mask-editor-dialog__body,
-    .mask-editor-stage-wrap {
-        min-height: 160px;
     }
 
     .mask-editor-footer {
@@ -518,35 +551,30 @@
 }
 
 
+/* ------------------------------------------------------------
+   Phone-size layout
+   ------------------------------------------------------------ */
+
 @media (max-width: 600px) {
+
     .mask-editor-dialog {
         inset: 0.5vh 0.5vw;
     }
 
     .mask-editor-layout {
-        grid-template-rows:
-            auto
-            auto
-            auto
-            auto
-            auto
-            minmax(130px, 1fr)
-            auto;
+        padding: 7px;
     }
 
-    .mask-editor-dialog__body,
-    .mask-editor-stage-wrap {
-        min-height: 130px;
+    .mask-editor-toolbar {
+        flex-wrap: wrap;
+
+        max-height: 110px;
+
+        overflow-y: auto;
     }
 
     .mask-editor-fields {
         grid-template-columns: 1fr;
-    }
-
-    .mask-editor-toolbar {
-        max-height: 115px;
-
-        overflow-y: auto;
     }
 
     .mask-editor-actions {
@@ -560,48 +588,87 @@
 
 
 /* ------------------------------------------------------------
-   Short screens
+   Short displays
+
+   The editor shrinks naturally before the footer disappears.
    ------------------------------------------------------------ */
 
 @media (max-height: 700px) {
+
     .mask-editor-dialog {
-        inset: 1vh 0.5vw;
+        inset: 0.5vh 0.5vw;
     }
 
     .mask-editor-layout {
-        gap: 5px;
+        gap: 4px;
 
-        padding-top: 8px;
-        padding-bottom: 8px;
-
-        grid-template-rows:
-            auto
-            auto
-            auto
-            auto
-            auto
-            minmax(120px, 1fr)
-            auto;
+        padding: 7px 10px;
     }
 
-    .mask-editor-dialog__body,
-    .mask-editor-stage-wrap {
-        min-height: 120px;
+    .mask-editor-header h2 {
+        font-size: 1rem;
+    }
+
+    .mask-editor-toolbar {
+        flex-wrap: wrap;
     }
 
     .mask-editor-toolbar button {
+        min-height: 32px;
+
+        padding: 4px 8px;
+    }
+
+    .mask-editor-hint {
+        font-size: 0.72rem;
+    }
+
+    .mask-editor-fields input {
+        height: 32px;
+    }
+
+    .mask-editor-fields textarea {
+        height: 34px;
+
+        min-height: 34px;
+        max-height: 50px;
+    }
+
+    .mask-editor-actions button {
         min-height: 34px;
 
         padding-top: 5px;
         padding-bottom: 5px;
     }
+}
 
-    .mask-editor-fields textarea {
-        height: 38px;
-        min-height: 38px;
+
+/* ------------------------------------------------------------
+   Extremely short displays
+
+   Allow scrolling only as a last-resort fallback rather than
+   clipping the Stage corrected mask button.
+   ------------------------------------------------------------ */
+
+@media (max-height: 520px) {
+
+    .mask-editor-dialog {
+        overflow: auto;
     }
 
-    .mask-editor-actions button {
-        min-height: 36px;
+    .mask-editor-layout {
+        position: relative;
+
+        inset: auto;
+
+        min-height: 500px;
+
+        overflow: visible;
+    }
+
+    .mask-editor-dialog__body {
+        flex: 0 0 220px;
+
+        min-height: 220px;
     }
 }
