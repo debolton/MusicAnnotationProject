@@ -7,6 +7,7 @@ from typing import Any
 # The page number is the authoritative source-group identity.
 # Examples accepted: Page036, page_036, page-036, page 036.
 _PAGE_TOKEN = re.compile(r"(?i)(?:^|[^a-z0-9])page[\s_-]*0*(\d+)(?=$|[^a-z0-9])")
+_PAGE_OBJECT_ID = re.compile(r"^[a-f0-9]{64}$", re.IGNORECASE)
 
 
 def _text(value: Any) -> str:
@@ -26,15 +27,31 @@ def canonical_page_number(value: Any) -> str | None:
     return f"Page{number:0{width}d}"
 
 
+def canonical_page_object_id(image_path: str) -> str | None:
+    """Return the canonical page-object hash from page_objects/<hash>/ paths."""
+    parts = PurePosixPath(image_path).parts
+    try:
+        index = parts.index("page_objects")
+    except ValueError:
+        return None
+
+    if len(parts) <= index + 1:
+        return None
+
+    value = _text(parts[index + 1])
+    if not _PAGE_OBJECT_ID.fullmatch(value):
+        return None
+    return value.lower()
+
+
 def authoritative_page_number(*, image_path: str, manifest: dict[str, Any] | None = None,
                               item: dict[str, Any] | None = None,
                               record: dict[str, Any] | None = None) -> tuple[str, str]:
-    """Resolve source_group from authoritative page-number evidence.
+    """Resolve the authoritative source group for a training image.
 
-    Explicit page fields are checked before filenames/paths. Existing source_group
-    values are accepted only when they themselves encode the same page number.
-    The function fails closed if no page number can be recovered or if evidence
-    conflicts.
+    Page-number evidence takes priority. For newer ecosystem imports that only
+    expose a canonical page-object path, the 64-character object hash is used
+    as the stable page-level source group.
     """
     manifest = manifest or {}
     item = item or {}
@@ -64,31 +81,37 @@ def authoritative_page_number(*, image_path: str, manifest: dict[str, Any] | Non
     add(record.get("source_group"), "record.source_group")
     add(manifest.get("source_group"), "manifest.source_group")
 
-    # Finally inspect the actual repository path and filename stem.
+    # Inspect repository paths and filename stems for older PageXXX imports.
     add(image_path, "image_path.page_number")
     add(PurePosixPath(image_path).stem, "image_filename.page_number")
 
-    if not candidates:
-        raise RuntimeError(
-            f"Cannot derive authoritative page-number source_group for {image_path}"
-        )
+    if candidates:
+        values = {value for value, _ in candidates}
+        if len(values) != 1:
+            evidence = ", ".join(f"{origin}={value}" for value, origin in candidates)
+            raise RuntimeError(
+                f"Conflicting page-number evidence for {image_path}: {evidence}"
+            )
 
-    values = {value for value, _ in candidates}
-    if len(values) != 1:
-        evidence = ", ".join(f"{origin}={value}" for value, origin in candidates)
-        raise RuntimeError(
-            f"Conflicting page-number evidence for {image_path}: {evidence}"
-        )
+        value = candidates[0][0]
+        origins = [origin for candidate, origin in candidates if candidate == value]
+        return value, origins[0]
 
-    value = candidates[0][0]
-    origins = [origin for candidate, origin in candidates if candidate == value]
-    return value, origins[0]
+    # Fallback for the newer page-object ecosystem: one stable hash is shared
+    # by every tile derived from the same page.
+    page_object_id = canonical_page_object_id(image_path)
+    if page_object_id:
+        return page_object_id, "canonical_page_object_id"
+
+    raise RuntimeError(
+        f"Cannot derive authoritative source_group for {image_path}"
+    )
 
 
 def populate_new_record(*, record: dict[str, Any], image_path: str,
                         ingestion_manifest: dict[str, Any],
                         item: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Populate a new record with the authoritative page-number source group."""
+    """Populate a new record with the authoritative source group."""
     value, origin = authoritative_page_number(
         image_path=image_path,
         manifest=ingestion_manifest,
@@ -99,5 +122,7 @@ def populate_new_record(*, record: dict[str, Any], image_path: str,
     result["image_path"] = image_path
     result["source_group"] = value
     result["source_group_origin"] = origin
-    result["source_group_authority"] = "page_number"
+    result["source_group_authority"] = (
+        "page_number" if canonical_page_number(value) else "page_object_id"
+    )
     return result
