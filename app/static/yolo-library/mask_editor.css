@@ -3,13 +3,17 @@
    ============================================================ */
 
 .mask-editor-dialog {
-    width: min(1600px, 98vw);
-    height: 96vh;
+    position: fixed;
+
+    inset: 2vh 1vw;
+
+    width: auto;
+    height: auto;
 
     max-width: none;
     max-height: none;
 
-    margin: auto;
+    margin: 0;
     padding: 0;
 
     border: 2px solid #0b2442;
@@ -18,6 +22,8 @@
     color: #071a33;
 
     overflow: hidden;
+
+    box-sizing: border-box;
 }
 
 .mask-editor-dialog::backdrop {
@@ -39,6 +45,10 @@
    ------------------------------------------------------------ */
 
 .mask-editor-layout {
+    position: absolute;
+
+    inset: 0;
+
     display: grid;
 
     grid-template-rows:
@@ -51,9 +61,6 @@
         auto;
 
     gap: 7px;
-
-    width: 100%;
-    height: 100%;
 
     min-width: 0;
     min-height: 0;
@@ -226,12 +233,10 @@
     position: relative;
 
     width: 100%;
-    height: auto;
+    height: 100%;
 
     min-width: 0;
     min-height: 0;
-
-    align-self: stretch;
 
     overflow: hidden;
 
@@ -395,15 +400,9 @@
 }
 
 
-/* ------------------------------------------------------------
-   Narrow screens
-   ------------------------------------------------------------ */
-
 @media (max-width: 850px) {
-
     .mask-editor-dialog {
-        width: 98vw;
-        height: 97vh;
+        inset: 1vh 1vw;
     }
 
     .mask-editor-layout {
@@ -425,16 +424,9 @@
     }
 }
 
-
-/* ------------------------------------------------------------
-   Phones / very narrow windows
-   ------------------------------------------------------------ */
-
 @media (max-width: 600px) {
-
     .mask-editor-dialog {
-        width: 99vw;
-        height: 98vh;
+        inset: 0.5vh 0.5vw;
     }
 
     .mask-editor-fields {
@@ -443,7 +435,6 @@
 
     .mask-editor-toolbar {
         max-height: 115px;
-
         overflow-y: auto;
     }
 
@@ -456,18 +447,9 @@
     }
 }
 
-
-/* ------------------------------------------------------------
-   Short-height displays
-
-   Keep footer visible. Toolbar may wrap, but the canvas is allowed
-   to shrink rather than pushing the footer below the dialog.
-   ------------------------------------------------------------ */
-
 @media (max-height: 700px) {
-
     .mask-editor-dialog {
-        height: 98vh;
+        inset: 1vh 0.5vw;
     }
 
     .mask-editor-layout {
@@ -478,7 +460,6 @@
 
     .mask-editor-toolbar button {
         min-height: 34px;
-
         padding-top: 5px;
         padding-bottom: 5px;
     }

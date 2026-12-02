@@ -1,119 +1,546 @@
 from __future__ import annotations
-import cv2, hashlib, io, json
+
+import cv2
+import hashlib
+import json
+
 import numpy as np
-from PIL import Image
-from huggingface_hub import CommitOperationAdd,HfApi,hf_hub_download
+from huggingface_hub import CommitOperationAdd, HfApi, hf_hub_download
+
 from .config import settings
-from .storage import get_bytes,list_keys
+from .storage import get_bytes, list_keys
 
-def sha(b): return hashlib.sha256(b).hexdigest()
-def canonical(v): return json.dumps(v,sort_keys=True,separators=(',',':')).encode()
-def image(data,gray=True):
-    a=np.asarray(bytearray(data),dtype=np.uint8); mode=cv2.IMREAD_GRAYSCALE if gray else cv2.IMREAD_COLOR; out=cv2.imdecode(a,mode)
-    if out is None: raise RuntimeError('Unreadable PNG evidence.')
-    return out
 
-def positions(n):
-    t=settings.tile_size;s=settings.tile_stride
-    if n<=t:return [0]
-    p=list(range(0,n-t+1,s))
-    if p[-1]!=n-t:p.append(n-t)
-    return p
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
-def clean_expand(mask):
-    binary=(mask>0).astype(np.uint8)
-    n,lab,stats,_=cv2.connectedComponentsWithStats(binary,8); kept=np.zeros_like(binary)
-    for i in range(1,n):
-        if stats[i,cv2.CC_STAT_AREA]>=settings.min_component_area:kept[lab==i]=255
-    d=cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(settings.hitl_dilation_size,settings.hitl_dilation_size)); c=cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(settings.hitl_closing_size,settings.hitl_closing_size))
-    kept=cv2.dilate(kept,d,iterations=settings.hitl_dilation_iterations)
-    return cv2.morphologyEx(kept,cv2.MORPH_CLOSE,c)
 
-def label_bytes(mask):
-    h,w=mask.shape; contours,_=cv2.findContours((mask>0).astype(np.uint8)*255,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE); lines=[]
+def canonical(value) -> bytes:
+    return json.dumps(
+        value,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode()
+
+
+def text(value) -> str:
+    return str(value or "").strip()
+
+
+def resolve_source_group(meta: dict, sample_id: str) -> tuple[str, str]:
+    """Resolve one stable source group for all tiles from a source object.
+
+    Priority is deliberately conservative:
+      1. explicit metadata.source_group;
+      2. another stable provenance identifier in metadata;
+      3. the content-addressed sample_id.
+
+    Never derive the group from a tile name and never use a shared fallback such
+    as ``unclassified``. Tiles from one page object must remain in one group.
+    """
+    explicit = text(meta.get("source_group"))
+    if explicit:
+        return explicit, "metadata.source_group"
+
+    for key in ("score_id", "source_id", "page_id"):
+        value = text(meta.get(key))
+        if value:
+            return value, f"metadata.{key}"
+
+    fallback = text(sample_id)
+    if fallback:
+        return fallback, "sample_id"
+
+    raise RuntimeError("Cannot ingest training evidence without a source_group.")
+
+
+def image(data: bytes, gray: bool = True) -> np.ndarray:
+    array = np.asarray(bytearray(data), dtype=np.uint8)
+    mode = cv2.IMREAD_GRAYSCALE if gray else cv2.IMREAD_COLOR
+    output = cv2.imdecode(array, mode)
+    if output is None:
+        raise RuntimeError("Unreadable PNG evidence.")
+    return output
+
+
+def positions(length: int) -> list[int]:
+    tile = settings.tile_size
+    stride = settings.tile_stride
+    if length <= tile:
+        return [0]
+    values = list(range(0, length - tile + 1, stride))
+    if values[-1] != length - tile:
+        values.append(length - tile)
+    return values
+
+
+def clean_expand(mask: np.ndarray) -> np.ndarray:
+    binary = (mask > 0).astype(np.uint8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(binary, 8)
+    kept = np.zeros_like(binary)
+
+    for component in range(1, count):
+        if stats[component, cv2.CC_STAT_AREA] >= settings.min_component_area:
+            kept[labels == component] = 255
+
+    dilation = cv2.getStructuringElement(
+        cv2.MORPH_ELLIPSE,
+        (settings.hitl_dilation_size, settings.hitl_dilation_size),
+    )
+    closing = cv2.getStructuringElement(
+        cv2.MORPH_ELLIPSE,
+        (settings.hitl_closing_size, settings.hitl_closing_size),
+    )
+    kept = cv2.dilate(
+        kept,
+        dilation,
+        iterations=settings.hitl_dilation_iterations,
+    )
+    return cv2.morphologyEx(kept, cv2.MORPH_CLOSE, closing)
+
+
+def label_bytes(mask: np.ndarray) -> bytes:
+    height, width = mask.shape
+    contours, _ = cv2.findContours(
+        (mask > 0).astype(np.uint8) * 255,
+        cv2.RETR_EXTERNAL,
+        cv2.CHAIN_APPROX_SIMPLE,
+    )
+    lines: list[str] = []
+
     for contour in contours:
-        if cv2.contourArea(contour)<settings.minimum_contour_area:continue
-        epsilon=settings.polygon_epsilon_fraction*cv2.arcLength(contour,True); poly=cv2.approxPolyDP(contour,epsilon,True).reshape(-1,2)
-        if len(poly)<3:continue
-        coords=[]
-        for x,y in poly:coords.extend((max(0,min(1,float(x)/w)),max(0,min(1,float(y)/h))))
-        lines.append('0 '+' '.join(f'{v:.6f}' for v in coords))
-    return (('\n'.join(lines)+'\n') if lines else '').encode()
+        if cv2.contourArea(contour) < settings.minimum_contour_area:
+            continue
+        epsilon = (
+            settings.polygon_epsilon_fraction
+            * cv2.arcLength(contour, True)
+        )
+        polygon = cv2.approxPolyDP(
+            contour,
+            epsilon,
+            True,
+        ).reshape(-1, 2)
+        if len(polygon) < 3:
+            continue
 
-def encode_jpg(a):
-    ok,b=cv2.imencode('.jpg',a,[cv2.IMWRITE_JPEG_QUALITY,settings.jpeg_quality])
-    if not ok:raise RuntimeError('JPEG encoding failed.')
-    return b.tobytes()
-def encode_png(a):
-    ok,b=cv2.imencode('.png',a)
-    if not ok:raise RuntimeError('PNG encoding failed.')
-    return b.tobytes()
+        coordinates: list[float] = []
+        for x, y in polygon:
+            coordinates.extend(
+                (
+                    max(0.0, min(1.0, float(x) / width)),
+                    max(0.0, min(1.0, float(y) / height)),
+                )
+            )
+        lines.append("0 " + " ".join(f"{value:.6f}" for value in coordinates))
+
+    return (("\n".join(lines) + "\n") if lines else "").encode()
+
+
+def encode_jpg(array: np.ndarray) -> bytes:
+    ok, encoded = cv2.imencode(
+        ".jpg",
+        array,
+        [cv2.IMWRITE_JPEG_QUALITY, settings.jpeg_quality],
+    )
+    if not ok:
+        raise RuntimeError("JPEG encoding failed.")
+    return encoded.tobytes()
+
+
+def encode_png(array: np.ndarray) -> bytes:
+    ok, encoded = cv2.imencode(".png", array)
+    if not ok:
+        raise RuntimeError("PNG encoding failed.")
+    return encoded.tobytes()
+
 
 class Ingester:
-    prefix='detector_training/objects'
+    prefix = "detector_training/objects"
+
     def __init__(self):
-        if not settings.hf_token:raise RuntimeError('HF_TOKEN is not configured.')
-        self.api=HfApi(token=settings.hf_token)
-    def ledger(self):
-        try:return json.loads(open(hf_hub_download(settings.dataset_repo,settings.ledger_path,repo_type='dataset',revision=settings.dataset_revision,token=settings.hf_token)).read())
-        except Exception:return {'schema_version':1,'objects':{}}
-    def scan(self):
-        keys=list_keys(self.prefix); object_ids=sorted({k.split('/')[2] for k in keys if len(k.split('/'))>=4 and k.startswith(self.prefix+'/')}); ledger=self.ledger()['objects']; rows=[]
-        for oid in object_ids:
-            root=f'{self.prefix}/{oid}'; names={k.rsplit('/',1)[-1] for k in keys if k.startswith(root+'/')}; committed='COMMIT.json' in names; complete={'annotated.png','authoritative_mask.png','metadata.json','COMMIT.json'}<=names
-            state='already_ingested' if oid in ledger else ('new' if committed and complete else 'incomplete')
-            rows.append({'sample_id':oid,'state':state,'committed':committed,'complete':complete})
-        return {'bucket':settings.bucket,'prefix':f'{settings.prefix}/{self.prefix}','counts':{x:sum(r['state']==x for r in rows) for x in ('new','already_ingested','incomplete')},'objects':rows}
-    def verify(self,oid):
-        root=f'{self.prefix}/{oid}'; raw={n:get_bytes(f'{root}/{n}') for n in ('annotated.png','authoritative_mask.png','metadata.json','COMMIT.json')}; meta=json.loads(raw['metadata.json']); commit=json.loads(raw['COMMIT.json'])
-        expected={'annotated.png':raw['annotated.png'],'authoritative_mask.png':raw['authoritative_mask.png'],'metadata.json':raw['metadata.json']}; commit_files={x['name']:x for x in commit.get('files',[])}
-        failures=[]
-        for name,data in expected.items():
-            rec=commit_files.get(name)
-            if not rec or rec.get('sha256')!=sha(data) or int(rec.get('bytes',-1))!=len(data):failures.append(f'COMMIT mismatch: {name}')
-        if meta.get('schema_version')!=3:failures.append('schema_version is not 3')
-        if meta.get('evidence_role')!='DETECTOR_TRAINING_CANDIDATE':failures.append('wrong evidence_role')
-        if meta.get('mask_status')!='approved':failures.append('mask is not approved')
-        eligibility=meta.get('training_eligibility',{})
-        if eligibility.get('detector_training') is not True or eligibility.get('independent_holdout') is not False:failures.append('training eligibility failed')
-        if meta.get('authoritative_mask',{}).get('dilation')!=0:failures.append('source mask is not undilated')
-        if meta.get('raw_yolo_prediction_is_truth') is not False or meta.get('prepared_dilation2_mask_is_training_label') is not False:failures.append('truth semantics failed')
-        ann=meta.get('annotated_image',{}); msk=meta.get('authoritative_mask',{})
-        if ann.get('sha256')!=sha(raw['annotated.png']) or int(ann.get('bytes',-1))!=len(raw['annotated.png']):failures.append('annotated metadata mismatch')
-        if msk.get('sha256')!=sha(raw['authoritative_mask.png']) or int(msk.get('bytes',-1))!=len(raw['authoritative_mask.png']):failures.append('mask metadata mismatch')
-        calc=hashlib.sha256(raw['annotated.png']+raw['authoritative_mask.png']).hexdigest()
-        if calc!=oid or meta.get('sample_id')!=oid:failures.append('sample_id mismatch')
-        page=image(raw['annotated.png']); mask=image(raw['authoritative_mask.png'])
-        if page.shape!=mask.shape:failures.append(f'shape mismatch {page.shape} vs {mask.shape}')
-        if failures:raise RuntimeError('; '.join(failures))
-        return raw,meta,page,mask
-    def preflight(self,ids):
-        rows=[]
-        for oid in ids:
+        if not settings.hf_token:
+            raise RuntimeError("HF_TOKEN is not configured.")
+        self.api = HfApi(token=settings.hf_token)
+
+    def ledger(self) -> dict:
+        try:
+            path = hf_hub_download(
+                settings.dataset_repo,
+                settings.ledger_path,
+                repo_type="dataset",
+                revision=settings.dataset_revision,
+                token=settings.hf_token,
+            )
+            with open(path, encoding="utf-8") as file:
+                value = json.load(file)
+            if not isinstance(value, dict) or not isinstance(value.get("objects"), dict):
+                raise RuntimeError("Invalid ingestion ledger schema.")
+            return value
+        except Exception:
+            return {"schema_version": 1, "objects": {}}
+
+    def scan(self) -> dict:
+        keys = list_keys(self.prefix)
+        object_ids = sorted(
+            {
+                key.split("/")[2]
+                for key in keys
+                if len(key.split("/")) >= 4
+                and key.startswith(self.prefix + "/")
+            }
+        )
+        ledger = self.ledger()["objects"]
+        rows = []
+
+        for object_id in object_ids:
+            root = f"{self.prefix}/{object_id}"
+            names = {
+                key.rsplit("/", 1)[-1]
+                for key in keys
+                if key.startswith(root + "/")
+            }
+            committed = "COMMIT.json" in names
+            complete = {
+                "annotated.png",
+                "authoritative_mask.png",
+                "metadata.json",
+                "COMMIT.json",
+            } <= names
+            state = (
+                "already_ingested"
+                if object_id in ledger
+                else "new"
+                if committed and complete
+                else "incomplete"
+            )
+            rows.append(
+                {
+                    "sample_id": object_id,
+                    "state": state,
+                    "committed": committed,
+                    "complete": complete,
+                }
+            )
+
+        return {
+            "bucket": settings.bucket,
+            "prefix": f"{settings.prefix}/{self.prefix}",
+            "counts": {
+                state: sum(row["state"] == state for row in rows)
+                for state in ("new", "already_ingested", "incomplete")
+            },
+            "objects": rows,
+        }
+
+    def verify(self, object_id: str):
+        root = f"{self.prefix}/{object_id}"
+        raw = {
+            name: get_bytes(f"{root}/{name}")
+            for name in (
+                "annotated.png",
+                "authoritative_mask.png",
+                "metadata.json",
+                "COMMIT.json",
+            )
+        }
+        meta = json.loads(raw["metadata.json"])
+        commit = json.loads(raw["COMMIT.json"])
+        expected = {
+            "annotated.png": raw["annotated.png"],
+            "authoritative_mask.png": raw["authoritative_mask.png"],
+            "metadata.json": raw["metadata.json"],
+        }
+        commit_files = {
+            item["name"]: item
+            for item in commit.get("files", [])
+            if isinstance(item, dict) and item.get("name")
+        }
+        failures: list[str] = []
+
+        for name, data in expected.items():
+            record = commit_files.get(name)
+            if (
+                not record
+                or record.get("sha256") != sha(data)
+                or int(record.get("bytes", -1)) != len(data)
+            ):
+                failures.append(f"COMMIT mismatch: {name}")
+
+        if meta.get("schema_version") != 3:
+            failures.append("schema_version is not 3")
+        if meta.get("evidence_role") != "DETECTOR_TRAINING_CANDIDATE":
+            failures.append("wrong evidence_role")
+        if meta.get("mask_status") != "approved":
+            failures.append("mask is not approved")
+
+        eligibility = meta.get("training_eligibility", {})
+        if (
+            eligibility.get("detector_training") is not True
+            or eligibility.get("independent_holdout") is not False
+        ):
+            failures.append("training eligibility failed")
+
+        if meta.get("authoritative_mask", {}).get("dilation") != 0:
+            failures.append("source mask is not undilated")
+        if (
+            meta.get("raw_yolo_prediction_is_truth") is not False
+            or meta.get("prepared_dilation2_mask_is_training_label") is not False
+        ):
+            failures.append("truth semantics failed")
+
+        annotated_meta = meta.get("annotated_image", {})
+        mask_meta = meta.get("authoritative_mask", {})
+        if (
+            annotated_meta.get("sha256") != sha(raw["annotated.png"])
+            or int(annotated_meta.get("bytes", -1))
+            != len(raw["annotated.png"])
+        ):
+            failures.append("annotated metadata mismatch")
+        if (
+            mask_meta.get("sha256") != sha(raw["authoritative_mask.png"])
+            or int(mask_meta.get("bytes", -1))
+            != len(raw["authoritative_mask.png"])
+        ):
+            failures.append("mask metadata mismatch")
+
+        calculated_id = hashlib.sha256(
+            raw["annotated.png"] + raw["authoritative_mask.png"]
+        ).hexdigest()
+        if calculated_id != object_id or meta.get("sample_id") != object_id:
+            failures.append("sample_id mismatch")
+
+        page = image(raw["annotated.png"])
+        mask = image(raw["authoritative_mask.png"])
+        if page.shape != mask.shape:
+            failures.append(f"shape mismatch {page.shape} vs {mask.shape}")
+
+        # Resolve provenance during verification so preflight fails before any
+        # tiles are written if a stable source group cannot be established.
+        try:
+            resolve_source_group(meta, object_id)
+        except Exception as error:
+            failures.append(str(error))
+
+        if failures:
+            raise RuntimeError("; ".join(failures))
+        return raw, meta, page, mask
+
+    def preflight(self, ids: list[str]) -> dict:
+        rows = []
+        for object_id in ids:
             try:
-                _,_,page,mask=self.verify(oid); train=clean_expand(mask); total=positive=0
+                _, meta, page, mask = self.verify(object_id)
+                group, group_origin = resolve_source_group(meta, object_id)
+                training_mask = clean_expand(mask)
+                total = 0
+                positive = 0
                 for y in positions(page.shape[0]):
-                    for x in positions(page.shape[1]):total+=1;positive+=bool(np.any(train[y:y+settings.tile_size,x:x+settings.tile_size]))
-                rows.append({'sample_id':oid,'ok':True,'shape':list(page.shape),'tiles':total,'positive':positive,'negative':total-positive})
-            except Exception as e:rows.append({'sample_id':oid,'ok':False,'error':str(e)})
-        return {'contract':{'tile_size':settings.tile_size,'tile_stride':settings.tile_stride,'component_min_area':settings.min_component_area,'hitl_expansion':[settings.hitl_dilation_size,settings.hitl_dilation_iterations,settings.hitl_closing_size],'minimum_contour_area':settings.minimum_contour_area,'polygon_epsilon_fraction':settings.polygon_epsilon_fraction,'all_negative_tiles_retained':True},'objects':rows,'ready':bool(rows) and all(x['ok'] for x in rows)}
-    def ingest(self,ids):
-        ledger=self.ledger();ops=[];results=[]
-        for oid in ids:
-            if oid in ledger['objects']:continue
-            raw,meta,page,source_mask=self.verify(oid);train_mask=clean_expand(source_mask);items=[];root=f'{settings.output_prefix}/{oid}'
+                    for x in positions(page.shape[1]):
+                        total += 1
+                        positive += bool(
+                            np.any(
+                                training_mask[
+                                    y : y + settings.tile_size,
+                                    x : x + settings.tile_size,
+                                ]
+                            )
+                        )
+                rows.append(
+                    {
+                        "sample_id": object_id,
+                        "ok": True,
+                        "source_group": group,
+                        "source_group_origin": group_origin,
+                        "shape": list(page.shape),
+                        "tiles": total,
+                        "positive": positive,
+                        "negative": total - positive,
+                    }
+                )
+            except Exception as error:
+                rows.append(
+                    {
+                        "sample_id": object_id,
+                        "ok": False,
+                        "error": str(error),
+                    }
+                )
+
+        return {
+            "contract": {
+                "tile_size": settings.tile_size,
+                "tile_stride": settings.tile_stride,
+                "component_min_area": settings.min_component_area,
+                "hitl_expansion": [
+                    settings.hitl_dilation_size,
+                    settings.hitl_dilation_iterations,
+                    settings.hitl_closing_size,
+                ],
+                "minimum_contour_area": settings.minimum_contour_area,
+                "polygon_epsilon_fraction": settings.polygon_epsilon_fraction,
+                "all_negative_tiles_retained": True,
+                "source_group_required": True,
+                "source_group_fallback": "sample_id",
+            },
+            "objects": rows,
+            "ready": bool(rows) and all(row["ok"] for row in rows),
+        }
+
+    def ingest(self, ids: list[str]) -> dict:
+        ledger = self.ledger()
+        operations = []
+        results = []
+
+        for object_id in ids:
+            if object_id in ledger["objects"]:
+                continue
+
+            raw, meta, page, source_mask = self.verify(object_id)
+            group, group_origin = resolve_source_group(meta, object_id)
+            training_mask = clean_expand(source_mask)
+            items = []
+            root = f"{settings.output_prefix}/{object_id}"
+
             for y in positions(page.shape[0]):
                 for x in positions(page.shape[1]):
-                    name=f'{oid}_y{y:04d}_x{x:04d}';im=page[y:y+settings.tile_size,x:x+settings.tile_size];mk=train_mask[y:y+settings.tile_size,x:x+settings.tile_size]
-                    ib=encode_jpg(im);mb=encode_png(mk);lb=label_bytes(mk);positive=bool(np.any(mk));base=f'{root}/dataset'
-                    paths={'image':f'{base}/images/candidates/{name}.jpg','mask':f'{base}/masks/candidates/{name}.png','label':f'{base}/labels/candidates/{name}.txt'}
-                    ops.extend([CommitOperationAdd(path_in_repo=paths['image'],path_or_fileobj=ib),CommitOperationAdd(path_in_repo=paths['mask'],path_or_fileobj=mb),CommitOperationAdd(path_in_repo=paths['label'],path_or_fileobj=lb)])
-                    items.append({'item_id':name,'x':x,'y':y,'width':im.shape[1],'height':im.shape[0],'positive':positive,'source_group':meta.get('source_group') or oid,'paths':paths,'sha256':{'image':sha(ib),'mask':sha(mb),'label':sha(lb)}})
-            manifest={'schema_version':1,'sample_id':oid,'source':{'bucket':settings.bucket,'prefix':f'{settings.prefix}/{self.prefix}/{oid}','annotated_sha256':sha(raw['annotated.png']),'authoritative_mask_sha256':sha(raw['authoritative_mask.png']),'metadata_sha256':sha(raw['metadata.json']),'commit_sha256':sha(raw['COMMIT.json'])},'contract':self.preflight([oid])['contract'],'status':'candidate_tiles_require_tile_level_qa','items':items}
-            ops.append(CommitOperationAdd(path_in_repo=f'{root}/ingestion_manifest.json',path_or_fileobj=json.dumps(manifest,indent=2,sort_keys=True).encode()))
-            ledger['objects'][oid]={'manifest_path':f'{root}/ingestion_manifest.json','tiles':len(items),'positive':sum(x['positive'] for x in items),'source_group':meta.get('source_group') or oid}
-            results.append(ledger['objects'][oid]|{'sample_id':oid})
-        if not results:return {'ok':True,'message':'No new objects selected.','objects':[]}
-        ops.append(CommitOperationAdd(path_in_repo=settings.ledger_path,path_or_fileobj=json.dumps(ledger,indent=2,sort_keys=True).encode()))
-        commit=self.api.create_commit(repo_id=settings.dataset_repo,repo_type='dataset',revision=settings.dataset_revision,operations=ops,commit_message=f'ingest {len(results)} detector-training object(s)')
-        return {'ok':True,'commit_oid':commit.oid,'objects':results,'operations':len(ops)}
+                    name = f"{object_id}_y{y:04d}_x{x:04d}"
+                    tile_image = page[
+                        y : y + settings.tile_size,
+                        x : x + settings.tile_size,
+                    ]
+                    tile_mask = training_mask[
+                        y : y + settings.tile_size,
+                        x : x + settings.tile_size,
+                    ]
+                    image_bytes = encode_jpg(tile_image)
+                    mask_bytes = encode_png(tile_mask)
+                    label = label_bytes(tile_mask)
+                    positive = bool(np.any(tile_mask))
+                    base = f"{root}/dataset"
+                    paths = {
+                        "image": f"{base}/images/candidates/{name}.jpg",
+                        "mask": f"{base}/masks/candidates/{name}.png",
+                        "label": f"{base}/labels/candidates/{name}.txt",
+                    }
+                    operations.extend(
+                        [
+                            CommitOperationAdd(
+                                path_in_repo=paths["image"],
+                                path_or_fileobj=image_bytes,
+                            ),
+                            CommitOperationAdd(
+                                path_in_repo=paths["mask"],
+                                path_or_fileobj=mask_bytes,
+                            ),
+                            CommitOperationAdd(
+                                path_in_repo=paths["label"],
+                                path_or_fileobj=label,
+                            ),
+                        ]
+                    )
+                    items.append(
+                        {
+                            "item_id": name,
+                            "sample_id": object_id,
+                            "source_group": group,
+                            "source_group_origin": group_origin,
+                            "x": x,
+                            "y": y,
+                            "width": tile_image.shape[1],
+                            "height": tile_image.shape[0],
+                            "positive": positive,
+                            # Flat canonical fields remove ambiguity for the
+                            # Training Library catalogue builder. Keep paths for
+                            # backward compatibility.
+                            "image_path": paths["image"],
+                            "mask_path": paths["mask"],
+                            "label_path": paths["label"],
+                            "paths": paths,
+                            "sha256": {
+                                "image": sha(image_bytes),
+                                "mask": sha(mask_bytes),
+                                "label": sha(label),
+                            },
+                        }
+                    )
+
+            manifest = {
+                "schema_version": 2,
+                "sample_id": object_id,
+                "source_group": group,
+                "source_group_origin": group_origin,
+                "source": {
+                    "bucket": settings.bucket,
+                    "prefix": (
+                        f"{settings.prefix}/{self.prefix}/{object_id}"
+                    ),
+                    "source_group": group,
+                    "source_group_origin": group_origin,
+                    "annotated_sha256": sha(raw["annotated.png"]),
+                    "authoritative_mask_sha256": sha(
+                        raw["authoritative_mask.png"]
+                    ),
+                    "metadata_sha256": sha(raw["metadata.json"]),
+                    "commit_sha256": sha(raw["COMMIT.json"]),
+                },
+                "contract": self.preflight([object_id])["contract"],
+                "status": "candidate_tiles_require_tile_level_qa",
+                "items": items,
+            }
+            manifest_path = f"{root}/ingestion_manifest.json"
+            operations.append(
+                CommitOperationAdd(
+                    path_in_repo=manifest_path,
+                    path_or_fileobj=json.dumps(
+                        manifest,
+                        indent=2,
+                        sort_keys=True,
+                    ).encode(),
+                )
+            )
+
+            ledger["objects"][object_id] = {
+                "manifest_path": manifest_path,
+                "tiles": len(items),
+                "positive": sum(item["positive"] for item in items),
+                "source_group": group,
+                "source_group_origin": group_origin,
+                "ingestion_manifest_schema_version": manifest["schema_version"],
+            }
+            results.append(
+                ledger["objects"][object_id]
+                | {"sample_id": object_id}
+            )
+
+        if not results:
+            return {
+                "ok": True,
+                "message": "No new objects selected.",
+                "objects": [],
+            }
+
+        operations.append(
+            CommitOperationAdd(
+                path_in_repo=settings.ledger_path,
+                path_or_fileobj=json.dumps(
+                    ledger,
+                    indent=2,
+                    sort_keys=True,
+                ).encode(),
+            )
+        )
+        commit = self.api.create_commit(
+            repo_id=settings.dataset_repo,
+            repo_type="dataset",
+            revision=settings.dataset_revision,
+            operations=operations,
+            commit_message=(
+                f"ingest {len(results)} detector-training object(s)"
+            ),
+        )
+        return {
+            "ok": True,
+            "commit_oid": commit.oid,
+            "objects": results,
+            "operations": len(operations),
+        }
