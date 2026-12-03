@@ -16,12 +16,6 @@ from .storage import (
     HFTrainingStore,
     item_id as make_item_id,
 )
-from .training import (
-    cancel as cancel_training,
-    capabilities as training_capabilities,
-    launch,
-    status as training_status_value,
-)
 
 router = APIRouter(prefix='/api/training-library', tags=['training-library'])
 MAX_PATH_LENGTH = 1_000
@@ -405,49 +399,3 @@ def release(body: ReleaseRequest) -> None:
     )
 
 
-@router.get('/training-capabilities')
-def get_training_capabilities() -> dict[str, Any]:
-    return training_capabilities()
-
-
-@router.post('/training-runs')
-def train(body: TrainingRequest) -> dict[str, Any]:
-    try:
-        return launch(
-            body.release_id,
-            body.epochs,
-            body.imgsz,
-            body.batch,
-            body.device,
-            model=body.model,
-            patience=body.patience,
-            workers=body.workers,
-        )
-    except ValueError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
-    except RuntimeError as error:
-        raise HTTPException(status_code=409, detail=str(error)) from error
-    except Exception as error:
-        raise HTTPException(status_code=502, detail='The challenger training process could not be launched.') from error
-
-
-@router.get('/training-runs/{run_id}')
-def get_training_status(run_id: str) -> dict[str, Any]:
-    try:
-        return training_status_value(run_id)
-    except FileNotFoundError as error:
-        raise HTTPException(status_code=404, detail='Training run not found.') from error
-    except ValueError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
-    except Exception as error:
-        raise HTTPException(status_code=500, detail='Training run status could not be read.') from error
-
-
-@router.post('/training-runs/{run_id}/cancel')
-def cancel_training_run(run_id: str) -> dict[str, Any]:
-    try:
-        return cancel_training(run_id)
-    except FileNotFoundError as error:
-        raise HTTPException(status_code=404, detail='Training run not found.') from error
-    except ValueError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
