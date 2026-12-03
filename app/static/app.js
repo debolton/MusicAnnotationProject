@@ -433,47 +433,75 @@ if (deleteBatchDialog) {
 
 function determineBatchResumePoint(batch) {
     const pages = orderedBatchPages(batch);
-    if (!pages.length) throw new Error('The batch contains no page records.');
+    if (!pages.length) {
+        throw new Error('The batch contains no page records.');
+    }
+
+    // Returning to mask review intentionally leaves correction_status=FAILED
+    // while the mask is editable. Resume that mask before checking failures.
+    const maskReady = pages.find(item =>
+        item.yolo_status === 'SUCCEEDED' &&
+        (
+            item.mask_review_status === 'READY' ||
+            item.mask_review_status === 'IN_PROGRESS'
+        )
+    );
+    if (maskReady) {
+        return { phase: 'mask-review', page: maskReady };
+    }
 
     const failed = pages.find(item =>
-        item.yolo_status === 'FAILED' || item.correction_status === 'FAILED'
+        item.yolo_status === 'FAILED' ||
+        item.correction_status === 'FAILED'
     );
     if (failed) {
         const pageNumber = Number(failed.page_index) + 1;
         throw new Error(
-            `Page ${pageNumber} failed during ${failed.last_error_stage || 'processing'}: ` +
+            `Page ${pageNumber} failed during ` +
+            `${failed.last_error_stage || 'processing'}: ` +
             `${failed.last_error_message || 'No error detail was recorded.'}`
         );
     }
 
-    const maskReady = pages.find(item =>
-        item.mask_review_status === 'READY' ||
-        item.mask_review_status === 'IN_PROGRESS'
-    );
-    if (maskReady) return { phase: 'mask-review', page: maskReady };
-
     const maskPreparing = pages.find(item =>
-        item.yolo_status === 'PENDING' || item.yolo_status === 'RUNNING'
+        item.yolo_status === 'PENDING' ||
+        item.yolo_status === 'RUNNING'
     );
-    if (maskPreparing) return { phase: 'mask-preparing', page: maskPreparing };
+    if (maskPreparing) {
+        return {
+            phase: batch.auto_authorise_masks
+                ? 'auto-authorising'
+                : 'mask-preparing',
+            page: maskPreparing
+        };
+    }
 
     const correctionReady = pages.find(item =>
         item.correction_status === 'SUCCEEDED' &&
         item.correction_review_status === 'READY'
     );
-    if (correctionReady) return { phase: 'correction-review', page: correctionReady };
+    if (correctionReady) {
+        return { phase: 'correction-review', page: correctionReady };
+    }
 
     const correctionProcessing = pages.find(item =>
         item.mask_review_status === 'AUTHORISED' &&
-        (item.correction_status === 'PENDING' || item.correction_status === 'RUNNING')
+        (
+            item.correction_status === 'PENDING' ||
+            item.correction_status === 'RUNNING'
+        )
     );
-    if (correctionProcessing) return { phase: 'correction-processing', page: correctionProcessing };
+    if (correctionProcessing) {
+        return { phase: 'correction-processing', page: correctionProcessing };
+    }
 
     const allReviewed = pages.every(item =>
         item.correction_review_status === 'APPROVED' ||
         item.correction_review_status === 'REJECTED'
     );
-    if (allReviewed) return { phase: 'complete', page: pages[pages.length - 1] };
+    if (allReviewed) {
+        return { phase: 'complete', page: pages[pages.length - 1] };
+    }
 
     throw new Error('The batch is active, but no resumable page state was found.');
 }
@@ -551,6 +579,11 @@ async function openBatchResumePoint(batch, resumePoint) {
         case 'complete':
             resetForNextUpload();
             status('All corrected pages have been reviewed. Select the next file or batch.');
+            return;
+
+        case 'auto-authorising':
+            await waitForAutoAuthorisedBatch(batch.batch_id);
+            await beginCorrectionReview();
             return;
 
         default:
