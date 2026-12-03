@@ -31,7 +31,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-OPERATOR_VERSION = "8.9.1"
+OPERATOR_VERSION = "8.9.2"
 PARENT_OPERATOR_VERSION = "8.9"
 OPERATOR_POLICY = "Notebook75_C1_PRESERVE_RING2"
 
@@ -710,13 +710,27 @@ class V88Operator:
             "uses_clean_truth": False,
         }
 
+        empty_routes = {
+            name: np.zeros(observed.shape, dtype=bool)
+            for name in (
+                "preserve",
+                "remove",
+                "ambiguous",
+                "horizontal",
+                "vertical",
+                "compact",
+            )
+        }
+        empty_routes["paper"] = observed.copy()
+        empty_routes["normalised"] = observed.copy()        
+
         return PageResult(
             corrected=corrected,
             observed=observed.copy(),
             authoritative_mask=empty_bool.copy(),
             baseline_v78=observed.copy(),
-            telea=telea,
-            baseline_routes=routes,
+            telea=observed.copy(),
+            baseline_routes=empty_routes,
             m3_mask=empty_bool.copy(),
             m5_remove_mask=empty_bool.copy(),
             safe_remove_mask=empty_bool.copy(),
@@ -929,21 +943,21 @@ class V89Operator(V88Operator):
                 delta,
                 ring2 & (parent.observed != parent.corrected),
             ),
-            "V8.9.1 delta is not exactly Ring-2 delta.",
+            "V8.9.2 delta is not exactly Ring-2 delta.",
         )
         _require(
             np.array_equal(
                 corrected[~ring2],
                 parent.corrected[~ring2],
             ),
-            "V8.9.1 changed non-Ring-2 pixel.",
+            "V8.9.2 changed non-Ring-2 pixel.",
         )
         _require(
             np.array_equal(
                 corrected[ring2],
                 parent.observed[ring2],
             ),
-            "V8.9.1 failed exact Ring-2 preservation.",
+            "V8.9.2 failed exact Ring-2 preservation.",
         )
 
         v89_audit = {
@@ -961,15 +975,15 @@ class V89Operator(V88Operator):
             "no_op_reason": parent.audit.get("no_op_reason"),
         }
         audit = dict(parent.audit)
-        audit["v8_9_1"] = v89_audit
+        audit["v8_9_2"] = v89_audit
 
         return V89PageResult(
             corrected=corrected,
             observed=parent.observed,
             authoritative_mask=parent.authoritative_mask,
             baseline_v78=parent.baseline_v78,
-            telea=telea,
-            baseline_routes=routes,
+            telea=parent.telea,
+            baseline_routes=parent.baseline_routes,
             m3_mask=parent.m3_mask,
             m5_remove_mask=parent.m5_remove_mask,
             safe_remove_mask=parent.safe_remove_mask,
