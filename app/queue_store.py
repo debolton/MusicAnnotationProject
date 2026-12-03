@@ -1486,7 +1486,7 @@ class QueueStore:
                     b.last_error_stage,
                     b.last_error_type,
                     b.last_error_message,
-                    b.auto_authorise_masks
+                    b.auto_authorise_masks,
 
                     COUNT(p.page_id)
                         AS page_count,
