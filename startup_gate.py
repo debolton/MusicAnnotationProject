@@ -253,36 +253,11 @@ STARTUP_VERDICT = {
 }
 write_json(STARTUP_EVIDENCE / "startup_verdict.json", STARTUP_VERDICT)
 
-print(
-    f"{HF_VERSION} startup verdict:",
-    json.dumps(STARTUP_VERDICT, indent=2, default=str),
-)
-
 
 # ---------------------------------------------------------------------------
 # Command-line / Docker build report
 # ---------------------------------------------------------------------------
 
 if __name__ == "__main__":
-    print(
-        json.dumps(
-            {
-                "startup_integrity_gate_passed": True,
-                "hf_storage_visible": True,
-                "hf_storage": STARTUP_GATE_RECORD["hf_storage"],
-#                "v78_equivalence_passed": True,
-                "v89_a1_identity_passed": True,
-                "app_version": APP_VERSION,
-                "hf_version": HF_VERSION,
-                "a1_policy_id": A1_POLICY_ID,
-                "packages": STARTUP_GATE_RECORD["package_versions"],
-                "startup_gate_record": STARTUP_GATE_RECORD,
-                "startup_verdict": STARTUP_VERDICT,
-                "startup_evidence_directory": str(
-                    STARTUP_EVIDENCE.resolve()
-                ),
-            },
-            indent=2,
-            default=str,
-        )
-    )
+    f"{HF_VERSION} startup verdict:",
+    print(json.dumps(STARTUP_VERDICT, indent=2, default=str))
