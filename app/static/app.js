@@ -1311,17 +1311,30 @@ document.querySelectorAll('[data-decision]').forEach(button => {
                 );
                 const transition = await readResponse(transitionResponse);
                 if (!transitionResponse.ok) {
-                    status('Return to mask failed: ' + describeError(transition, `HTTP ${transitionResponse.status}`));
+                    status(
+                        'Return to mask failed: ' +
+                        describeError(transition, `HTTP ${transitionResponse.status}`)
+                    );
                     return;
                 }
-                if (transition.overlay_url) mask.src = cacheBust(transition.overlay_url);
+
                 clearActionState($('authorise'));
                 if ($('package')) clearActionState($('package'));
-                if ($('download')) $('download').classList.remove('completed');
+                if ($('download')) {
+                    $('download').classList.remove('completed');
+                }
                 document.querySelectorAll('[data-decision]').forEach(clearActionState);
-                showStage('review');
+
+                loadSessionPage({
+                    page_id: sid,
+                    page_index: pageIndex,
+                    image_url: `/api/session/${sid}/image`,
+                    overlay_url:
+                        transition.overlay_url ||
+                        `/api/session/${sid}/overlay?rev=0`
+                });
+
                 status('Correction invalidated. The mask is unlocked for further review.');
-                $('review').scrollIntoView({ behavior: 'smooth' });
                 return;
             }
 

@@ -1591,7 +1591,7 @@ class QueueStore:
                     b.last_error_stage,
                     b.last_error_type,
                     b.last_error_message,
-                    b.auto_authorise_masks
+                    b.auto_authorise_masks,
 
                 ORDER BY
                     b.created_utc DESC
