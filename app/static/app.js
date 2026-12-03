@@ -86,13 +86,11 @@ function cancelWorkflowPolling() {
     cancelCorrectionPolling();
 }
 
-const waitingDismiss = $('waiting-popover-dismiss');
-if (waitingDismiss) waitingDismiss.onclick = hideWaiting;
 
-const backToStart = $('back-to-start');
-if (backToStart) backToStart.onclick = () => {
+function returnToUploadForLater() {
     hideWaiting();
     cancelWorkflowPolling();
+
     sid = null;
     batchId = null;
     pageIndex = 0;
@@ -100,15 +98,27 @@ if (backToStart) backToStart.onclick = () => {
     sourceFilename = null;
     maskSessionIds = [];
     correctionReviewIndex = -1;
+
     page.removeAttribute('src');
     mask.removeAttribute('src');
     $('original').removeAttribute('src');
     $('corrected').removeAttribute('src');
     ctx.clearRect(0, 0, cv.width, cv.height);
+
     showStage('upload');
     status('Batch left for later. Resume it from “Browse incomplete batches”.');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-};
+}
+
+const backToStart = $('back-to-start');
+if (backToStart) {
+    backToStart.onclick = returnToUploadForLater;
+}
+
+const waitingDismiss = $('waiting-popover-dismiss');
+if (waitingDismiss) {
+    waitingDismiss.onclick = returnToUploadForLater;
+}
 
 function showStage(stageName) {
     workflowPhase = stageName;
@@ -500,6 +510,7 @@ function determineBatchResumePoint(batch) {
         item.correction_review_status === 'REJECTED'
     );
     if (allReviewed) {
+        
         return { phase: 'complete', page: pages[pages.length - 1] };
     }
 
@@ -806,17 +817,29 @@ $('generate').onclick = async () => {
         correctionReviewIndex = -1;
 
         if (autoAuthoriseMasks) {
-            waitingStatus(
-                'Masks will be auto-authorised. Preparing corrected pages...',
-                'Preparing cleanup'
-            );
+            maskPollController = new AbortController();
+            const controller = maskPollController;
 
-            await waitForAutoAuthorisedBatch(
-                batchId
-            );
+            try {
+                waitingStatus(
+                    'Masks will be auto-authorised. Preparing corrected pages...',
+                    'Preparing cleanup'
+                );
 
-            markCompleted(generateButton);
-            await beginCorrectionReview();
+                await waitForAutoAuthorisedBatch(batchId, {
+                    signal: controller.signal
+                });
+
+                if (controller.signal.aborted) return;
+
+                markCompleted(generateButton);
+                await beginCorrectionReview();
+            } finally {
+                if (maskPollController === controller) {
+                    maskPollController = null;
+                }
+            }
+
             return;
         }
 
@@ -1385,35 +1408,74 @@ async function downloadCleanPdf(url, filename) {
 }
 
 async function loadNextCorrection() {
-    if (!batchId) throw new Error('The current correction is not attached to a batch.');
-    waitingStatus('Finding the next corrected page requiring review...', 'Preparing next page');
+    if (!batchId) {
+        throw new Error('The current correction is not attached to a batch.');
+    }
+
+    cancelCorrectionPolling();
+    correctionPollController = new AbortController();
+    const controller = correctionPollController;
+    const signal = controller.signal;
+
+    waitingStatus(
+        'Finding the next corrected page requiring review...',
+        'Preparing next page'
+    );
 
     try {
         while (true) {
-            const response = await fetch(`/api/batch/${encodeURIComponent(batchId)}`, {
-                method: 'GET',
-                cache: 'no-store'
-            });
+            const response = await fetch(
+                `/api/batch/${encodeURIComponent(batchId)}`,
+                {
+                    method: 'GET',
+                    cache: 'no-store',
+                    signal
+                }
+            );
             const batch = await readResponse(response);
-            if (!response.ok) throw new Error(describeError(batch, `HTTP ${response.status}`));
+
+            if (!response.ok) {
+                throw new Error(
+                    describeError(batch, `HTTP ${response.status}`)
+                );
+            }
 
             const pages = orderedBatchPages(batch);
-            if (!pages.length) throw new Error('The batch contains no page records.');
+            if (!pages.length) {
+                throw new Error('The batch contains no page records.');
+            }
+
             pageCount = Number(batch.page_count) || pages.length;
-            maskSessionIds = pages.map(item => item.page_id).filter(Boolean);
+            maskSessionIds = pages
+                .map(item => item.page_id)
+                .filter(Boolean);
 
             const nextPage = pages.find(item =>
                 item.correction_status === 'SUCCEEDED' &&
                 item.correction_review_status === 'READY'
             );
+
             if (nextPage) {
-                const nextIndex = pages.findIndex(item => item.page_id === nextPage.page_id);
-                if (nextIndex < 0) throw new Error('Could not locate the next correction page.');
+                const nextIndex = pages.findIndex(
+                    item => item.page_id === nextPage.page_id
+                );
+
+                if (nextIndex < 0) {
+                    throw new Error('Could not locate the next correction page.');
+                }
+
+                if (correctionPollController === controller) {
+                    correctionPollController = null;
+                }
+
                 await loadCorrectionAt(nextIndex);
                 return;
             }
 
-            const failedPage = pages.find(item => item.correction_status === 'FAILED');
+            const failedPage = pages.find(
+                item => item.correction_status === 'FAILED'
+            );
+
             if (failedPage) {
                 throw new Error(
                     `Correction failed for page ${Number(failedPage.page_index) + 1}: ` +
@@ -1427,32 +1489,41 @@ async function loadNextCorrection() {
             );
 
             if (allReviewed) {
-                hideWaiting();
+                resetForNextUpload();
                 status(
-                    'All corrected pages have been reviewed. ' +
-                    'You can leave this batch or start another upload.'
+                    'All pages in this batch have been reviewed. ' +
+                    'You can start another upload.'
                 );
                 return;
+            }
             }
 
             const processingPage = pages.find(item =>
                 item.correction_status === 'PENDING' ||
                 item.correction_status === 'RUNNING'
             );
+
             if (!processingPage) {
-                throw new Error('No corrected page is available for review, but the batch is not complete.');
+                throw new Error(
+                    'No corrected page is available for review, but the batch is not complete.'
+                );
             }
 
             waitingStatus(
                 `Waiting for cleanup page ${Number(processingPage.page_index) + 1} of ${pageCount}...`,
                 'Preparing corrected page'
             );
-            await sleep(500);
+
+            await sleep(500, signal);
         }
     } catch (error) {
         if (error.name !== 'AbortError') {
             hideWaiting();
             status('Could not load the next corrected page: ' + error.message);
+        }
+    } finally {
+        if (correctionPollController === controller) {
+            correctionPollController = null;
         }
     }
 }
