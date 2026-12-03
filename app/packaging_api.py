@@ -222,3 +222,37 @@ def create_packaging_router(
         }
 
     return router
+
+    @router.get("/api/batches/recent-clean")
+    def recent_clean_files(limit: int = 10):
+        limit = max(1, min(limit, 50))
+        files = []
+
+        for summary in queue_store.list_batches(active_only=False):
+            if summary.get("status") != "COMPLETE":
+                continue
+
+            batch_id = summary["batch_id"]
+
+            try:
+                batch = queue_store.get_batch(batch_id)
+                path = _batch_output_path(queue_store, batch_id)
+            except (KeyError, RuntimeError):
+                continue
+
+            if not path.is_file():
+                continue
+
+            files.append({
+                "batch_id": batch_id,
+                "filename": path.name,
+                "source_filename": batch.get("source_filename"),
+                "created_utc": batch.get("created_utc"),
+                "page_count": batch.get("page_count", 0),
+                "download_url": f"/api/batch/{batch_id}/clean.pdf",
+            })
+
+            if len(files) >= limit:
+                break
+
+        return {"files": files}

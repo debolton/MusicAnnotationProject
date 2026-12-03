@@ -354,6 +354,171 @@ async function showIncompleteBatches() {
     }
 }
 
+const recentCleanFiles = $('recent-clean-files');
+const refreshRecentCleanButton = $('refresh-recent-clean');
+
+async function loadRecentCleanFiles() {
+    if (!recentCleanFiles) return;
+
+    if (refreshRecentCleanButton) {
+        refreshRecentCleanButton.disabled = true;
+    }
+
+    try {
+        const response = await fetch('/api/batches/recent-clean?limit=10', {
+            method: 'GET',
+            cache: 'no-store'
+        });
+        const data = await readResponse(response);
+
+        if (!response.ok) {
+            throw new Error(describeError(data, `HTTP ${response.status}`));
+        }
+
+        const files = Array.isArray(data.files) ? data.files : [];
+        recentCleanFiles.replaceChildren();
+
+        if (!files.length) {
+            const empty = document.createElement('p');
+            empty.className = 'recent-clean-empty';
+            empty.textContent = 'No recent CLEAN PDFs are available.';
+            recentCleanFiles.appendChild(empty);
+            return;
+        }
+
+        for (const file of files) {
+            const row = document.createElement('div');
+            row.className = 'recent-clean-item';
+
+            const details = document.createElement('div');
+            details.className = 'recent-clean-item__details';
+
+            const name = document.createElement('strong');
+            name.textContent = file.filename || 'CLEAN PDF';
+
+            const meta = document.createElement('small');
+            const date = file.created_utc
+                ? new Date(file.created_utc).toLocaleString()
+                : '';
+            const pages = Number(file.page_count) || 0;
+            meta.textContent = [
+                date,
+                pages ? `${pages} page${pages === 1 ? '' : 's'}` : ''
+            ].filter(Boolean).join(' · ');
+
+            const link = document.createElement('a');
+            link.className = 'button button--primary';
+            link.href = file.download_url;
+            link.textContent = 'Download again';
+
+            details.append(name, meta);
+            row.append(details, link);
+            recentCleanFiles.appendChild(row);
+        }
+    } catch (error) {
+        recentCleanFiles.replaceChildren();
+
+        const message = document.createElement('p');
+        message.className = 'recent-clean-error';
+        message.textContent =
+            'Could not load recent CLEAN PDFs: ' + error.message;
+        recentCleanFiles.appendChild(message);
+    } finally {
+        if (refreshRecentCleanButton) {
+            refreshRecentCleanButton.disabled = false;
+        }
+    }
+}
+
+if (refreshRecentCleanButton) {
+    refreshRecentCleanButton.addEventListener('click', loadRecentCleanFiles);
+}
+
+const recentCleanFiles = $('recent-clean-files');
+const refreshRecentCleanButton = $('refresh-recent-clean');
+
+async function loadRecentCleanFiles() {
+    if (!recentCleanFiles) return;
+
+    if (refreshRecentCleanButton) {
+        refreshRecentCleanButton.disabled = true;
+    }
+
+    try {
+        const response = await fetch('/api/batches/recent-clean?limit=10', {
+            method: 'GET',
+            cache: 'no-store'
+        });
+        const data = await readResponse(response);
+
+        if (!response.ok) {
+            throw new Error(
+                describeError(data, `HTTP ${response.status}`)
+            );
+        }
+
+        const files = Array.isArray(data.files) ? data.files : [];
+        recentCleanFiles.replaceChildren();
+
+        if (!files.length) {
+            const empty = document.createElement('p');
+            empty.className = 'recent-clean-empty';
+            empty.textContent = 'No recent CLEAN PDFs are available.';
+            recentCleanFiles.appendChild(empty);
+            return;
+        }
+
+        for (const file of files) {
+            const row = document.createElement('div');
+            row.className = 'recent-clean-item';
+
+            const details = document.createElement('div');
+            details.className = 'recent-clean-item__details';
+
+            const name = document.createElement('strong');
+            name.textContent = file.filename || 'CLEAN PDF';
+
+            const meta = document.createElement('small');
+            const date = file.created_utc
+                ? new Date(file.created_utc).toLocaleString()
+                : '';
+            const pages = Number(file.page_count) || 0;
+            meta.textContent = [
+                date,
+                pages ? `${pages} page${pages === 1 ? '' : 's'}` : ''
+            ].filter(Boolean).join(' · ');
+
+            const link = document.createElement('a');
+            link.className = 'button button--primary';
+            link.href = file.download_url;
+            link.textContent = 'Download again';
+
+            details.append(name, meta);
+            row.append(details, link);
+            recentCleanFiles.appendChild(row);
+        }
+    } catch (error) {
+        recentCleanFiles.replaceChildren();
+
+        const message = document.createElement('p');
+        message.className = 'recent-clean-error';
+        message.textContent =
+            'Could not load recent CLEAN PDFs: ' + error.message;
+        recentCleanFiles.appendChild(message);
+    } finally {
+        if (refreshRecentCleanButton) {
+            refreshRecentCleanButton.disabled = false;
+        }
+    }
+}
+
+if (refreshRecentCleanButton) {
+    refreshRecentCleanButton.addEventListener(
+        'click',
+        loadRecentCleanFiles
+    );
+}
+
 const deleteBatchDialog = $('delete-batch-dialog');
 const deleteBatchName = $('delete-batch-name');
 const deleteBatchError = $('delete-batch-error');
@@ -1553,6 +1718,7 @@ function resetForNextUpload() {
     setMode('pan');
     showStage('upload');
     status('Select the next file or batch.');
+    loadRecentCleanFiles();
 }
 
 /* ============================================================
@@ -1652,6 +1818,7 @@ document.addEventListener('keydown', event => {
 setMode('pan');
 hideWaiting();
 showStage('upload');
+loadRecentCleanFiles();
 if ($('download')) {
     $('download').hidden = true;
     $('download').removeAttribute('href');
