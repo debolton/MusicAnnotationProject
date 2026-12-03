@@ -18,6 +18,11 @@ from . import store
 from .a1_operator import A1Operator
 from .a5_n88_operator import A5N88Config, run_a5_n88
 
+import logging
+import time
+
+log = logging.getLogger(__name__)
+
 
 APP_VERSION = "4.8.0-alpha-n88-heavyworker"
 A1_POLICY_ID = "Notebook87-A1-from-frozen-V8.9"
@@ -488,6 +493,8 @@ def run_correction_stage(
     immediately before output publication.
     """
 
+
+
     directory = store.folder(sid)
     staging: Path | None = None
 
@@ -543,11 +550,16 @@ def run_correction_stage(
         _check_job_current(validate_current, phase="before model execution")
         _validate_authoritative_revision(sid, authoritative_revision)
 
+        a1_started = time.perf_counter()
+
         a1_result = a1_operator.run(
             observed=observed,
             reviewed_seed=reviewed_seed,
             page=sid,
         )
+
+        a1_seconds = time.perf_counter() - a1_started
+
         if not isinstance(a1_result, dict):
             raise RuntimeError("A1 operator returned a non-dictionary result")
 
@@ -591,6 +603,8 @@ def run_correction_stage(
             observed.shape,
         )
 
+        a5_started = time.perf_counter()
+
         n88 = run_a5_n88(
             observed=observed,
             a1_output=a1,
@@ -605,6 +619,18 @@ def run_correction_stage(
             p_print_available=np.zeros(observed.shape, np.float32),
             eligible_mask=mask & ambiguous,
             config=a5_n88_config,
+        )
+
+        a5_seconds = time.perf_counter() - a5_started
+
+        log.info(
+            "Correction timings page=%s A1=%.3fs A5-N88=%.3fs "
+            "mask_pixels=%d eligible_pixels=%d",
+            sid,
+            a1_seconds,
+            a5_seconds,
+            int(mask.sum()),
+            int((mask & ambiguous).sum()),
         )
 
         result = dict(a1_result)
