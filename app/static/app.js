@@ -1179,7 +1179,6 @@ function showCorrectionResult(data) {
     $('original').src = cacheBust(data.original_url);
     $('corrected').src = cacheBust(data.corrected_url);
     document.querySelectorAll('[data-decision]').forEach(clearActionState);
-    ensureNextPageButton().hidden = true;
     status(pageCount > 1
         ? `Cleanup review ${correctionReviewIndex + 1} of ${pageCount}.`
         : 'Cleanup complete. Review the corrected page.'
@@ -1339,27 +1338,22 @@ document.querySelectorAll('[data-decision]').forEach(button => {
             }
 
             markDecision(button, decision);
+
             if (decision === 'approved') {
                 if (data.pdf_url) {
-                    waitingStatus('Approved. Evidence saved. Downloading CLEAN PDF...', 'Downloading CLEAN PDF');
+                    waitingStatus(
+                        'Approved. Evidence saved. Downloading CLEAN PDF...',
+                        'Downloading CLEAN PDF'
+                    );
                     await downloadCleanPdf(data.pdf_url, data.pdf_filename);
-                    status(`Approved. Evidence saved and ${data.pdf_filename} downloaded.`);
-                } else {
-                    status(`Approved. Evidence saved. ${data.approved_page_count || 1} of ${data.page_count || pageCount} pages approved.`);
                 }
 
-                const nextButton = ensureNextPageButton();
-                if (data.batch_complete) {
-                    nextButton.textContent = 'Next batch';
-                    nextButton.onclick = resetForNextUpload;
-                } else {
-                    nextButton.textContent = 'Next outstanding page';
-                    nextButton.onclick = loadNextCorrection;
-                }
-                nextButton.hidden = false;
-            } else {
-                status(`Whole-page decision saved: ${data.status}.`);
+                await loadNextCorrection();
+            } else if (decision === 'flag_failure') {
+                status(`Correction failure recorded: ${data.status}.`);
+                await loadNextCorrection();
             }
+ 
         } catch (error) {
             status('Whole-page decision failed: ' + error.message);
         } finally {
@@ -1369,20 +1363,7 @@ document.querySelectorAll('[data-decision]').forEach(button => {
     };
 });
 
-function ensureNextPageButton() {
-    let button = $('next-page');
-    if (button) return button;
-    button = document.createElement('button');
-    button.id = 'next-page';
-    button.type = 'button';
-    button.textContent = 'Next outstanding page';
-    button.hidden = true;
-    button.className = 'button';
-    const host = $('whole') || document.body;
-    host.appendChild(button);
-    button.onclick = loadNextCorrection;
-    return button;
-}
+
 
 async function downloadCleanPdf(url, filename) {
     const response = await fetch(url, { cache: 'no-store' });
@@ -1405,7 +1386,6 @@ async function downloadCleanPdf(url, filename) {
 
 async function loadNextCorrection() {
     if (!batchId) throw new Error('The current correction is not attached to a batch.');
-    ensureNextPageButton().hidden = true;
     waitingStatus('Finding the next corrected page requiring review...', 'Preparing next page');
 
     try {
@@ -1445,13 +1425,13 @@ async function loadNextCorrection() {
                 item.correction_review_status === 'APPROVED' ||
                 item.correction_review_status === 'REJECTED'
             );
+
             if (allReviewed) {
                 hideWaiting();
-                const nextButton = ensureNextPageButton();
-                nextButton.textContent = 'Next batch';
-                nextButton.onclick = resetForNextUpload;
-                nextButton.hidden = false;
-                status('All corrected pages have been reviewed.');
+                status(
+                    'All corrected pages have been reviewed. ' +
+                    'You can leave this batch or start another upload.'
+                );
                 return;
             }
 
@@ -1497,7 +1477,6 @@ function resetForNextUpload() {
     $('corrected').removeAttribute('src');
     $('note').value = '';
     ctx.clearRect(0, 0, cv.width, cv.height);
-    ensureNextPageButton().hidden = true;
     document.querySelectorAll('[data-decision]').forEach(clearActionState);
     clearActionState($('authorise'));
     clearActionState($('generate'));
@@ -1640,12 +1619,10 @@ if ($('download')) {
         }
         const review = $('review');
         const whole = $('whole');
-        const nextButton = $('next-page');
         let active = 0;
         if (review && !review.hidden) active = 1;
         if (whole && !whole.hidden) active = 2;
         if (workflowPhase === 'whole') active = 2;
-        if (nextButton && !nextButton.hidden && nextButton.textContent === 'Next batch') active = 3;
         steps.forEach((step, index) => step.classList.toggle('step--active', index === active));
     };
 
