@@ -55,6 +55,21 @@ function esc(value) {
   );
 }
 
+function displayFilename(path) {
+  const clean = String(path || '').split('/').filter(Boolean).pop();
+  return clean || 'Unknown file';
+}
+
+function truncateSource(value) {
+  const source = String(value || '').trim();
+
+  if (source.length <= 8) {
+    return source;
+  }
+
+  return `${source.slice(0, 5)}...`;
+}
+
 
 function revisionToken() {
   return encodeURIComponent(
@@ -170,6 +185,18 @@ async function load() {
   }
 }
 
+function issueMarkup(issue) {
+  const text = String(issue || '').trim();
+
+  if (
+    !text ||
+    text.toLowerCase() === 'unreviewed'
+  ) {
+    return '';
+  }
+
+  return `<p class="training-card__issue">${esc(text)}</p>`;
+}
 
 function cardMarkup(item) {
   const protectedWarning = item.protected
@@ -179,11 +206,6 @@ function cardMarkup(item) {
       '</p>'
     )
     : '';
-
-  const imageFallback =
-    fileUrl(item.image_path)
-      .replaceAll('&', '&amp;')
-      .replaceAll("'", '&#39;');
 
   return `
     <article
@@ -208,35 +230,46 @@ function cardMarkup(item) {
       </div>
 
       <div class="training-card__body">
-        <div class="training-card__path">
-          ${esc(item.image_path)}
+        <div
+          class="training-card__path"
+          title="${esc(item.image_path)}"
+        >
+          ${esc(displayFilename(item.image_path))}
         </div>
 
         <div class="training-card__meta">
-          ${esc(item.source_group)} · ${esc(item.role)}
+          <span
+            title="${esc(item.source_group)}"
+            class="training-card__source"
+          >
+            ${esc(truncateSource(item.source_group))}
+          </span>
+          · ${esc(item.role)}
         </div>
 
-        <span
-          class="status-pill status-pill--${esc(item.status)}"
-          data-role="status"
-        >
-          ${esc(
-            (item.status || 'needs_review')
-              .replaceAll('_', ' ')
-          )}
-        </span>
+        <div class="training-card__actions">
+          <span
+            class="status-pill status-pill--${esc(item.status)}"
+            data-role="status"
+          >
+            ${esc(
+              (item.status || 'needs_review')
+                .replaceAll('_', ' ')
+            )}
+          </span>
 
-        <p>${esc(item.issue || '')}</p>
+          <button
+            type="button"
+            data-action="review"
+            class="training-card__review"
+          >
+            Review
+          </button>
+        </div>
 
-        ${protectedWarning}
-
-        <button
-          type="button"
-          data-action="review"
-        >
-          Review / correct
-        </button>
+        ${issueMarkup(item.issue)}
       </div>
+      
     </article>
   `;
 }
