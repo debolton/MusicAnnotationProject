@@ -223,9 +223,6 @@ def correction_job(
         validate_current=validate_current,
         a1_operator=get_a1_operator(),
         a5_n88_runner=get_a5_n88_runner(),
-        a5_n88_config=(
-            get_a5_n88_config()
-        ),
     )
 
 
