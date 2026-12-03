@@ -18,7 +18,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 
 V89_DIR = ROOT / "frozen" / "v8_9"
-V89_OPERATOR_PATH = V89_DIR / "v8_9_1_operator.py"
+V89_OPERATOR_PATH = V89_DIR / "v8_9_2_operator.py"
 
 P_PRINT_BUNDLE = (
     ROOT
@@ -715,27 +715,15 @@ class A1Operator:
             )
 
         telea = _require_uint8_image(
-            self._telea_reconstruct(
-                observed_u8,
-                prepared_u8,
-            ),
+            _result_value(v89_result, "telea"),
             "frozen V8.9 Telea page",
             shape,
         )
 
-        rebuilt_baseline_value, routes = (
-            _normalise_geometry_result(
-                self._geometry_t80(
-                    observed_u8,
-                    prepared_u8,
-                    telea,
-                )
-            )
-        )
-
+        routes = _result_value(v89_result, "baseline_routes")
         rebuilt_baseline = _require_uint8_image(
-            rebuilt_baseline_value,
-            "rebuilt frozen V8.9 V7.8 baseline",
+            _result_value(v89_result, "baseline_v78"),
+            "frozen V8.9 V7.8 baseline",
             shape,
         )
 
