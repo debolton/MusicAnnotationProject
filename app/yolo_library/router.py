@@ -9,7 +9,7 @@ import numpy as np
 from fastapi import APIRouter, HTTPException, Query, Response
 from PIL import Image, ImageDraw, UnidentifiedImageError
 
-from .models import AtomicReviewBatch, ReleaseRequest, TrainingRequest
+from .models import AtomicReviewBatch, ReleaseRequest,
 from .storage import (
     AtomicBatchConflict,
     AtomicBatchValidation,
