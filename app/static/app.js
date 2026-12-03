@@ -1494,8 +1494,7 @@ async function loadNextCorrection() {
                     'All pages in this batch have been reviewed. ' +
                     'You can start another upload.'
                 );
-                return;
-            }
+                return;            
             }
 
             const processingPage = pages.find(item =>
