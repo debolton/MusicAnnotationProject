@@ -1,0 +1,407 @@
+      "addressing_style": "path",
+      "operation": "ListObjectsV2",
+      "list_objects_v2_passed": true,
+      "key_count_returned": 1,
+      "bucket_has_objects": true,
+      "read_only_check": true
+    },
+    "app_version": "5.4.0",
+    "hf_version": "HF-05.4.0",
+    "package_versions": {
+      "numpy": "2.4.6",
+      "torch": "2.14.1",
+      "opencv-python-headless": "4.14.0.94"
+    },
+    "v78_equivalence_passed": true,
+    "v89_a1_identity_passed": true,
+    "a1_policy_id": "NOTEBOOK87_A1_FROM_FROZEN_V8_9",
+    "v89_operator_sha256": "e4f65fcd17a9b1afbbfbd6ebe459084b83d8d56966f01f395928603a621006a7",
+    "v89_p_print_bundle_id": "/code/frozen/p_print_provider_v8_2f",
+    "v89_remove_bundle_id": "/code/frozen/notebook52f_remove_bundle",
+    "a1_identity_check": {
+      "name": "v89_notebook87_a1_startup_identity",
+      "passed": true,
+      "a1_policy_id": "NOTEBOOK87_A1_FROM_FROZEN_V8_9",
+      "v89_operator_identity_verified": true,
+      "v89_bundle_identities_verified": true,
+      "v89_operator_sha256": "e4f65fcd17a9b1afbbfbd6ebe459084b83d8d56966f01f395928603a621006a7",
+      "p_print_bundle_id": "/code/frozen/p_print_provider_v8_2f",
+      "remove_bundle_id": "/code/frozen/notebook52f_remove_bundle",
+      "page_replay_tested": false,
+      "limitation": "The frozen V8.9 operator and required bundle identities were loaded successfully. No fixture was tested for an exact page-level startup replay."
+    },
+    "v78_equivalence": {
+      "name": "ardross_v78_11_channel_startup_equivalence",
+      "channels": 11,
+      "exact_channels": 11,
+      "mismatched_channels": [],
+      "channel_comparison_csv": "/code/startup_evidence/ardross_v78_equivalence/channel_comparison.csv",
+      "passed": true
+    },
+    "python": "3.13.16",
+    "passed": true
+  },
+  "startup_evidence_directory": "/code/startup_evidence"
+}
+INFO:     Started server process [1]
+INFO:     Waiting for application startup.
+2026-12-03 12:15:17,171 INFO app.main Starting application execution lanes.
+2026-12-03 12:15:17,172 INFO app.workers Started heavy worker; correction serialisation=True.
+2026-12-03 12:15:17,172 INFO app.workers Started service executor with 2 worker(s) and 8 total slots.
+2026-12-03 12:15:17,172 INFO app.main Application execution lanes started: heavy_worker=True, service_executor=True.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:7860 (Press CTRL+C to quit)
+INFO:     10.20.14.196:46305 - "GET /?logs=build&__theme=system&__sign=eyJhbGciOiJFZERTQSIsImtpZCI6IjVHZDBvd0g5MTM2eDZjc1FvbE1zcktNWUZoRVFoUm5PVVVybEpjOUhaUEEifQ.eyJyZWFkIjp0cnVlLCJwZXJtaXNzaW9ucyI6eyJyZXBvLmNvbnRlbnQucmVhZCI6dHJ1ZX0sInJlcG9JZHMiOlsiNmIwYWU4ZTM1NjhjYTBiN2QzYzE5ODU2Il0sIm9uQmVoYWxmT2YiOnsia2luZCI6InVzZXIiLCJfaWQiOiI2YWM2Nzc4ZWUzNjkzZTk5MzY3NDY0YjEiLCJ1c2VyIjoiZGVib2x0b24iLCJzZXNzaW9uSWQiOiI2YWM3YmQ5Y2RhOGIxZWQ2OWJmZTBhN2MifSwiaWF0IjoxNzk2MzAwMTQ1LCJqdGkiOiJjN2FjMDYxMS00MTI3LTRlZjgtYWNiOS1mYzZkZTcyMDdhZTEiLCJzdWIiOiIvc3BhY2VzL2RlYm9sdG9uL011c2ljQW5ub3RhdGlvblByb2plY3QtYWxwaGEiLCJleHAiOjE3OTYzODY1NDUsImlzcyI6Imh0dHBzOi8vaHVnZ2luZ2ZhY2UuY28ifQ.dYOT-ENjjId_w3yua0cY7l96NUrpyZ2-UQsj7-ziwA-VacYbOg5pZbFwYhhAjKMJX_92yvHdoLz15ciZoq9UCA HTTP/1.1" 200 OK
+INFO:     10.20.14.196:46305 - "GET /?logs=build&__theme=system&__sign=eyJhbGciOiJFZERTQSIsImtpZCI6IjVHZDBvd0g5MTM2eDZjc1FvbE1zcktNWUZoRVFoUm5PVVVybEpjOUhaUEEifQ.eyJyZWFkIjp0cnVlLCJwZXJtaXNzaW9ucyI6eyJyZXBvLmNvbnRlbnQucmVhZCI6dHJ1ZX0sInJlcG9JZHMiOlsiNmIwYWU4ZTM1NjhjYTBiN2QzYzE5ODU2Il0sIm9uQmVoYWxmT2YiOnsia2luZCI6InVzZXIiLCJfaWQiOiI2YWM2Nzc4ZWUzNjkzZTk5MzY3NDY0YjEiLCJ1c2VyIjoiZGVib2x0b24iLCJzZXNzaW9uSWQiOiI2YWM3YmQ5Y2RhOGIxZWQ2OWJmZTBhN2MifSwiaWF0IjoxNzk2MzAwMTQ1LCJqdGkiOiJjN2FjMDYxMS00MTI3LTRlZjgtYWNiOS1mYzZkZTcyMDdhZTEiLCJzdWIiOiIvc3BhY2VzL2RlYm9sdG9uL011c2ljQW5ub3RhdGlvblByb2plY3QtYWxwaGEiLCJleHAiOjE3OTYzODY1NDUsImlzcyI6Imh0dHBzOi8vaHVnZ2luZ2ZhY2UuY28ifQ.dYOT-ENjjId_w3yua0cY7l96NUrpyZ2-UQsj7-ziwA-VacYbOg5pZbFwYhhAjKMJX_92yvHdoLz15ciZoq9UCA HTTP/1.1" 200 OK
+INFO:     10.20.14.196:46305 - "GET /static/app.js HTTP/1.1" 200 OK
+INFO:     10.20.44.101:45481 - "GET /static/icons/bandsync-horizontal.svg HTTP/1.1" 200 OK
+INFO:     10.20.44.101:43574 - "GET /static/style.css HTTP/1.1" 200 OK
+INFO:     10.20.19.46:64359 - "GET /static/control-centre/suite-nav.js HTTP/1.1" 200 OK
+INFO:     10.20.47.142:13559 - "GET /static/control-centre/suite-nav.css HTTP/1.1" 200 OK
+INFO:     10.20.19.46:10398 - "GET /?logs=build&__theme=system&__sign=eyJhbGciOiJFZERTQSIsImtpZCI6IjVHZDBvd0g5MTM2eDZjc1FvbE1zcktNWUZoRVFoUm5PVVVybEpjOUhaUEEifQ.eyJyZWFkIjp0cnVlLCJwZXJtaXNzaW9ucyI6eyJyZXBvLmNvbnRlbnQucmVhZCI6dHJ1ZX0sInJlcG9JZHMiOlsiNmIwYWU4ZTM1NjhjYTBiN2QzYzE5ODU2Il0sIm9uQmVoYWxmT2YiOnsia2luZCI6InVzZXIiLCJfaWQiOiI2YWM2Nzc4ZWUzNjkzZTk5MzY3NDY0YjEiLCJ1c2VyIjoiZGVib2x0b24iLCJzZXNzaW9uSWQiOiI2YWM3YmQ5Y2RhOGIxZWQ2OWJmZTBhN2MifSwiaWF0IjoxNzk2MzAwMTY1LCJqdGkiOiI4YTMzODNmOC0zNGUyLTRiNmMtYTQwYy04ZjlhZjhhMjMzZGMiLCJzdWIiOiIvc3BhY2VzL2RlYm9sdG9uL011c2ljQW5ub3RhdGlvblByb2plY3QtYWxwaGEiLCJleHAiOjE3OTYzODY1NjUsImlzcyI6Imh0dHBzOi8vaHVnZ2luZ2ZhY2UuY28ifQ.Xx2NpZvBHgPm7R5XYtCy9IKh4eOvbOkx7rNVVsZI7iMZSTjqjeKS_fO6GsJZLIH9pAbHT4xWMTIWJOueR8AaDg HTTP/1.1" 200 OK
+INFO:     10.20.19.46:10398 - "GET /static/app.js HTTP/1.1" 304 Not Modified
+INFO:     10.20.44.101:38797 - "GET /static/icons/bandsync-horizontal.svg HTTP/1.1" 304 Not Modified
+INFO:     10.20.14.196:10665 - "GET /static/control-centre/suite-nav.css HTTP/1.1" 304 Not Modified
+INFO:     10.20.47.142:52839 - "GET /static/control-centre/suite-nav.js HTTP/1.1" 304 Not Modified
+INFO:     10.20.47.142:15143 - "GET /static/style.css HTTP/1.1" 304 Not Modified
+INFO:     10.16.27.120:45573 - "GET /favicon.ico HTTP/1.1" 404 Not Found
+INFO:     10.16.43.65:53227 - "GET /apple-touch-icon.png HTTP/1.1" 404 Not Found
+INFO:     10.16.6.61:2242 - "GET /apple-touch-icon-precomposed.png HTTP/1.1" 404 Not Found
+INFO:     10.16.27.120:31016 - "GET /api/training-library/training-capabilities HTTP/1.1" 404 Not Found
+2026-12-03 12:16:09,868 INFO httpx2 HTTP Request: GET https://huggingface.co/api/agent-harnesses "HTTP/1.1 200 OK"
+2026-12-03 12:16:10,137 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/revision/main "HTTP/1.1 200 OK"
+2026-12-03 12:16:10,280 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/tree/main?recursive=true&expand=false "HTTP/1.1 200 OK"
+2026-12-03 12:16:10,359 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/tree/main?expand=false&recursive=true&limit=1000&cursor=ZXlKbWFXeGxYMjVoYldVaU9pSndZV2RsWDI5aWFtVmpkSE12VUdGblpURXlOeUlzSW5SeVpXVmZiMmxrSWpvaU5XSmpaVEV5WlRRd05XWTVNREUwTVRsaU1UUmhPRE0zWkRJNFltVXlOekpsWW1FM05qZGhOaUo5OjEwMDA%3D "HTTP/1.1 200 OK"
+2026-12-03 12:16:10,590 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/tree/main?expand=false&recursive=true&limit=1000&cursor=ZXlKbWFXeGxYMjVoYldVaU9pSndZV2RsWDI5aWFtVmpkSE12VUdGblpUSTFNeUlzSW5SeVpXVmZiMmxrSWpvaU5XSmpaVEV5WlRRd05XWTVNREUwTVRsaU1UUmhPRE0zWkRJNFltVXlOekpsWW1FM05qZGhOaUo5OjIwMDA%3D "HTTP/1.1 200 OK"
+2026-12-03 12:16:10,732 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/tree/main?expand=false&recursive=true&limit=1000&cursor=ZXlKbWFXeGxYMjVoYldVaU9pSndZV2RsWDI5aWFtVmpkSE12VUdGblpUQXhOQzlrWVhSaGMyVjBMMjFoYzJ0ZmRHbHNaWE12ZEhKaGFXNHZVR0ZuWlRBeE5GOTVNRGswTmw5NE1EVTFNUzV3Ym1jaUxDSjBjbVZsWDI5cFpDSTZJalZpWTJVeE1tVTBNRFZtT1RBeE5ERTVZakUwWVRnek4yUXlPR0psTWpjeVpXSmhOelkzWVRZaWZRPT06MzAwMA%3D%3D "HTTP/1.1 200 OK"
+2026-12-03 12:16:10,850 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/tree/main?expand=false&recursive=true&limit=1000&cursor=ZXlKbWFXeGxYMjVoYldVaU9pSndZV2RsWDI5aWFtVmpkSE12VUdGblpUQXlPQzlrWVhSaGMyVjBMMnhoWW1Wc2N5OTBjbUZwYmk5UVlXZGxNREk0WDNrd01EQXdYM2d4TURFMExuUjRkQ0lzSW5SeVpXVmZiMmxrSWpvaU5XSmpaVEV5WlRRd05XWTVNREUwTVRsaU1UUmhPRE0zWkRJNFltVXlOekpsWW1FM05qZGhOaUo5OjQwMDA%3D "HTTP/1.1 200 OK"
+2026-12-03 12:16:10,948 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/tree/main?expand=false&recursive=true&limit=1000&cursor=ZXlKbWFXeGxYMjVoYldVaU9pSndZV2RsWDI5aWFtVmpkSE12VUdGblpUQXpPUzlrWVhSaGMyVjBMMnhoWW1Wc2N5OTBjbUZwYmk5UVlXZGxNRE01WDNrd01EQXdYM2d3TURBd0xuUjRkQ0lzSW5SeVpXVmZiMmxrSWpvaU5XSmpaVEV5WlRRd05XWTVNREUwTVRsaU1UUmhPRE0zWkRJNFltVXlOekpsWW1FM05qZGhOaUo5OjUwMDA%3D "HTTP/1.1 200 OK"
+2026-12-03 12:16:11,058 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/tree/main?expand=false&recursive=true&limit=1000&cursor=ZXlKbWFXeGxYMjVoYldVaU9pSndZV2RsWDI5aWFtVmpkSE12VUdGblpUQTFPQzlrWVhSaGMyVjBMMnhoWW1Wc2N5OTBjbUZwYmk5UVlXZGxNRFU0WDNrd09UWXdYM2d3TXpJd0xuUjRkQ0lzSW5SeVpXVmZiMmxrSWpvaU5XSmpaVEV5WlRRd05XWTVNREUwTVRsaU1UUmhPRE0zWkRJNFltVXlOekpsWW1FM05qZGhOaUo5OjYwMDA%3D "HTTP/1.1 200 OK"
+2026-12-03 12:16:11,179 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/tree/main?expand=false&recursive=true&limit=1000&cursor=ZXlKbWFXeGxYMjVoYldVaU9pSndZV2RsWDI5aWFtVmpkSE12VUdGblpUQTNNQzlrWVhSaGMyVjBMMnhoWW1Wc2N5OTBjbUZwYmk5UVlXZGxNRGN3WDNrd016SXdYM2d3TlRVd0xuUjRkQ0lzSW5SeVpXVmZiMmxrSWpvaU5XSmpaVEV5WlRRd05XWTVNREUwTVRsaU1UUmhPRE0zWkRJNFltVXlOekpsWW1FM05qZGhOaUo5OjcwMDA%3D "HTTP/1.1 200 OK"
+2026-12-03 12:16:11,304 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/tree/main?expand=false&recursive=true&limit=1000&cursor=ZXlKbWFXeGxYMjVoYldVaU9pSndZV2RsWDI5aWFtVmpkSE12VUdGblpUQTNPUzlrWVhSaGMyVjBMMnhoWW1Wc2N5OTBjbUZwYmk5UVlXZGxNRGM1WDNreU5UWXdYM2d3TURBd0xuUjRkQ0lzSW5SeVpXVmZiMmxrSWpvaU5XSmpaVEV5WlRRd05XWTVNREUwTVRsaU1UUmhPRE0zWkRJNFltVXlOekpsWW1FM05qZGhOaUo5OjgwMDA%3D "HTTP/1.1 200 OK"
+2026-12-03 12:16:11,429 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/tree/main?expand=false&recursive=true&limit=1000&cursor=ZXlKbWFXeGxYMjVoYldVaU9pSndZV2RsWDI5aWFtVmpkSE12VUdGblpUQTVNUzlrWVhSaGMyVjBMMnhoWW1Wc2N5OTJZV3d2VUdGblpUQTVNVjk1TURZME1GOTRNVEk1Tmk1MGVIUWlMQ0owY21WbFgyOXBaQ0k2SWpWaVkyVXhNbVUwTURWbU9UQXhOREU1WWpFMFlUZ3pOMlF5T0dKbE1qY3laV0poTnpZM1lUWWlmUT09OjkwMDA%3D "HTTP/1.1 200 OK"
+2026-12-03 12:16:11,565 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/tree/main?expand=false&recursive=true&limit=1000&cursor=ZXlKbWFXeGxYMjVoYldVaU9pSndZV2RsWDI5aWFtVmpkSE12VUdGblpUQTVPUzlrWVhSaGMyVjBMMmx0WVdkbGN5OTBjbUZwYmk5UVlXZGxNRGs1WDNrd09UWXdYM2d4TWpnd0xtcHdaeUlzSW5SeVpXVmZiMmxrSWpvaU5XSmpaVEV5WlRRd05XWTVNREUwTVRsaU1UUmhPRE0zWkRJNFltVXlOekpsWW1FM05qZGhOaUo5OjEwMDAw "HTTP/1.1 200 OK"
+2026-12-03 12:16:11,705 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/tree/main?expand=false&recursive=true&limit=1000&cursor=ZXlKbWFXeGxYMjVoYldVaU9pSndZV2RsWDI5aWFtVmpkSE12VUdGblpURXdOeTlrWVhSaGMyVjBMMnhoWW1Wc2N5OTBjbUZwYmk5UVlXZGxNVEEzWDNrd016SXdYM2d3TmpRd0xuUjRkQ0lzSW5SeVpXVmZiMmxrSWpvaU5XSmpaVEV5WlRRd05XWTVNREUwTVRsaU1UUmhPRE0zWkRJNFltVXlOekpsWW1FM05qZGhOaUo5OjExMDAw "HTTP/1.1 200 OK"
+2026-12-03 12:16:11,817 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/tree/main?expand=false&recursive=true&limit=1000&cursor=ZXlKbWFXeGxYMjVoYldVaU9pSndZV2RsWDI5aWFtVmpkSE12VUdGblpURXhOUzlrWVhSaGMyVjBMMmx0WVdkbGN5OTBjbUZwYmk5UVlXZGxNVEUxWDNreE1qZ3dYM2d3T1RZd0xtcHdaeUlzSW5SeVpXVmZiMmxrSWpvaU5XSmpaVEV5WlRRd05XWTVNREUwTVRsaU1UUmhPRE0zWkRJNFltVXlOekpsWW1FM05qZGhOaUo5OjEyMDAw "HTTP/1.1 200 OK"
+2026-12-03 12:16:11,929 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/tree/main?expand=false&recursive=true&limit=1000&cursor=ZXlKbWFXeGxYMjVoYldVaU9pSndZV2RsWDI5aWFtVmpkSE12VUdGblpURXlNeTlrWVhSaGMyVjBMMjFoYzJ0ZmRHbHNaWE12ZEhKaGFXNHZVR0ZuWlRFeU0xOTVNVFl3TUY5NE1EWTBNQzV3Ym1jaUxDSjBjbVZsWDI5cFpDSTZJalZpWTJVeE1tVTBNRFZtT1RBeE5ERTVZakUwWVRnek4yUXlPR0psTWpjeVpXSmhOelkzWVRZaWZRPT06MTMwMDA%3D "HTTP/1.1 200 OK"
+2026-12-03 12:16:12,055 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/tree/main?expand=false&recursive=true&limit=1000&cursor=ZXlKbWFXeGxYMjVoYldVaU9pSndZV2RsWDI5aWFtVmpkSE12VUdGblpURXpNaTlrWVhSaGMyVjBMMjFoYzJ0ZmRHbHNaWE12ZEhKaGFXNHZVR0ZuWlRFek1sOTVNRGsyTUY5NE1URTRNQzV3Ym1jaUxDSjBjbVZsWDI5cFpDSTZJalZpWTJVeE1tVTBNRFZtT1RBeE5ERTVZakUwWVRnek4yUXlPR0psTWpjeVpXSmhOelkzWVRZaWZRPT06MTQwMDA%3D "HTTP/1.1 200 OK"
+2026-12-03 12:16:12,193 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/tree/main?expand=false&recursive=true&limit=1000&cursor=ZXlKbWFXeGxYMjVoYldVaU9pSndZV2RsWDI5aWFtVmpkSE12VUdGblpURTBOQzlrWVhSaGMyVjBMMnhoWW1Wc2N5OTBjbUZwYmk5UVlXZGxNVFEwWDNrd05qUXdYM2d3TXpJd0xuUjRkQ0lzSW5SeVpXVmZiMmxrSWpvaU5XSmpaVEV5WlRRd05XWTVNREUwTVRsaU1UUmhPRE0zWkRJNFltVXlOekpsWW1FM05qZGhOaUo5OjE1MDAw "HTTP/1.1 200 OK"
+2026-12-03 12:16:12,303 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/tree/main?expand=false&recursive=true&limit=1000&cursor=ZXlKbWFXeGxYMjVoYldVaU9pSndZV2RsWDI5aWFtVmpkSE12VUdGblpURTFPQzlrWVhSaGMyVjBMMmx0WVdkbGN5OTBjbUZwYmk5UVlXZGxNVFU0WDNrd05qUXdYM2d3TnpneUxtcHdaeUlzSW5SeVpXVmZiMmxrSWpvaU5XSmpaVEV5WlRRd05XWTVNREUwTVRsaU1UUmhPRE0zWkRJNFltVXlOekpsWW1FM05qZGhOaUo5OjE2MDAw "HTTP/1.1 200 OK"
+2026-12-03 12:16:12,438 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/tree/main?expand=false&recursive=true&limit=1000&cursor=ZXlKbWFXeGxYMjVoYldVaU9pSndZV2RsWDI5aWFtVmpkSE12VUdGblpURTNNUzlrWVhSaGMyVjBMMjFoYzJ0ZmRHbHNaWE12ZG1Gc0wxQmhaMlV4TnpGZmVUQTVOakJmZURBMk5EQXVjRzVuSWl3aWRISmxaVjl2YVdRaU9pSTFZbU5sTVRKbE5EQTFaamt3TVRReE9XSXhOR0U0TXpka01qaGlaVEkzTW1WaVlUYzJOMkUySW4wPToxNzAwMA%3D%3D "HTTP/1.1 200 OK"
+2026-12-03 12:16:12,559 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/tree/main?expand=false&recursive=true&limit=1000&cursor=ZXlKbWFXeGxYMjVoYldVaU9pSndZV2RsWDI5aWFtVmpkSE12VUdGblpURTROUzlrWVhSaGMyVjBMMnhoWW1Wc2N5OTBjbUZwYmk5UVlXZGxNVGcxWDNreE1qZ3dYM2d3TURBd0xuUjRkQ0lzSW5SeVpXVmZiMmxrSWpvaU5XSmpaVEV5WlRRd05XWTVNREUwTVRsaU1UUmhPRE0zWkRJNFltVXlOekpsWW1FM05qZGhOaUo5OjE4MDAw "HTTP/1.1 200 OK"
+2026-12-03 12:16:12,675 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/tree/main?expand=false&recursive=true&limit=1000&cursor=ZXlKbWFXeGxYMjVoYldVaU9pSndZV2RsWDI5aWFtVmpkSE12VUdGblpURTVPUzlrWVhSaGMyVjBMMmx0WVdkbGN5OTBjbUZwYmk5UVlXZGxNVGs1WDNreE1qZ3dYM2d3TmpRd0xtcHdaeUlzSW5SeVpXVmZiMmxrSWpvaU5XSmpaVEV5WlRRd05XWTVNREUwTVRsaU1UUmhPRE0zWkRJNFltVXlOekpsWW1FM05qZGhOaUo5OjE5MDAw "HTTP/1.1 200 OK"
+2026-12-03 12:16:12,921 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/tree/main?expand=false&recursive=true&limit=1000&cursor=ZXlKbWFXeGxYMjVoYldVaU9pSndZV2RsWDI5aWFtVmpkSE12VUdGblpUSXhNaTlrWVhSaGMyVjBMMmx0WVdkbGN5OTBjbUZwYmk5UVlXZGxNakV5WDNrd016SXdYM2d3TURBd0xtcHdaeUlzSW5SeVpXVmZiMmxrSWpvaU5XSmpaVEV5WlRRd05XWTVNREUwTVRsaU1UUmhPRE0zWkRJNFltVXlOekpsWW1FM05qZGhOaUo5OjIwMDAw "HTTP/1.1 200 OK"
+2026-12-03 12:16:13,039 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/tree/main?expand=false&recursive=true&limit=1000&cursor=ZXlKbWFXeGxYMjVoYldVaU9pSndZV2RsWDI5aWFtVmpkSE12VUdGblpUSXlOUzlrWVhSaGMyVjBMMjFoYzJ0ZmRHbHNaWE12ZEhKaGFXNHZVR0ZuWlRJeU5WOTVNRE15TUY5NE1EZ3dOeTV3Ym1jaUxDSjBjbVZsWDI5cFpDSTZJalZpWTJVeE1tVTBNRFZtT1RBeE5ERTVZakUwWVRnek4yUXlPR0psTWpjeVpXSmhOelkzWVRZaWZRPT06MjEwMDA%3D "HTTP/1.1 200 OK"
+2026-12-03 12:16:13,150 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/tree/main?expand=false&recursive=true&limit=1000&cursor=ZXlKbWFXeGxYMjVoYldVaU9pSndZV2RsWDI5aWFtVmpkSE12VUdGblpUSXpPUzlrWVhSaGMyVjBMMnhoWW1Wc2N5OTBjbUZwYmk5UVlXZGxNak01WDNrd01EQXdYM2d3T1RZd0xuUjRkQ0lzSW5SeVpXVmZiMmxrSWpvaU5XSmpaVEV5WlRRd05XWTVNREUwTVRsaU1UUmhPRE0zWkRJNFltVXlOekpsWW1FM05qZGhOaUo5OjIyMDAw "HTTP/1.1 200 OK"
+2026-12-03 12:16:13,302 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/tree/main?expand=false&recursive=true&limit=1000&cursor=ZXlKbWFXeGxYMjVoYldVaU9pSndZV2RsWDI5aWFtVmpkSE12VUdGblpUSTFNQzlrWVhSaGMyVjBMMnhoWW1Wc2N5OTBjbUZwYmk5UVlXZGxNalV3WDNrd01EQXdYM2d3T1RZd0xuUjRkQ0lzSW5SeVpXVmZiMmxrSWpvaU5XSmpaVEV5WlRRd05XWTVNREUwTVRsaU1UUmhPRE0zWkRJNFltVXlOekpsWW1FM05qZGhOaUo5OjIzMDAw "HTTP/1.1 200 OK"
+2026-12-03 12:16:13,395 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/tree/main?expand=false&recursive=true&limit=1000&cursor=ZXlKbWFXeGxYMjVoYldVaU9pSndZV2RsWDI5aWFtVmpkSE12VUdGblpUSTJNUzlrWVhSaGMyVjBMMnhoWW1Wc2N5OTBjbUZwYmk5UVlXZGxNall4WDNrd01EQXdYM2d3TXpJd0xuUjRkQ0lzSW5SeVpXVmZiMmxrSWpvaU5XSmpaVEV5WlRRd05XWTVNREUwTVRsaU1UUmhPRE0zWkRJNFltVXlOekpsWW1FM05qZGhOaUo5OjI0MDAw "HTTP/1.1 200 OK"
+2026-12-03 12:16:13,552 INFO httpx2 HTTP Request: HEAD https://huggingface.co/datasets/debolton/MusicAnnotationProject/resolve/6a44faeff984bdc677433297e40bfcd21f30057c/page_objects/067837f684eb2af9f0c8488226e4015675771100bb91deae0a34e7d317e3a6cb/ingestion_manifest.json "HTTP/1.1 200 OK"
+2026-12-03 12:16:13,569 INFO httpx2 HTTP Request: GET https://huggingface.co/datasets/debolton/MusicAnnotationProject/resolve/6a44faeff984bdc677433297e40bfcd21f30057c/page_objects/067837f684eb2af9f0c8488226e4015675771100bb91deae0a34e7d317e3a6cb/ingestion_manifest.json "HTTP/1.1 200 OK"
+2026-12-03 12:16:13,986 INFO httpx2 HTTP Request: HEAD https://huggingface.co/datasets/debolton/MusicAnnotationProject/resolve/main/training-library/records.json "HTTP/1.1 200 OK"
+2026-12-03 12:16:14,008 INFO httpx2 HTTP Request: GET https://huggingface.co/datasets/debolton/MusicAnnotationProject/resolve/main/training-library/records.json "HTTP/1.1 200 OK"
+INFO:     10.16.6.61:36421 - "GET /api/training-library/items?limit=50&status=needs_review&q= HTTP/1.1" 200 OK
+2026-12-03 12:16:14,514 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/revision/main "HTTP/1.1 200 OK"
+2026-12-03 12:16:14,520 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/revision/main "HTTP/1.1 200 OK"
+2026-12-03 12:16:14,523 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/revision/main "HTTP/1.1 200 OK"
+2026-12-03 12:16:14,770 INFO httpx2 HTTP Request: HEAD https://huggingface.co/datasets/debolton/MusicAnnotationProject/resolve/main/training-library/records.json "HTTP/1.1 200 OK"
+2026-12-03 12:16:14,815 INFO httpx2 HTTP Request: HEAD https://huggingface.co/datasets/debolton/MusicAnnotationProject/resolve/main/training-library/records.json "HTTP/1.1 200 OK"
+2026-12-03 12:16:14,846 INFO httpx2 HTTP Request: HEAD https://huggingface.co/datasets/debolton/MusicAnnotationProject/resolve/main/page_objects/067837f684eb2af9f0c8488226e4015675771100bb91deae0a34e7d317e3a6cb/dataset/images/candidates/067837f684eb2af9f0c8488226e4015675771100bb91deae0a34e7d317e3a6cb_y0640_x0320.jpg "HTTP/1.1 302 Found"
+2026-12-03 12:16:14,866 INFO httpx2 HTTP Request: HEAD https://huggingface.co/datasets/debolton/MusicAnnotationProject/resolve/main/page_objects/067837f684eb2af9f0c8488226e4015675771100bb91deae0a34e7d317e3a6cb/dataset/images/candidates/067837f684eb2af9f0c8488226e4015675771100bb91deae0a34e7d317e3a6cb_y0320_x0551.jpg "HTTP/1.1 302 Found"
+2026-12-03 12:16:14,889 INFO httpx2 HTTP Request: GET https://huggingface.co/api/datasets/debolton/MusicAnnotationProject/xet-read-token/6a44faeff984bdc677433297e40bfcd21f30057c "HTTP/1.1 200 OK"
+2026-12-03 12:16:14,926 INFO httpx2 HTTP Request: HEAD https://huggingface.co/datasets/debolton/MusicAnnotationProject/resolve/main/training-library/records.json "HTTP/1.1 200 OK"
+2026-12-03 12:16:14,962 INFO httpx2 HTTP Request: HEAD https://huggingface.co/datasets/debolton/MusicAnnotationProject/resolve/main/page_objects/067837f684eb2af9f0c8488226e4015675771100bb91deae0a34e7d317e3a6cb/dataset/images/candidates/067837f684eb2af9f0c8488226e4015675771100bb91deae0a34e7d317e3a6cb_y0320_x0320.jpg "HTTP/1.1 302 Found"
+2026-12-03 12:16:15,153 INFO httpx2 HTTP Request: HEAD https://huggingface.co/datasets/debolton/MusicAnnotationProject/resolve/main/page_objects/067837f684eb2af9f0c8488226e4015675771100bb91deae0a34e7d317e3a6cb/dataset/masks/candidates/067837f684eb2af9f0c8488226e4015675771100bb91deae0a34e7d317e3a6cb_y0640_x0320.png "HTTP/1.1 302 Found"
+2026-12-03 12:16:15,162 INFO httpx2 HTTP Request: HEAD https://huggingface.co/datasets/debolton/MusicAnnotationProject/resolve/main/page_objects/067837f684eb2af9f0c8488226e4015675771100bb91deae0a34e7d317e3a6cb/dataset/masks/candidates/067837f684eb2af9f0c8488226e4015675771100bb91deae0a34e7d317e3a6cb_y0320_x0551.png "HTTP/1.1 302 Found"
+2026-12-03 12:16:15,176 INFO httpx2 HTTP Request: HEAD https://huggingface.co/datasets/debolton/MusicAnnotationProject/resolve/main/page_objects/067837f684eb2af9f0c8488226e4015675771100bb91deae0a34e7d317e3a6cb/dataset/masks/candidates/067837f684eb2af9f0c8488226e4015675771100bb91deae0a34e7d317e3a6cb_y0320_x0320.png "HTTP/1.1 302 Found"
+INFO:     10.16.43.65:36101 - "GET /api/training-library/items/943ff43c9a24737230c8ba0c/annotated-preview?alpha=.48&revision=6a44faeff984bdc677433297e40bfcd21f30057c HTTP/1.1" 200 OK
+INFO:     10.16.27.120:6464 - "GET /api/training-library/items/b3bd06c8409ca4370c8995fb/annotated-preview?alpha=.48&revision=6a44faeff984bdc677433297e40bfcd21f30057c HTTP/1.1" 200 OK
+INFO:     10.16.43.65:25326 - "GET /api/training-library/items/4a9ed73a85d9c413ff823648/annotated-preview?alpha=.48&revision=6a44faeff984bdc677433297e40bfcd21f30057c HTTP/1.1" 200 OK
+INFO:     10.20.14.196:64481 - "GET /?logs=build&__theme=system&__sign=eyJhbGciOiJFZERTQSIsImtpZCI6IjVHZDBvd0g5MTM2eDZjc1FvbE1zcktNWUZoRVFoUm5PVVVybEpjOUhaUEEifQ.eyJyZWFkIjp0cnVlLCJwZXJtaXNzaW9ucyI6eyJyZXBvLmNvbnRlbnQucmVhZCI6dHJ1ZX0sInJlcG9JZHMiOlsiNmIwYWU4ZTM1NjhjYTBiN2QzYzE5ODU2Il0sIm9uQmVoYWxmT2YiOnsia2luZCI6InVzZXIiLCJfaWQiOiI2YWM2Nzc4ZWUzNjkzZTk5MzY3NDY0YjEiLCJ1c2VyIjoiZGVib2x0b24iLCJzZXNzaW9uSWQiOiI2YWM3YmQ5Y2RhOGIxZWQ2OWJmZTBhN2MifSwiaWF0IjoxNzk2MzAwMTc4LCJqdGkiOiJmNzE1MmQ0Yi0yZTE0LTQwODYtOGMyMi1jNGNlNDc5NmYyYTAiLCJzdWIiOiIvc3BhY2VzL2RlYm9sdG9uL011c2ljQW5ub3RhdGlvblByb2plY3QtYWxwaGEiLCJleHAiOjE3OTYzODY1NzgsImlzcyI6Imh0dHBzOi8vaHVnZ2luZ2ZhY2UuY28ifQ.cwL10cw2ZwcizWrzYFz7KwtDrOUrRlBvq0XxXhEzpeUAO1d2hwt1FzqMuyUhw8lm4UJNNFNwgBDLhp_rrttxAw HTTP/1.1" 200 OK
+INFO:     10.20.44.101:23125 - "GET /?logs=build&__theme=system&__sign=eyJhbGciOiJFZERTQSIsImtpZCI6IjVHZDBvd0g5MTM2eDZjc1FvbE1zcktNWUZoRVFoUm5PVVVybEpjOUhaUEEifQ.eyJyZWFkIjp0cnVlLCJwZXJtaXNzaW9ucyI6eyJyZXBvLmNvbnRlbnQucmVhZCI6dHJ1ZX0sInJlcG9JZHMiOlsiNmIwYWU4ZTM1NjhjYTBiN2QzYzE5ODU2Il0sIm9uQmVoYWxmT2YiOnsia2luZCI6InVzZXIiLCJfaWQiOiI2YWM2Nzc4ZWUzNjkzZTk5MzY3NDY0YjEiLCJ1c2VyIjoiZGVib2x0b24iLCJzZXNzaW9uSWQiOiI2YWM3YmQ5Y2RhOGIxZWQ2OWJmZTBhN2MifSwiaWF0IjoxNzk2MzAwMTc4LCJqdGkiOiJmNzE1MmQ0Yi0yZTE0LTQwODYtOGMyMi1jNGNlNDc5NmYyYTAiLCJzdWIiOiIvc3BhY2VzL2RlYm9sdG9uL011c2ljQW5ub3RhdGlvblByb2plY3QtYWxwaGEiLCJleHAiOjE3OTYzODY1NzgsImlzcyI6Imh0dHBzOi8vaHVnZ2luZ2ZhY2UuY28ifQ.cwL10cw2ZwcizWrzYFz7KwtDrOUrRlBvq0XxXhEzpeUAO1d2hwt1FzqMuyUhw8lm4UJNNFNwgBDLhp_rrttxAw HTTP/1.1" 200 OK
+INFO:     10.20.14.196:63722 - "GET /?logs=build&__theme=system&__sign=eyJhbGciOiJFZERTQSIsImtpZCI6IjVHZDBvd0g5MTM2eDZjc1FvbE1zcktNWUZoRVFoUm5PVVVybEpjOUhaUEEifQ.eyJyZWFkIjp0cnVlLCJwZXJtaXNzaW9ucyI6eyJyZXBvLmNvbnRlbnQucmVhZCI6dHJ1ZX0sInJlcG9JZHMiOlsiNmIwYWU4ZTM1NjhjYTBiN2QzYzE5ODU2Il0sIm9uQmVoYWxmT2YiOnsia2luZCI6InVzZXIiLCJfaWQiOiI2YWM2Nzc4ZWUzNjkzZTk5MzY3NDY0YjEiLCJ1c2VyIjoiZGVib2x0b24iLCJzZXNzaW9uSWQiOiI2YWM3YmQ5Y2RhOGIxZWQ2OWJmZTBhN2MifSwiaWF0IjoxNzk2MzAwMjQwLCJqdGkiOiI0ODVkNWRkZS1jZjdjLTRjYTAtYTFjZi00MDEzZTI3ZTc5NDkiLCJzdWIiOiIvc3BhY2VzL2RlYm9sdG9uL011c2ljQW5ub3RhdGlvblByb2plY3QtYWxwaGEiLCJleHAiOjE3OTYzODY2NDAsImlzcyI6Imh0dHBzOi8vaHVnZ2luZ2ZhY2UuY28ifQ.lku0LU8-TJCpPtQqlAKn4DqwEPd032nDauft6sG2_5MBEG27ChBF4PytJFFHtG0IIq8IQdHvWlB3F3WALhorBQ HTTP/1.1" 200 OK
+INFO:     10.20.14.196:63722 - "GET /static/control-centre/suite-nav.js HTTP/1.1" 304 Not Modified
+INFO:     10.20.44.101:6530 - "GET /static/app.js HTTP/1.1" 304 Not Modified
+INFO:     10.20.19.46:26716 - "GET /static/icons/bandsync-horizontal.svg HTTP/1.1" 304 Not Modified
+INFO:     10.20.47.142:64347 - "GET /static/style.css HTTP/1.1" 304 Not Modified
+INFO:     10.20.19.46:23668 - "GET /static/control-centre/suite-nav.css HTTP/1.1" 304 Not Modified
+INFO:     10.20.14.196:7032 - "GET /?__theme=system&__sign=eyJhbGciOiJFZERTQSIsImtpZCI6IjVHZDBvd0g5MTM2eDZjc1FvbE1zcktNWUZoRVFoUm5PVVVybEpjOUhaUEEifQ.eyJyZWFkIjp0cnVlLCJwZXJtaXNzaW9ucyI6eyJyZXBvLmNvbnRlbnQucmVhZCI6dHJ1ZX0sInJlcG9JZHMiOlsiNmIwYWU4ZTM1NjhjYTBiN2QzYzE5ODU2Il0sIm9uQmVoYWxmT2YiOnsia2luZCI6InVzZXIiLCJfaWQiOiI2YWM2Nzc4ZWUzNjkzZTk5MzY3NDY0YjEiLCJ1c2VyIjoiZGVib2x0b24iLCJzZXNzaW9uSWQiOiI2YWM3YmQ5Y2RhOGIxZWQ2OWJmZTBhN2MifSwiaWF0IjoxNzk2MzAwMjgzLCJqdGkiOiJlYzhhYjBmZC1jZjU3LTQzZjktYTViNy05OWZjYTA1ZjIwYmQiLCJzdWIiOiIvc3BhY2VzL2RlYm9sdG9uL011c2ljQW5ub3RhdGlvblByb2plY3QtYWxwaGEiLCJleHAiOjE3OTYzODY2ODMsImlzcyI6Imh0dHBzOi8vaHVnZ2luZ2ZhY2UuY28ifQ.9OncMHWhw98OQSXm7N62RDU82VrGHJ2jYxEhzHtDBni48DeZAGXwZJ7sB2inlgQuGaTt4GxnkRC8z1dLDFUOAQ HTTP/1.1" 200 OK
+INFO:     10.20.14.196:7032 - "GET /static/app.js HTTP/1.1" 304 Not Modified
+INFO:     10.20.19.46:14074 - "GET /static/control-centre/suite-nav.css HTTP/1.1" 304 Not Modified
+INFO:     10.20.47.142:17745 - "GET /static/control-centre/suite-nav.js HTTP/1.1" 304 Not Modified
+INFO:     10.20.44.101:58376 - "GET /static/icons/bandsync-horizontal.svg HTTP/1.1" 304 Not Modified
+INFO:     10.20.44.101:21165 - "GET /static/style.css HTTP/1.1" 304 Not Modified
+INFO:     10.16.27.120:36292 - "GET / HTTP/1.1" 200 OK
+INFO:     10.16.23.170:43773 - "GET /static/style.css HTTP/1.1" 200 OK
+INFO:     10.16.23.170:17143 - "GET /static/control-centre/suite-nav.css HTTP/1.1" 200 OK
+INFO:     10.16.23.170:43773 - "GET /static/app.js HTTP/1.1" 200 OK
+INFO:     10.16.43.65:46710 - "GET /static/icons/bandsync-horizontal.svg HTTP/1.1" 200 OK
+INFO:     10.16.23.170:17143 - "GET /static/control-centre/suite-nav.js HTTP/1.1" 200 OK
+INFO:     10.16.23.170:17143 - "GET /static/icons/favicon.ico HTTP/1.1" 200 OK
+INFO:     10.16.27.120:49808 - "POST /api/session HTTP/1.1" 200 OK
+2026-12-03 12:19:27,002 INFO app.workers Heavy worker starting job job_5120ae54a3c24d7a8798f4902bb91016: stage=YOLO page=27b5223cd7984600bdc7cc04ffb47305 attempt=1
+WARNING ⚠️ user config directory '/root/.config/Ultralytics' is not writeable, using '/tmp/Ultralytics'. Set YOLO_CONFIG_DIR to override.
+Creating new Ultralytics Settings v0.0.6 file ✅ 
+View Ultralytics Settings with 'yolo settings' or at '/tmp/Ultralytics/settings.json'
+Update Settings with 'yolo settings key=value', i.e. 'yolo settings runs_dir=path/to/dir'. For help see https://docs.ultralytics.com/quickstart/#ultralytics-settings.
+INFO:     10.16.27.120:49808 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8/next-mask?after_index=-1 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:9694 - "GET /api/session/27b5223cd7984600bdc7cc04ffb47305/image?t=1796300367167 HTTP/1.1" 200 OK
+INFO:     10.16.33.131:40959 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8 HTTP/1.1" 200 OK
+INFO:     10.16.23.170:57396 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8/next-mask?after_index=-1 HTTP/1.1" 200 OK
+INFO:     10.16.43.65:29143 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8 HTTP/1.1" 200 OK
+INFO:     10.16.23.170:57396 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8/next-mask?after_index=-1 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:24584 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8 HTTP/1.1" 200 OK
+INFO:     10.16.43.65:29143 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8/next-mask?after_index=-1 HTTP/1.1" 200 OK
+INFO:     10.16.23.170:57396 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8 HTTP/1.1" 200 OK
+2026-12-03 12:19:30,193 INFO app.workers Heavy worker completed job job_5120ae54a3c24d7a8798f4902bb91016: stage=YOLO page=27b5223cd7984600bdc7cc04ffb47305
+2026-12-03 12:19:30,201 INFO app.workers Heavy worker starting job job_1abc5329ea0b4ee39afe5df5f8afd13f: stage=YOLO page=20a199053f954e23923bf00251175b4a attempt=1
+INFO:     10.16.6.61:63463 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8/next-mask?after_index=-1 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:63463 - "GET /api/session/27b5223cd7984600bdc7cc04ffb47305/image?t=1796300370921 HTTP/1.1" 200 OK
+INFO:     10.16.33.131:61194 - "GET /api/session/27b5223cd7984600bdc7cc04ffb47305/overlay?rev=0&t=1796300370921 HTTP/1.1" 200 OK
+2026-12-03 12:19:32,992 INFO app.workers Heavy worker completed job job_1abc5329ea0b4ee39afe5df5f8afd13f: stage=YOLO page=20a199053f954e23923bf00251175b4a
+2026-12-03 12:19:32,999 INFO app.workers Heavy worker starting job job_b944991d966747dc9a033d02f99a7b2f: stage=YOLO page=51eede0fec4c4603af0bd72fbcb345f9 attempt=1
+2026-12-03 12:19:35,704 INFO app.workers Heavy worker completed job job_b944991d966747dc9a033d02f99a7b2f: stage=YOLO page=51eede0fec4c4603af0bd72fbcb345f9
+2026-12-03 12:19:35,710 INFO app.workers Heavy worker starting job job_5654ef046bc140699525e7bc6e6bc2fb: stage=YOLO page=4c8954939af2499b900a46a5e6a7dcdc attempt=1
+INFO:     10.16.33.131:9186 - "POST /api/session/27b5223cd7984600bdc7cc04ffb47305/stroke HTTP/1.1" 200 OK
+INFO:     10.16.33.131:9186 - "GET /api/session/27b5223cd7984600bdc7cc04ffb47305/overlay?rev=1&t=1796300376842 HTTP/1.1" 200 OK
+2026-12-03 12:19:38,656 INFO app.workers Heavy worker completed job job_5654ef046bc140699525e7bc6e6bc2fb: stage=YOLO page=4c8954939af2499b900a46a5e6a7dcdc
+2026-12-03 12:19:38,664 INFO app.workers Heavy worker starting job job_4cafe07083e742e69ee229792a3cc351: stage=YOLO page=927f62d8b37240a38fce3a4773b88c2a attempt=1
+INFO:     10.16.6.61:19254 - "POST /api/session/27b5223cd7984600bdc7cc04ffb47305/stroke HTTP/1.1" 200 OK
+INFO:     10.16.6.61:19254 - "GET /api/session/27b5223cd7984600bdc7cc04ffb47305/overlay?rev=2&t=1796300380703 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:1717 - "POST /api/session/27b5223cd7984600bdc7cc04ffb47305/authorise-mask HTTP/1.1" 200 OK
+2026-12-03 12:19:41,519 INFO app.workers Heavy worker completed job job_4cafe07083e742e69ee229792a3cc351: stage=YOLO page=927f62d8b37240a38fce3a4773b88c2a
+2026-12-03 12:19:41,527 INFO app.workers Heavy worker starting job job_d50ef55e3bf84689a4b25cfb98306e95: stage=YOLO page=4b20c55fabff40d997e097fb0f3da39a attempt=1
+INFO:     10.16.6.61:35625 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8/next-mask?after_index=0 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:35625 - "GET /api/session/20a199053f954e23923bf00251175b4a/image?t=1796300381836 HTTP/1.1" 200 OK
+INFO:     10.16.33.131:16382 - "GET /api/session/20a199053f954e23923bf00251175b4a/overlay?rev=0&t=1796300381836 HTTP/1.1" 200 OK
+2026-12-03 12:19:44,425 INFO app.workers Heavy worker completed job job_d50ef55e3bf84689a4b25cfb98306e95: stage=YOLO page=4b20c55fabff40d997e097fb0f3da39a
+2026-12-03 12:19:44,432 INFO app.workers Heavy worker starting job job_9b796a4ed3494da39c6b58eb0c906cb0: stage=YOLO page=8be515dc087f4f789b0cf9a1c22f40b7 attempt=1
+INFO:     10.16.6.61:7584 - "POST /api/session/20a199053f954e23923bf00251175b4a/stroke HTTP/1.1" 200 OK
+2026-12-03 12:19:47,294 INFO app.workers Heavy worker completed job job_9b796a4ed3494da39c6b58eb0c906cb0: stage=YOLO page=8be515dc087f4f789b0cf9a1c22f40b7
+2026-12-03 12:19:47,302 INFO app.workers Heavy worker starting job job_dbebcd166f7d448ebe295a8c7cc94dea: stage=YOLO page=7236ebc54e364f9281dd6ad4bcac5a21 attempt=1
+INFO:     10.16.21.39:27247 - "GET /api/session/20a199053f954e23923bf00251175b4a/overlay?rev=1&t=1796300387210 HTTP/1.1" 200 OK
+INFO:     10.16.21.39:27247 - "POST /api/session/20a199053f954e23923bf00251175b4a/authorise-mask HTTP/1.1" 200 OK
+2026-12-03 12:19:50,240 INFO app.workers Heavy worker completed job job_dbebcd166f7d448ebe295a8c7cc94dea: stage=YOLO page=7236ebc54e364f9281dd6ad4bcac5a21
+2026-12-03 12:19:50,247 INFO app.workers Heavy worker starting job job_2c94dc954b58422580a3533f22eaefcd: stage=YOLO page=6247a1127f6146d983134838c0f4c33c attempt=1
+INFO:     10.16.6.61:28805 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8/next-mask?after_index=1 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:28805 - "GET /api/session/51eede0fec4c4603af0bd72fbcb345f9/image?t=1796300390429 HTTP/1.1" 200 OK
+INFO:     10.16.27.120:31817 - "GET /api/session/51eede0fec4c4603af0bd72fbcb345f9/overlay?rev=0&t=1796300390429 HTTP/1.1" 200 OK
+2026-12-03 12:19:53,291 INFO app.workers Heavy worker completed job job_2c94dc954b58422580a3533f22eaefcd: stage=YOLO page=6247a1127f6146d983134838c0f4c33c
+2026-12-03 12:19:53,302 INFO app.workers Heavy worker starting job job_10dfbc249e6d480eaf6a2317886fcfb5: stage=YOLO page=8d8029d58e9343a6918c9cfbac804e52 attempt=1
+INFO:     10.16.27.120:2079 - "POST /api/session/51eede0fec4c4603af0bd72fbcb345f9/authorise-mask HTTP/1.1" 200 OK
+INFO:     10.16.27.120:55322 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8/next-mask?after_index=2 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:45696 - "GET /api/session/4c8954939af2499b900a46a5e6a7dcdc/overlay?rev=0&t=1796300395382 HTTP/1.1" 200 OK
+INFO:     10.16.33.131:53613 - "GET /api/session/4c8954939af2499b900a46a5e6a7dcdc/image?t=1796300395382 HTTP/1.1" 200 OK
+2026-12-03 12:19:56,342 INFO app.workers Heavy worker completed job job_10dfbc249e6d480eaf6a2317886fcfb5: stage=YOLO page=8d8029d58e9343a6918c9cfbac804e52
+2026-12-03 12:19:56,350 INFO app.workers Heavy worker starting job job_9bf393fe038040a9b323d7d9d2a4f585: stage=YOLO page=272f5e1a4dc04dba9358c787ae4a0c51 attempt=1
+INFO:     10.16.23.170:12297 - "POST /api/session/4c8954939af2499b900a46a5e6a7dcdc/authorise-mask HTTP/1.1" 200 OK
+INFO:     10.16.23.170:12297 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8/next-mask?after_index=3 HTTP/1.1" 200 OK
+2026-12-03 12:19:59,356 INFO app.workers Heavy worker completed job job_9bf393fe038040a9b323d7d9d2a4f585: stage=YOLO page=272f5e1a4dc04dba9358c787ae4a0c51
+2026-12-03 12:19:59,364 INFO app.workers Heavy worker starting job job_5040cfb3f86c46c4aefab8cd96e99887: stage=YOLO page=09de53b9cdd34f64b214c4136531c6ba attempt=1
+INFO:     10.16.23.170:12297 - "GET /api/session/927f62d8b37240a38fce3a4773b88c2a/image?t=1796300399431 HTTP/1.1" 200 OK
+INFO:     10.16.27.120:11480 - "GET /api/session/927f62d8b37240a38fce3a4773b88c2a/overlay?rev=0&t=1796300399431 HTTP/1.1" 200 OK
+2026-12-03 12:20:02,355 INFO app.workers Heavy worker completed job job_5040cfb3f86c46c4aefab8cd96e99887: stage=YOLO page=09de53b9cdd34f64b214c4136531c6ba
+2026-12-03 12:20:02,363 INFO app.workers Heavy worker starting job job_39edde81b03f41039d2047af88bbe8ac: stage=YOLO page=eca25a1df9584bf995d85b4d23a9baac attempt=1
+2026-12-03 12:20:05,326 INFO app.workers Heavy worker completed job job_39edde81b03f41039d2047af88bbe8ac: stage=YOLO page=eca25a1df9584bf995d85b4d23a9baac
+2026-12-03 12:20:05,333 INFO app.workers Heavy worker starting job job_baa43032328448a498597e163d6dbcf8: stage=YOLO page=8f2f551523f54fe9b8f36a9871ecdbd9 attempt=1
+INFO:     10.16.33.131:18187 - "POST /api/session/927f62d8b37240a38fce3a4773b88c2a/authorise-mask HTTP/1.1" 200 OK
+INFO:     10.16.27.120:62358 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8/next-mask?after_index=4 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:24520 - "GET /api/session/4b20c55fabff40d997e097fb0f3da39a/image?t=1796300406298 HTTP/1.1" 200 OK
+INFO:     10.16.21.39:36931 - "GET /api/session/4b20c55fabff40d997e097fb0f3da39a/overlay?rev=0&t=1796300406299 HTTP/1.1" 200 OK
+2026-12-03 12:20:08,359 INFO app.workers Heavy worker completed job job_baa43032328448a498597e163d6dbcf8: stage=YOLO page=8f2f551523f54fe9b8f36a9871ecdbd9
+2026-12-03 12:20:08,367 INFO app.workers Heavy worker starting job job_c3c6edc1c41442b1851df6095dcc4234: stage=YOLO page=602cd8dc8e064a3da01cfcd0a397a9e6 attempt=1
+INFO:     10.16.6.61:44971 - "POST /api/session/4b20c55fabff40d997e097fb0f3da39a/authorise-mask HTTP/1.1" 200 OK
+INFO:     10.16.6.61:22629 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8/next-mask?after_index=5 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:22629 - "GET /api/session/8be515dc087f4f789b0cf9a1c22f40b7/image?t=1796300411195 HTTP/1.1" 200 OK
+INFO:     10.16.33.131:20013 - "GET /api/session/8be515dc087f4f789b0cf9a1c22f40b7/overlay?rev=0&t=1796300411195 HTTP/1.1" 200 OK
+2026-12-03 12:20:11,424 INFO app.workers Heavy worker completed job job_c3c6edc1c41442b1851df6095dcc4234: stage=YOLO page=602cd8dc8e064a3da01cfcd0a397a9e6
+2026-12-03 12:20:11,432 INFO app.workers Heavy worker starting job job_06b63f6b44984e72a8ebb18ef51bd307: stage=YOLO page=f7cd35948168488bb8b409d6e581b5d5 attempt=1
+2026-12-03 12:20:14,446 INFO app.workers Heavy worker completed job job_06b63f6b44984e72a8ebb18ef51bd307: stage=YOLO page=f7cd35948168488bb8b409d6e581b5d5
+2026-12-03 12:20:14,453 INFO app.workers Heavy worker starting job job_c8672c690bb544cb8f74e839802106fa: stage=CORRECTION page=27b5223cd7984600bdc7cc04ffb47305 attempt=1
+INFO:     10.16.23.170:25308 - "POST /api/session/8be515dc087f4f789b0cf9a1c22f40b7/authorise-mask HTTP/1.1" 200 OK
+INFO:     10.16.27.120:57029 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8/next-mask?after_index=6 HTTP/1.1" 200 OK
+INFO:     10.16.27.120:57029 - "GET /api/session/7236ebc54e364f9281dd6ad4bcac5a21/image?t=1796300415775 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:38589 - "GET /api/session/7236ebc54e364f9281dd6ad4bcac5a21/overlay?rev=0&t=1796300415775 HTTP/1.1" 200 OK
+2026-12-03 12:20:19,615 INFO app.correction_pipeline Correction timings page=27b5223cd7984600bdc7cc04ffb47305 A1=3.076s A5-N88=0.890s mask_pixels=10546 eligible_pixels=85
+2026-12-03 12:20:19,805 INFO app.workers Heavy worker completed job job_c8672c690bb544cb8f74e839802106fa: stage=CORRECTION page=27b5223cd7984600bdc7cc04ffb47305
+2026-12-03 12:20:19,812 INFO app.workers Heavy worker starting job job_d6df6ab07fdb482ea0130752341286bc: stage=CORRECTION page=20a199053f954e23923bf00251175b4a attempt=1
+INFO:     10.16.43.65:56293 - "POST /api/session/7236ebc54e364f9281dd6ad4bcac5a21/stroke HTTP/1.1" 200 OK
+INFO:     10.16.27.120:52519 - "GET /api/session/7236ebc54e364f9281dd6ad4bcac5a21/overlay?rev=1&t=1796300422822 HTTP/1.1" 200 OK
+INFO:     10.16.21.39:49174 - "POST /api/session/7236ebc54e364f9281dd6ad4bcac5a21/stroke HTTP/1.1" 200 OK
+INFO:     10.16.21.39:49174 - "GET /api/session/7236ebc54e364f9281dd6ad4bcac5a21/overlay?rev=2&t=1796300424606 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:1462 - "POST /api/session/7236ebc54e364f9281dd6ad4bcac5a21/stroke HTTP/1.1" 200 OK
+INFO:     10.16.27.120:23684 - "GET /api/session/7236ebc54e364f9281dd6ad4bcac5a21/overlay?rev=3&t=1796300426863 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:1462 - "POST /api/session/7236ebc54e364f9281dd6ad4bcac5a21/authorise-mask HTTP/1.1" 200 OK
+INFO:     10.16.6.61:1462 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8/next-mask?after_index=7 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:24064 - "GET /api/session/6247a1127f6146d983134838c0f4c33c/image?t=1796300429088 HTTP/1.1" 200 OK
+INFO:     10.16.27.120:12190 - "GET /api/session/6247a1127f6146d983134838c0f4c33c/overlay?rev=0&t=1796300429088 HTTP/1.1" 200 OK
+2026-12-03 12:20:32,116 INFO app.correction_pipeline Correction timings page=20a199053f954e23923bf00251175b4a A1=4.757s A5-N88=7.485s mask_pixels=23048 eligible_pixels=1048
+2026-12-03 12:20:32,317 INFO app.workers Heavy worker completed job job_d6df6ab07fdb482ea0130752341286bc: stage=CORRECTION page=20a199053f954e23923bf00251175b4a
+2026-12-03 12:20:32,325 INFO app.workers Heavy worker starting job job_5529f518cbde47f886255288d809198d: stage=CORRECTION page=51eede0fec4c4603af0bd72fbcb345f9 attempt=1
+INFO:     10.16.27.120:17552 - "POST /api/session/6247a1127f6146d983134838c0f4c33c/stroke HTTP/1.1" 200 OK
+INFO:     10.16.27.120:17552 - "GET /api/session/6247a1127f6146d983134838c0f4c33c/overlay?rev=1&t=1796300433507 HTTP/1.1" 200 OK
+2026-12-03 12:20:34,718 INFO app.correction_pipeline Correction timings page=51eede0fec4c4603af0bd72fbcb345f9 A1=1.993s A5-N88=0.339s mask_pixels=8185 eligible_pixels=3
+2026-12-03 12:20:34,910 INFO app.workers Heavy worker completed job job_5529f518cbde47f886255288d809198d: stage=CORRECTION page=51eede0fec4c4603af0bd72fbcb345f9
+2026-12-03 12:20:34,918 INFO app.workers Heavy worker starting job job_c45b1cf6ecce41e18861555b55e1c4a5: stage=CORRECTION page=4c8954939af2499b900a46a5e6a7dcdc attempt=1
+2026-12-03 12:20:35,076 INFO app.correction_pipeline Correction timings page=4c8954939af2499b900a46a5e6a7dcdc A1=0.075s A5-N88=0.019s mask_pixels=0 eligible_pixels=0
+2026-12-03 12:20:35,258 INFO app.workers Heavy worker completed job job_c45b1cf6ecce41e18861555b55e1c4a5: stage=CORRECTION page=4c8954939af2499b900a46a5e6a7dcdc
+2026-12-03 12:20:35,266 INFO app.workers Heavy worker starting job job_0f838c632b3d4300bdaea733bc4a95b1: stage=CORRECTION page=927f62d8b37240a38fce3a4773b88c2a attempt=1
+INFO:     10.16.23.170:40827 - "POST /api/session/6247a1127f6146d983134838c0f4c33c/stroke HTTP/1.1" 200 OK
+INFO:     10.16.23.170:40827 - "GET /api/session/6247a1127f6146d983134838c0f4c33c/overlay?rev=2&t=1796300440022 HTTP/1.1" 200 OK
+INFO:     10.16.23.170:2263 - "POST /api/session/6247a1127f6146d983134838c0f4c33c/stroke HTTP/1.1" 200 OK
+INFO:     10.16.23.170:40827 - "GET /api/session/6247a1127f6146d983134838c0f4c33c/overlay?rev=3&t=1796300442686 HTTP/1.1" 200 OK
+INFO:     10.16.33.131:39812 - "POST /api/session/6247a1127f6146d983134838c0f4c33c/authorise-mask HTTP/1.1" 200 OK
+INFO:     10.16.6.61:63170 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8/next-mask?after_index=8 HTTP/1.1" 200 OK
+INFO:     10.16.23.170:2263 - "GET /api/session/8d8029d58e9343a6918c9cfbac804e52/image?t=1796300443585 HTTP/1.1" 200 OK
+INFO:     10.16.23.170:1683 - "GET /api/session/8d8029d58e9343a6918c9cfbac804e52/overlay?rev=0&t=1796300443585 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:63170 - "POST /api/session/8d8029d58e9343a6918c9cfbac804e52/stroke HTTP/1.1" 200 OK
+INFO:     10.16.6.61:63170 - "GET /api/session/8d8029d58e9343a6918c9cfbac804e52/overlay?rev=1&t=1796300446774 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:63170 - "POST /api/session/8d8029d58e9343a6918c9cfbac804e52/authorise-mask HTTP/1.1" 200 OK
+2026-12-03 12:20:48,966 INFO app.correction_pipeline Correction timings page=927f62d8b37240a38fce3a4773b88c2a A1=5.919s A5-N88=7.713s mask_pixels=26399 eligible_pixels=1195
+2026-12-03 12:20:49,183 INFO app.workers Heavy worker completed job job_0f838c632b3d4300bdaea733bc4a95b1: stage=CORRECTION page=927f62d8b37240a38fce3a4773b88c2a
+INFO:     10.16.43.65:18985 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8/next-mask?after_index=9 HTTP/1.1" 200 OK
+2026-12-03 12:20:49,189 INFO app.workers Heavy worker starting job job_b5c86b5cc0644a5ab6e341a52ac3f6e8: stage=CORRECTION page=4b20c55fabff40d997e097fb0f3da39a attempt=1
+2026-12-03 12:20:49,352 INFO app.correction_pipeline Correction timings page=4b20c55fabff40d997e097fb0f3da39a A1=0.082s A5-N88=0.019s mask_pixels=0 eligible_pixels=0
+INFO:     10.16.21.39:6623 - "GET /api/session/272f5e1a4dc04dba9358c787ae4a0c51/image?t=1796300449356 HTTP/1.1" 200 OK
+2026-12-03 12:20:49,529 INFO app.workers Heavy worker completed job job_b5c86b5cc0644a5ab6e341a52ac3f6e8: stage=CORRECTION page=4b20c55fabff40d997e097fb0f3da39a
+2026-12-03 12:20:49,537 INFO app.workers Heavy worker starting job job_327ed2f0797044a5b083147a0211097f: stage=CORRECTION page=8be515dc087f4f789b0cf9a1c22f40b7 attempt=1
+INFO:     10.16.23.170:63624 - "GET /api/session/272f5e1a4dc04dba9358c787ae4a0c51/overlay?rev=0&t=1796300449356 HTTP/1.1" 200 OK
+2026-12-03 12:20:52,143 INFO app.correction_pipeline Correction timings page=8be515dc087f4f789b0cf9a1c22f40b7 A1=1.590s A5-N88=0.952s mask_pixels=2453 eligible_pixels=122
+2026-12-03 12:20:52,357 INFO app.workers Heavy worker completed job job_327ed2f0797044a5b083147a0211097f: stage=CORRECTION page=8be515dc087f4f789b0cf9a1c22f40b7
+2026-12-03 12:20:52,364 INFO app.workers Heavy worker starting job job_25803125e99b4e7f84c3675637a42de0: stage=CORRECTION page=7236ebc54e364f9281dd6ad4bcac5a21 attempt=1
+INFO:     10.16.33.131:29216 - "POST /api/session/272f5e1a4dc04dba9358c787ae4a0c51/stroke HTTP/1.1" 200 OK
+INFO:     10.16.6.61:25360 - "GET /api/session/272f5e1a4dc04dba9358c787ae4a0c51/overlay?rev=1&t=1796300454484 HTTP/1.1" 200 OK
+2026-12-03 12:20:56,260 INFO app.correction_pipeline Correction timings page=7236ebc54e364f9281dd6ad4bcac5a21 A1=2.923s A5-N88=0.907s mask_pixels=12568 eligible_pixels=121
+2026-12-03 12:20:56,464 INFO app.workers Heavy worker completed job job_25803125e99b4e7f84c3675637a42de0: stage=CORRECTION page=7236ebc54e364f9281dd6ad4bcac5a21
+2026-12-03 12:20:56,472 INFO app.workers Heavy worker starting job job_89fb3a50c2be4714b846ef8fc3aaaf7f: stage=CORRECTION page=6247a1127f6146d983134838c0f4c33c attempt=1
+INFO:     10.16.33.131:29216 - "POST /api/session/272f5e1a4dc04dba9358c787ae4a0c51/authorise-mask HTTP/1.1" 200 OK
+INFO:     10.16.33.131:29216 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8/next-mask?after_index=10 HTTP/1.1" 200 OK
+INFO:     10.16.33.131:29216 - "GET /api/session/09de53b9cdd34f64b214c4136531c6ba/image?t=1796300457014 HTTP/1.1" 200 OK
+INFO:     10.16.27.120:52483 - "GET /api/session/09de53b9cdd34f64b214c4136531c6ba/overlay?rev=0&t=1796300457014 HTTP/1.1" 200 OK
+INFO:     10.16.43.65:53070 - "POST /api/session/09de53b9cdd34f64b214c4136531c6ba/authorise-mask HTTP/1.1" 200 OK
+INFO:     10.16.43.65:53070 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8/next-mask?after_index=11 HTTP/1.1" 200 OK
+INFO:     10.16.43.65:53070 - "GET /api/session/eca25a1df9584bf995d85b4d23a9baac/image?t=1796300461424 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:36752 - "GET /api/session/eca25a1df9584bf995d85b4d23a9baac/overlay?rev=0&t=1796300461424 HTTP/1.1" 200 OK
+INFO:     10.16.43.65:30022 - "POST /api/session/eca25a1df9584bf995d85b4d23a9baac/stroke HTTP/1.1" 200 OK
+INFO:     10.16.43.65:30022 - "GET /api/session/eca25a1df9584bf995d85b4d23a9baac/overlay?rev=1&t=1796300466389 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:32117 - "POST /api/session/eca25a1df9584bf995d85b4d23a9baac/authorise-mask HTTP/1.1" 200 OK
+INFO:     10.16.6.61:16385 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8/next-mask?after_index=12 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:45793 - "GET /api/session/8f2f551523f54fe9b8f36a9871ecdbd9/image?t=1796300469810 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:16385 - "GET /api/session/8f2f551523f54fe9b8f36a9871ecdbd9/overlay?rev=0&t=1796300469810 HTTP/1.1" 200 OK
+INFO:     10.16.21.39:46609 - "POST /api/session/8f2f551523f54fe9b8f36a9871ecdbd9/authorise-mask HTTP/1.1" 200 OK
+INFO:     10.16.33.131:62891 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8/next-mask?after_index=13 HTTP/1.1" 200 OK
+INFO:     10.16.33.131:62891 - "GET /api/session/602cd8dc8e064a3da01cfcd0a397a9e6/image?t=1796300475752 HTTP/1.1" 200 OK
+INFO:     10.16.43.65:49381 - "GET /api/session/602cd8dc8e064a3da01cfcd0a397a9e6/overlay?rev=0&t=1796300475752 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:24442 - "POST /api/session/602cd8dc8e064a3da01cfcd0a397a9e6/authorise-mask HTTP/1.1" 200 OK
+INFO:     10.16.43.65:26691 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8/next-mask?after_index=14 HTTP/1.1" 200 OK
+INFO:     10.16.43.65:26691 - "GET /api/session/f7cd35948168488bb8b409d6e581b5d5/image?t=1796300480171 HTTP/1.1" 200 OK
+INFO:     10.16.27.120:46886 - "GET /api/session/f7cd35948168488bb8b409d6e581b5d5/overlay?rev=0&t=1796300480171 HTTP/1.1" 200 OK
+2026-12-03 12:21:27,884 INFO app.correction_pipeline Correction timings page=6247a1127f6146d983134838c0f4c33c A1=10.408s A5-N88=20.941s mask_pixels=59830 eligible_pixels=3275
+2026-12-03 12:21:28,138 INFO app.workers Heavy worker completed job job_89fb3a50c2be4714b846ef8fc3aaaf7f: stage=CORRECTION page=6247a1127f6146d983134838c0f4c33c
+2026-12-03 12:21:28,146 INFO app.workers Heavy worker starting job job_ebe24882ba2c4d1ba4d62e406d077c72: stage=CORRECTION page=8d8029d58e9343a6918c9cfbac804e52 attempt=1
+INFO:     10.16.27.120:59296 - "POST /api/session/f7cd35948168488bb8b409d6e581b5d5/stroke HTTP/1.1" 200 OK
+INFO:     10.16.27.120:59296 - "GET /api/session/f7cd35948168488bb8b409d6e581b5d5/overlay?rev=1&t=1796300488837 HTTP/1.1" 200 OK
+INFO:     10.16.33.131:44573 - "POST /api/session/f7cd35948168488bb8b409d6e581b5d5/authorise-mask HTTP/1.1" 200 OK
+INFO:     10.16.6.61:61153 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8/next-mask?after_index=15 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:61153 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8 HTTP/1.1" 200 OK
+INFO:     10.16.43.65:59333 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8 HTTP/1.1" 200 OK
+INFO:     10.16.43.65:59333 - "GET /api/session/27b5223cd7984600bdc7cc04ffb47305/status?t=1796300491115 HTTP/1.1" 200 OK
+INFO:     10.16.43.65:59333 - "GET /api/session/27b5223cd7984600bdc7cc04ffb47305/result?t=1796300491426 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:19593 - "GET /api/session/27b5223cd7984600bdc7cc04ffb47305/image?t=1796300491426 HTTP/1.1" 200 OK
+2026-12-03 12:21:35,017 INFO app.correction_pipeline Correction timings page=8d8029d58e9343a6918c9cfbac804e52 A1=2.695s A5-N88=4.113s mask_pixels=10472 eligible_pixels=628
+2026-12-03 12:21:35,217 INFO app.workers Heavy worker completed job job_ebe24882ba2c4d1ba4d62e406d077c72: stage=CORRECTION page=8d8029d58e9343a6918c9cfbac804e52
+2026-12-03 12:21:35,225 INFO app.workers Heavy worker starting job job_8f197fe7bfaf436eb5c4d23d6523a4e6: stage=CORRECTION page=272f5e1a4dc04dba9358c787ae4a0c51 attempt=1
+INFO:     10.16.27.120:1750 - "POST /api/session/27b5223cd7984600bdc7cc04ffb47305/approval HTTP/1.1" 200 OK
+INFO:     10.16.27.120:1750 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8 HTTP/1.1" 200 OK
+INFO:     10.16.27.120:1750 - "GET /api/session/20a199053f954e23923bf00251175b4a/status?t=1796300505595 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:37819 - "GET /api/session/20a199053f954e23923bf00251175b4a/result?t=1796300505865 HTTP/1.1" 200 OK
+INFO:     10.16.27.120:55924 - "GET /api/session/20a199053f954e23923bf00251175b4a/image?t=1796300505865 HTTP/1.1" 200 OK
+INFO:     10.16.23.170:21856 - "POST /api/session/20a199053f954e23923bf00251175b4a/approval HTTP/1.1" 200 OK
+2026-12-03 12:21:51,786 INFO app.correction_pipeline Correction timings page=272f5e1a4dc04dba9358c787ae4a0c51 A1=4.917s A5-N88=11.578s mask_pixels=21560 eligible_pixels=1786
+2026-12-03 12:21:52,008 INFO app.workers Heavy worker completed job job_8f197fe7bfaf436eb5c4d23d6523a4e6: stage=CORRECTION page=272f5e1a4dc04dba9358c787ae4a0c51
+2026-12-03 12:21:52,019 INFO app.workers Heavy worker starting job job_d0fcdddef45d4203acee1a3596f475ff: stage=CORRECTION page=09de53b9cdd34f64b214c4136531c6ba attempt=1
+INFO:     10.16.27.120:40955 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8 HTTP/1.1" 200 OK
+INFO:     10.16.21.39:24469 - "GET /api/session/51eede0fec4c4603af0bd72fbcb345f9/status?t=1796300512518 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:39184 - "GET /api/session/51eede0fec4c4603af0bd72fbcb345f9/result?t=1796300512786 HTTP/1.1" 200 OK
+INFO:     10.16.27.120:40955 - "GET /api/session/51eede0fec4c4603af0bd72fbcb345f9/image?t=1796300512786 HTTP/1.1" 200 OK
+INFO:     10.16.21.39:58312 - "POST /api/session/51eede0fec4c4603af0bd72fbcb345f9/approval HTTP/1.1" 200 OK
+2026-12-03 12:21:55,829 INFO app.correction_pipeline Correction timings page=09de53b9cdd34f64b214c4136531c6ba A1=1.982s A5-N88=1.767s mask_pixels=5452 eligible_pixels=282
+2026-12-03 12:21:56,022 INFO app.workers Heavy worker completed job job_d0fcdddef45d4203acee1a3596f475ff: stage=CORRECTION page=09de53b9cdd34f64b214c4136531c6ba
+2026-12-03 12:21:56,030 INFO app.workers Heavy worker starting job job_f282f856e5024fa38121b041212ac325: stage=CORRECTION page=eca25a1df9584bf995d85b4d23a9baac attempt=1
+INFO:     10.16.21.39:58312 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8 HTTP/1.1" 200 OK
+INFO:     10.16.21.39:58312 - "GET /api/session/4c8954939af2499b900a46a5e6a7dcdc/status?t=1796300516769 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:4423 - "GET /api/session/4c8954939af2499b900a46a5e6a7dcdc/result?t=1796300517034 HTTP/1.1" 200 OK
+INFO:     10.16.21.39:58312 - "GET /api/session/4c8954939af2499b900a46a5e6a7dcdc/image?t=1796300517034 HTTP/1.1" 200 OK
+INFO:     10.16.23.170:64699 - "POST /api/session/4c8954939af2499b900a46a5e6a7dcdc/approval HTTP/1.1" 200 OK
+INFO:     10.16.23.170:64699 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:41615 - "GET /api/session/927f62d8b37240a38fce3a4773b88c2a/status?t=1796300523147 HTTP/1.1" 200 OK
+INFO:     10.16.43.65:22050 - "GET /api/session/927f62d8b37240a38fce3a4773b88c2a/result?t=1796300523415 HTTP/1.1" 200 OK
+INFO:     10.16.21.39:34883 - "GET /api/session/927f62d8b37240a38fce3a4773b88c2a/image?t=1796300523415 HTTP/1.1" 200 OK
+INFO:     10.16.23.170:64699 - "POST /api/session/927f62d8b37240a38fce3a4773b88c2a/approval HTTP/1.1" 200 OK
+2026-12-03 12:22:05,748 INFO app.correction_pipeline Correction timings page=eca25a1df9584bf995d85b4d23a9baac A1=4.921s A5-N88=4.731s mask_pixels=20847 eligible_pixels=771
+2026-12-03 12:22:05,950 INFO app.workers Heavy worker completed job job_f282f856e5024fa38121b041212ac325: stage=CORRECTION page=eca25a1df9584bf995d85b4d23a9baac
+2026-12-03 12:22:05,957 INFO app.workers Heavy worker starting job job_6ff5061cd54c48df9fd51c20523bae88: stage=CORRECTION page=8f2f551523f54fe9b8f36a9871ecdbd9 attempt=1
+2026-12-03 12:22:06,127 INFO app.correction_pipeline Correction timings page=8f2f551523f54fe9b8f36a9871ecdbd9 A1=0.076s A5-N88=0.020s mask_pixels=0 eligible_pixels=0
+2026-12-03 12:22:06,305 INFO app.workers Heavy worker completed job job_6ff5061cd54c48df9fd51c20523bae88: stage=CORRECTION page=8f2f551523f54fe9b8f36a9871ecdbd9
+2026-12-03 12:22:06,312 INFO app.workers Heavy worker starting job job_98c87121dda74bcaa84cf01678d95c01: stage=CORRECTION page=602cd8dc8e064a3da01cfcd0a397a9e6 attempt=1
+2026-12-03 12:22:06,470 INFO app.correction_pipeline Correction timings page=602cd8dc8e064a3da01cfcd0a397a9e6 A1=0.078s A5-N88=0.019s mask_pixels=0 eligible_pixels=0
+2026-12-03 12:22:06,650 INFO app.workers Heavy worker completed job job_98c87121dda74bcaa84cf01678d95c01: stage=CORRECTION page=602cd8dc8e064a3da01cfcd0a397a9e6
+2026-12-03 12:22:06,658 INFO app.workers Heavy worker starting job job_1cdef13c233348b08c69bc786123c40b: stage=CORRECTION page=f7cd35948168488bb8b409d6e581b5d5 attempt=1
+INFO:     10.16.23.170:62990 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8 HTTP/1.1" 200 OK
+INFO:     10.16.27.120:26807 - "GET /api/session/4b20c55fabff40d997e097fb0f3da39a/status?t=1796300531097 HTTP/1.1" 200 OK
+INFO:     10.16.27.120:26807 - "GET /api/session/4b20c55fabff40d997e097fb0f3da39a/result?t=1796300531386 HTTP/1.1" 200 OK
+INFO:     10.16.21.39:10724 - "GET /api/session/4b20c55fabff40d997e097fb0f3da39a/image?t=1796300531386 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:34715 - "POST /api/session/4b20c55fabff40d997e097fb0f3da39a/approval HTTP/1.1" 200 OK
+INFO:     10.16.6.61:3909 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:34715 - "GET /api/session/8be515dc087f4f789b0cf9a1c22f40b7/status?t=1796300535221 HTTP/1.1" 200 OK
+INFO:     10.16.23.170:26946 - "GET /api/session/8be515dc087f4f789b0cf9a1c22f40b7/result?t=1796300535484 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:62920 - "GET /api/session/8be515dc087f4f789b0cf9a1c22f40b7/image?t=1796300535484 HTTP/1.1" 200 OK
+2026-12-03 12:22:15,909 INFO app.correction_pipeline Correction timings page=f7cd35948168488bb8b409d6e581b5d5 A1=4.306s A5-N88=4.881s mask_pixels=21318 eligible_pixels=795
+2026-12-03 12:22:16,108 INFO app.workers Heavy worker completed job job_1cdef13c233348b08c69bc786123c40b: stage=CORRECTION page=f7cd35948168488bb8b409d6e581b5d5
+INFO:     10.16.21.39:59161 - "POST /api/session/8be515dc087f4f789b0cf9a1c22f40b7/approval HTTP/1.1" 200 OK
+INFO:     10.16.23.170:40602 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:45467 - "GET /api/session/7236ebc54e364f9281dd6ad4bcac5a21/status?t=1796300539049 HTTP/1.1" 200 OK
+INFO:     10.16.33.131:8703 - "GET /api/session/7236ebc54e364f9281dd6ad4bcac5a21/result?t=1796300539147 HTTP/1.1" 200 OK
+INFO:     10.16.23.170:40602 - "GET /api/session/7236ebc54e364f9281dd6ad4bcac5a21/image?t=1796300539147 HTTP/1.1" 200 OK
+INFO:     10.16.27.120:64172 - "POST /api/session/7236ebc54e364f9281dd6ad4bcac5a21/approval HTTP/1.1" 200 OK
+INFO:     10.16.27.120:35870 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8 HTTP/1.1" 200 OK
+INFO:     10.16.27.120:35870 - "GET /api/session/6247a1127f6146d983134838c0f4c33c/status?t=1796300542963 HTTP/1.1" 200 OK
+INFO:     10.16.23.170:53023 - "GET /api/session/6247a1127f6146d983134838c0f4c33c/result?t=1796300543256 HTTP/1.1" 200 OK
+INFO:     10.16.27.120:35870 - "GET /api/session/6247a1127f6146d983134838c0f4c33c/image?t=1796300543256 HTTP/1.1" 200 OK
+INFO:     10.16.27.120:35870 - "POST /api/session/6247a1127f6146d983134838c0f4c33c/approval HTTP/1.1" 200 OK
+INFO:     10.16.6.61:37672 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:37672 - "GET /api/session/8d8029d58e9343a6918c9cfbac804e52/status?t=1796300551784 HTTP/1.1" 200 OK
+INFO:     10.16.23.170:37803 - "GET /api/session/8d8029d58e9343a6918c9cfbac804e52/result?t=1796300552077 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:37672 - "GET /api/session/8d8029d58e9343a6918c9cfbac804e52/image?t=1796300552077 HTTP/1.1" 200 OK
+INFO:     10.16.27.120:3564 - "POST /api/session/8d8029d58e9343a6918c9cfbac804e52/approval HTTP/1.1" 200 OK
+INFO:     10.16.21.39:36684 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:55168 - "GET /api/session/272f5e1a4dc04dba9358c787ae4a0c51/status?t=1796300559745 HTTP/1.1" 200 OK
+INFO:     10.16.33.131:15892 - "GET /api/session/272f5e1a4dc04dba9358c787ae4a0c51/result?t=1796300560010 HTTP/1.1" 200 OK
+INFO:     10.16.21.39:36684 - "GET /api/session/272f5e1a4dc04dba9358c787ae4a0c51/image?t=1796300560010 HTTP/1.1" 200 OK
+INFO:     10.16.43.65:44680 - "POST /api/session/272f5e1a4dc04dba9358c787ae4a0c51/approval HTTP/1.1" 200 OK
+INFO:     10.16.33.131:37105 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8 HTTP/1.1" 200 OK
+INFO:     10.16.43.65:44680 - "GET /api/session/09de53b9cdd34f64b214c4136531c6ba/status?t=1796300564834 HTTP/1.1" 200 OK
+INFO:     10.16.21.39:9221 - "GET /api/session/09de53b9cdd34f64b214c4136531c6ba/result?t=1796300565103 HTTP/1.1" 200 OK
+INFO:     10.16.43.65:44680 - "GET /api/session/09de53b9cdd34f64b214c4136531c6ba/image?t=1796300565103 HTTP/1.1" 200 OK
+INFO:     10.16.21.39:37561 - "POST /api/session/09de53b9cdd34f64b214c4136531c6ba/approval HTTP/1.1" 200 OK
+INFO:     10.16.21.39:37561 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8 HTTP/1.1" 200 OK
+INFO:     10.16.21.39:37561 - "GET /api/session/eca25a1df9584bf995d85b4d23a9baac/status?t=1796300570480 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:49885 - "GET /api/session/eca25a1df9584bf995d85b4d23a9baac/result?t=1796300570748 HTTP/1.1" 200 OK
+INFO:     10.16.21.39:37561 - "GET /api/session/eca25a1df9584bf995d85b4d23a9baac/image?t=1796300570748 HTTP/1.1" 200 OK
+INFO:     10.16.43.65:61492 - "POST /api/session/eca25a1df9584bf995d85b4d23a9baac/approval HTTP/1.1" 200 OK
+INFO:     10.16.43.65:61492 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8 HTTP/1.1" 200 OK
+INFO:     10.16.43.65:61492 - "GET /api/session/8f2f551523f54fe9b8f36a9871ecdbd9/status?t=1796300575386 HTTP/1.1" 200 OK
+INFO:     10.16.23.170:57634 - "GET /api/session/8f2f551523f54fe9b8f36a9871ecdbd9/result?t=1796300575675 HTTP/1.1" 200 OK
+INFO:     10.16.23.170:41199 - "GET /api/session/8f2f551523f54fe9b8f36a9871ecdbd9/image?t=1796300575675 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:5765 - "POST /api/session/8f2f551523f54fe9b8f36a9871ecdbd9/approval HTTP/1.1" 200 OK
+INFO:     10.16.21.39:44470 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8 HTTP/1.1" 200 OK
+INFO:     10.16.21.39:44470 - "GET /api/session/602cd8dc8e064a3da01cfcd0a397a9e6/status?t=1796300579729 HTTP/1.1" 200 OK
+INFO:     10.16.43.65:20237 - "GET /api/session/602cd8dc8e064a3da01cfcd0a397a9e6/result?t=1796300579998 HTTP/1.1" 200 OK
+INFO:     10.16.27.120:24857 - "GET /api/session/602cd8dc8e064a3da01cfcd0a397a9e6/image?t=1796300579998 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:63322 - "POST /api/session/602cd8dc8e064a3da01cfcd0a397a9e6/approval HTTP/1.1" 200 OK
+INFO:     10.16.33.131:5768 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8 HTTP/1.1" 200 OK
+INFO:     10.16.33.131:5768 - "GET /api/session/f7cd35948168488bb8b409d6e581b5d5/status?t=1796300583804 HTTP/1.1" 200 OK
+INFO:     10.16.23.170:36833 - "GET /api/session/f7cd35948168488bb8b409d6e581b5d5/result?t=1796300584067 HTTP/1.1" 200 OK
+INFO:     10.16.33.131:5768 - "GET /api/session/f7cd35948168488bb8b409d6e581b5d5/image?t=1796300584067 HTTP/1.1" 200 OK
+INFO:     10.16.6.61:53623 - "POST /api/session/f7cd35948168488bb8b409d6e581b5d5/approval HTTP/1.1" 200 OK
+INFO:     10.16.23.170:41413 - "GET /api/batch/batch_0c680747bb6741e289cfbb4afc9a01a8/clean.pdf HTTP/1.1" 200 OK
+ 
