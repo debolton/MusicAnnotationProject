@@ -20,6 +20,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from pathlib import Path
 import logging
+from Ultralytics import YOLO
 
 import torch
 from fastapi import FastAPI, Request

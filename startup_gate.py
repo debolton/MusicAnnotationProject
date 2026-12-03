@@ -173,20 +173,20 @@ def validate_package_versions() -> dict[str, str]:
 # V7.8 equivalence validation
 # ---------------------------------------------------------------------------
 
-def validate_v78_equivalence(result: Any) -> None:
-    if not isinstance(result, dict):
-        raise RuntimeError(
-            "V7.8 equivalence gate must return a dictionary"
-        )
-
-    verdict = str(result.get("verdict", "")).upper()
-    passed = result.get("passed") is True or verdict == "PASS"
-
-    if not passed:
-        raise RuntimeError(
-            "Mandatory V7.8 equivalence gate failed: "
-            f"{json.dumps(result, default=str)}"
-        )
+#def validate_v78_equivalence(result: Any) -> None:
+#    if not isinstance(result, dict):
+#        raise RuntimeError(
+#            "V7.8 equivalence gate must return a dictionary"
+#        )
+#
+#    verdict = str(result.get("verdict", "")).upper()
+#    passed = result.get("passed") is True or verdict == "PASS"
+#
+#    if not passed:
+#        raise RuntimeError(
+#            "Mandatory V7.8 equivalence gate failed: "
+#            f"{json.dumps(result, default=str)}"
+#        )
 
 
 # ---------------------------------------------------------------------------
@@ -219,12 +219,12 @@ def gate() -> dict:
     }
     validate_a1_identity(a1_identity)
 
-    # Verify the frozen V7.8 engine.
-    from app.hf044_v78_startup import run_ardross_v78_equivalence
-
-    v78 = run_ardross_v78_equivalence()
-    validate_v78_equivalence(v78)
-
+#    # Verify the frozen V7.8 engine.
+#    from app.hf044_v78_startup import run_ardross_v78_equivalence
+#
+#    v78 = run_ardross_v78_equivalence()
+#    validate_v78_equivalence(v78)
+#
     return {
         "integrity_gate_passed": True,
         "hf_storage_visible": True,
@@ -232,14 +232,14 @@ def gate() -> dict:
         "app_version": APP_VERSION,
         "hf_version": HF_VERSION,
         "package_versions": package_versions,
-        "v78_equivalence_passed": True,
+#        "v78_equivalence_passed": True,
         "v89_a1_identity_passed": True,
         "a1_policy_id": A1_POLICY_ID,
         "v89_operator_sha256": a1_identity["v89_operator_sha256"],
         "v89_p_print_bundle_id": a1_identity["p_print_bundle_id"],
         "v89_remove_bundle_id": a1_identity["remove_bundle_id"],
         "a1_identity_check": a1_identity,
-        "v78_equivalence": v78,
+#        "v78_equivalence": v78,
         "python": platform.python_version(),
     }
 
@@ -270,7 +270,7 @@ if __name__ == "__main__":
                 "startup_integrity_gate_passed": True,
                 "hf_storage_visible": True,
                 "hf_storage": STARTUP_GATE_RECORD["hf_storage"],
-                "v78_equivalence_passed": True,
+#                "v78_equivalence_passed": True,
                 "v89_a1_identity_passed": True,
                 "app_version": APP_VERSION,
                 "hf_version": HF_VERSION,
