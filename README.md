@@ -1,5 +1,5 @@
 ---
-title: Music Annotation HF-05.4 (ALPHA version)
+title: Music Annotation HF-05.5 (ALPHA version)
 emoji: 🎼
 colorFrom: blue
 colorTo: green
@@ -8,12 +8,16 @@ app_port: 7860
 license: mit
 ---
 
-# Music Annotation Removal Tool - HF-05.4 Alpha
+# Music Annotation Removal Tool - HF-05.5 Alpha
+
+Re-written back end to accelerate annotated image cleaning.  Cached A5 models through A5N88Runner class.  Avoided a1 creating routes and telea images where these were already created by v8_9_operator.
+
+# Music Annotation Removal Tool - HF-05.4 
 
 Added in hamburger navigation menu and removed existing clumsy/inconsistent navigation buttons.
 Completed adding in YOLO trainer functionality
 
-# Music Annotation Removal Tool - HF-05.3 Alpha
+# Music Annotation Removal Tool - HF-05.3
 
 Starting to add in YOLO trainer funcionality
 
