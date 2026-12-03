@@ -75,6 +75,8 @@ main{max-width:1280px;margin:auto;padding:30px 22px 56px}
 .file-picker__icon{display:grid;place-items:center;width:48px;height:48px;border-radius:50%;background:#e6eef6;color:var(--blue);font-size:1.55rem;font-weight:800}
 .file-picker>span:last-child{display:flex;flex-direction:column}
 .file-picker small{margin-top:4px;color:var(--muted)}
+.auto-authorise-option {display: flex;align-items: flex-start;gap: 9px;margin: 0 30px 24px;}
+.auto-authorise-option input {flex: 0 0 auto;margin-top: 5px;}
 
 .button,button,a{min-height:44px;padding:10px 15px;border:1px solid #a9b3bf;border-radius:3px;background:#fff;color:var(--navy);font-weight:750;text-decoration:none;cursor:pointer;transition:background .16s,border-color .16s,transform .16s,box-shadow .16s}
 .button:hover,button:hover,a:hover{border-color:var(--blue);box-shadow:0 3px 10px rgba(16,35,63,.12)}

@@ -189,8 +189,15 @@
         </label>
 
         <input id="file" class="native-file" type="file" accept=".pdf,.zip,image/*">
-        <button id="generate" class="button button--primary">Generate draft mask <span aria-hidden="true">→</span></button>
+        <button id="generate" class="button button--primary">
+          Generate draft mask <span aria-hidden="true">→</span>
+        </button>
       </div>
+
+      <label class="auto-authorise-option">
+        <input id="auto-authorise-masks" type="checkbox">
+        <span>Skip mask review and auto-authorise generated masks</span>
+      </label>
 
       <div class="upload-alternative">
         <div class="upload-divider" aria-hidden="true">

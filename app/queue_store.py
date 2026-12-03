@@ -152,7 +152,8 @@ class QueueStore:
                     completed_utc TEXT,
                     last_error_stage TEXT,
                     last_error_type TEXT,
-                    last_error_message TEXT
+                    last_error_message TEXT,
+                    auto_authorise_masks INTEGER NOT NULL DEFAULT 0
                 );
 
                 CREATE TABLE IF NOT EXISTS pages (
@@ -332,6 +333,12 @@ class QueueStore:
                     "updated_utc",
                     "TEXT",
                 )
+                self._add_column_if_missing(
+                    db,
+                    "batches",
+                    "auto_authorise_masks",
+                    "INTEGER NOT NULL DEFAULT 0",
+                )
                 self._add_column_if_missing(db, "jobs", "authoritative_revision", "INTEGER")
                 self._add_column_if_missing(db, "jobs", "worker_id", "TEXT")
 
@@ -388,10 +395,9 @@ class QueueStore:
         self,
         source_filename: str,
         source_type: str,
+        auto_authorise_masks: bool = False,
     ) -> str:
-        batch_id = (
-            f"batch_{uuid.uuid4().hex}"
-        )
+        batch_id = f"batch_{uuid.uuid4().hex}"
         now = utc_now()
 
         with self.connect() as db:
@@ -403,16 +409,10 @@ class QueueStore:
                     source_type,
                     status,
                     created_utc,
-                    updated_utc
+                    updated_utc,
+                    auto_authorise_masks
                 )
-                VALUES (
-                    ?,
-                    ?,
-                    ?,
-                    'INGESTING',
-                    ?,
-                    ?
-                )
+                VALUES (?, ?, ?, 'INGESTING', ?, ?, ?)
                 """,
                 (
                     batch_id,
@@ -420,6 +420,7 @@ class QueueStore:
                     source_type,
                     now,
                     now,
+                    int(auto_authorise_masks),
                 ),
             )
 
@@ -1485,6 +1486,7 @@ class QueueStore:
                     b.last_error_stage,
                     b.last_error_type,
                     b.last_error_message,
+                    b.auto_authorise_masks
 
                     COUNT(p.page_id)
                         AS page_count,
@@ -1588,7 +1590,8 @@ class QueueStore:
                     b.completed_utc,
                     b.last_error_stage,
                     b.last_error_type,
-                    b.last_error_message
+                    b.last_error_message,
+                    b.auto_authorise_masks
 
                 ORDER BY
                     b.created_utc DESC

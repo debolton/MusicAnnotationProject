@@ -626,6 +626,100 @@ async function waitForFirstMask(selectedBatchId, options = {}) {
     throw new Error('First-mask polling limit was reached.');
 }
 
+async function waitForAutoAuthorisedBatch(
+    selectedBatchId,
+    options = {}
+) {
+    const pollMilliseconds = options.pollMilliseconds ?? 400;
+    const maximumPolls = options.maximumPolls ?? 1200;
+    const signal = options.signal;
+
+    for (let attempt = 1; attempt <= maximumPolls; attempt += 1) {
+        if (signal?.aborted) {
+            throw new DOMException(
+                'Auto-authorisation polling was cancelled.',
+                'AbortError'
+            );
+        }
+
+        const response = await fetch(
+            `/api/batch/${encodeURIComponent(selectedBatchId)}`,
+            {
+                method: 'GET',
+                cache: 'no-store',
+                signal,
+            }
+        );
+        const batch = await readResponse(response);
+
+        if (!response.ok) {
+            throw new Error(
+                'Batch status request failed: ' +
+                describeError(batch, `HTTP ${response.status}`)
+            );
+        }
+
+        const pages = orderedBatchPages(batch);
+        if (!pages.length) {
+            throw new Error(
+                'The batch contains no page records.'
+            );
+        }
+
+        pageCount =
+            Number(batch.page_count) ||
+            pages.length;
+
+        const failedPage = pages.find(
+            item =>
+                item.yolo_status === 'FAILED' ||
+                item.correction_status === 'FAILED'
+        );
+
+        if (failedPage) {
+            throw new Error(
+                `Processing failed for page ` +
+                `${Number(failedPage.page_index) + 1}: ` +
+                `${failedPage.last_error_message || 'No error detail was recorded.'}`
+            );
+        }
+
+        maskSessionIds = pages
+            .filter(
+                item =>
+                    item.mask_review_status === 'AUTHORISED'
+            )
+            .map(
+                item =>
+                    item.page_id ||
+                    item.session_id
+            )
+            .filter(Boolean);
+
+        if (
+            pages.every(
+                item =>
+                    item.mask_review_status === 'AUTHORISED'
+            )
+        ) {
+            return pages;
+        }
+
+        waitingStatus(
+            `Preparing and auto-authorising masks: ` +
+            `${maskSessionIds.length} of ` +
+            `${pages.length} complete...`,
+            'Auto-authorising masks'
+        );
+
+        await sleep(pollMilliseconds, signal);
+    }
+
+    throw new Error(
+        'Auto-authorisation polling limit was reached.'
+    );
+}
+
 $('generate').onclick = async () => {
     const file = $('file').files[0];
     if (!file) {
@@ -633,9 +727,17 @@ $('generate').onclick = async () => {
         return;
     }
 
+    const autoAuthoriseMasks =
+        Boolean($('auto-authorise-masks')?.checked);
+
     cancelWorkflowPolling();
+
     const formData = new FormData();
     formData.append('file', file);
+    formData.append(
+        'auto_authorise_masks',
+        autoAuthoriseMasks ? 'true' : 'false'
+    );
 
     const generateButton = $('generate');
     clearActionState(generateButton);
@@ -669,6 +771,21 @@ $('generate').onclick = async () => {
         sourceFilename = data.source_filename || file.name;
         maskSessionIds = [];
         correctionReviewIndex = -1;
+
+        if (autoAuthoriseMasks) {
+            waitingStatus(
+                'Masks will be auto-authorised. Preparing corrected pages...',
+                'Preparing cleanup'
+            );
+
+            await waitForAutoAuthorisedBatch(
+                batchId
+            );
+
+            markCompleted(generateButton);
+            await beginCorrectionReview();
+            return;
+        }
 
         clearActionState($('authorise'));
         if ($('package')) clearActionState($('package'));

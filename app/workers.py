@@ -4,9 +4,11 @@ import logging
 import threading
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
+from datetime import datetime, timezone
 from typing import Any, Callable, TypeVar
 
 from . import store
+from .image_helpers import binary_u8, require_image, write_png
 from .queue_models import JobStage
 
 
@@ -210,6 +212,98 @@ class HeavyWorker:
             batch_id,
         )
 
+    def _auto_authorise_mask(
+        self,
+        page_id: str,
+        batch_id: str,
+    ) -> None:
+        """Freeze the generated mask and queue correction without review."""
+        page = self.queue_store.get_page(page_id)
+        session = store.load(page_id)
+
+        observed = require_image(
+            session.get("gray"),
+            "observed session page",
+        )
+        mask = require_image(
+            session.get("working"),
+            "generated draft mask",
+            observed.shape,
+        )
+        authoritative_mask = binary_u8(mask > 0)
+        session["working"] = authoritative_mask
+
+        directory = store.folder(page_id)
+        write_png(
+            directory / "reviewed_authoritative_seed_mask.png",
+            authoritative_mask,
+        )
+        store.save(page_id, session)
+
+        audit = store.audit(page_id)
+        revision = int(audit.get("revision", 0))
+        operation_sequence = int(
+            audit.get("operation_sequence", 0)
+        ) + 1
+
+        audit["operation_sequence"] = operation_sequence
+        audit["authoritative_revision"] = revision
+        audit.setdefault("events", []).append(
+            {
+                "utc": datetime.now(timezone.utc).isoformat(),
+                "revision": revision,
+                "operation_sequence": operation_sequence,
+                "operation": "auto_authorise_mask",
+            }
+        )
+        store.put_audit(page_id, audit)
+
+        self.queue_store.obsolete_correction_jobs(
+            page_id,
+            keep_revision=revision,
+        )
+        self.queue_store.update_page(
+            page_id,
+            yolo_status="SUCCEEDED",
+            mask_review_status="AUTHORISED",
+            authoritative_revision=revision,
+            correction_status="PENDING",
+            correction_review_status="NOT_READY",
+            last_error_stage=None,
+            last_error_type=None,
+            last_error_message=None,
+        )
+
+        try:
+            self.queue_store.enqueue(
+                batch_id=batch_id,
+                page_id=page_id,
+                stage=JobStage.CORRECTION,
+                priority=30 + int(page["page_index"]),
+            )
+        except Exception:
+            audit["authoritative_revision"] = None
+            audit["operation_sequence"] = operation_sequence + 1
+            audit.setdefault("events", []).append(
+                {
+                    "utc": datetime.now(timezone.utc).isoformat(),
+                    "revision": revision,
+                    "operation_sequence": operation_sequence + 1,
+                    "operation": "auto_authorise_rollback",
+                }
+            )
+            store.put_audit(page_id, audit)
+
+            self.queue_store.update_page(
+                page_id,
+                mask_review_status="NOT_READY",
+                authoritative_revision=None,
+                correction_status="FAILED",
+                correction_review_status="NOT_READY",
+                last_error_stage="QUEUE_SETUP",
+            )
+            raise
+
     def _run_yolo_stage(self, page_id: str, batch_id: str) -> None:
         """Run YOLO preparation in the heavy lane."""
         self.queue_store.update_page(
@@ -229,16 +323,26 @@ class HeavyWorker:
         if self.queue_store.is_batch_cancelling(batch_id):
             return
 
-        self.queue_store.update_page(
-            page_id,
-            yolo_status="SUCCEEDED",
-            mask_review_status="READY",
-            last_error_stage=None,
-            last_error_type=None,
-            last_error_message=None,
-        )
+        batch = self.queue_store.get_batch(batch_id)
 
-    def _run_correction_stage(self, page_id: str, batch_id: str, job: dict) -> None:
+        if batch.get("auto_authorise_masks"):
+            self._auto_authorise_mask(page_id, batch_id)
+        else:
+            self.queue_store.update_page(
+                page_id,
+                yolo_status="SUCCEEDED",
+                mask_review_status="READY",
+                last_error_stage=None,
+                last_error_type=None,
+                last_error_message=None,
+            )
+
+    def _run_correction_stage(
+        self,
+        page_id: str,
+        batch_id: str,
+        job: dict,
+    ) -> None:
         """Run correction from the frozen authoritative reviewed mask."""
         page = self.queue_store.get_page(page_id)
 
@@ -268,26 +372,46 @@ class HeavyWorker:
             with self.correction_lock:
                 if self.queue_store.is_batch_cancelling(batch_id):
                     return
-                if not self.queue_store.correction_job_is_current(str(job["job_id"])):
-                    raise RuntimeError("Correction job became obsolete before model execution")
+                if not self.queue_store.correction_job_is_current(
+                    str(job["job_id"])
+                ):
+                    raise RuntimeError(
+                        "Correction job became obsolete before model execution"
+                    )
                 self.run_correction(
                     page_id,
-                    authoritative_revision=int(job["authoritative_revision"]),
+                    authoritative_revision=int(
+                        job["authoritative_revision"]
+                    ),
                     job_id=str(job["job_id"]),
                     worker_id=self.worker_id,
-                    validate_current=lambda: self.queue_store.correction_job_is_current(str(job["job_id"])),
+                    validate_current=lambda: (
+                        self.queue_store.correction_job_is_current(
+                            str(job["job_id"])
+                        )
+                    ),
                 )
         else:
             if self.queue_store.is_batch_cancelling(batch_id):
                 return
-            if not self.queue_store.correction_job_is_current(str(job["job_id"])):
-                raise RuntimeError("Correction job became obsolete before model execution")
+            if not self.queue_store.correction_job_is_current(
+                str(job["job_id"])
+            ):
+                raise RuntimeError(
+                    "Correction job became obsolete before model execution"
+                )
             self.run_correction(
                 page_id,
-                authoritative_revision=int(job["authoritative_revision"]),
+                authoritative_revision=int(
+                    job["authoritative_revision"]
+                ),
                 job_id=str(job["job_id"]),
                 worker_id=self.worker_id,
-                validate_current=lambda: self.queue_store.correction_job_is_current(str(job["job_id"])),
+                validate_current=lambda: (
+                    self.queue_store.correction_job_is_current(
+                        str(job["job_id"])
+                    )
+                ),
             )
 
         if self.queue_store.is_batch_cancelling(batch_id):
@@ -302,7 +426,12 @@ class HeavyWorker:
             last_error_message=None,
         )
 
-    def _record_failure(self, *, job: dict, exc: Exception) -> None:
+    def _record_failure(
+        self,
+        *,
+        job: dict,
+        exc: Exception,
+    ) -> None:
         """Persist a job/page failure without terminating the heavy lane."""
         job_id = str(job["job_id"])
         page_id = str(job["page_id"])
@@ -365,7 +494,7 @@ class ServiceExecutor:
       * large multi-page ingestion;
       * any function that shares non-thread-safe model runtime objects.
 
-    SQLite batch listings and status reads should normally remain direct API
+    SQLite batch listings and status reads should normally remain direct request
     calls. They are deliberately not routed through this executor.
     """
 
@@ -431,7 +560,11 @@ class ServiceExecutor:
             )
 
         try:
-            future: Future[T] = executor.submit(function, *args, **kwargs)
+            future: Future[T] = executor.submit(
+                function,
+                *args,
+                **kwargs,
+            )
         except Exception:
             self._slots.release()
             raise
