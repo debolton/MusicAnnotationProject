@@ -35,6 +35,7 @@ from . import yolo
 from .a1_operator import A1Operator
 from .a5_n88_operator import (
     A5N88Config,
+    A5N88Runner,
 )
 from .batch_api import create_batch_router
 from .correction_pipeline import (
@@ -117,6 +118,7 @@ TEMPLATE_PATH = (
 _model = None
 _a1_operator = None
 _a5_n88_config = None
+_a5_n88_runner = None
 
 
 def get_device() -> str:
@@ -178,6 +180,14 @@ def get_a5_n88_config() -> A5N88Config:
 
     return _a5_n88_config
 
+def get_a5_n88_runner() -> A5N88Runner:
+    global _a5_n88_runner
+
+    if _a5_n88_runner is None:
+        _a5_n88_runner = A5N88Runner(get_a5_n88_config())
+
+    return _a5_n88_runner
+
 
 # ---------------------------------------------------------------------------
 # Queue and processing jobs
@@ -212,6 +222,7 @@ def correction_job(
         worker_id=worker_id,
         validate_current=validate_current,
         a1_operator=get_a1_operator(),
+        a5_n88_runner=get_a5_n88_runner(),
         a5_n88_config=(
             get_a5_n88_config()
         ),

@@ -16,7 +16,7 @@ import numpy as np
 
 from . import store
 from .a1_operator import A1Operator
-from .a5_n88_operator import A5N88Config, run_a5_n88
+from .a5_n88_operator import A5N88Runner
 
 import logging
 import time
@@ -476,7 +476,7 @@ def run_correction_stage(
     *,
     authoritative_revision: int,
     a1_operator: A1Operator,
-    a5_n88_config: A5N88Config,
+    a5_n88_runner: A5N88Runner,
     job_id: str | None = None,
     worker_id: str | None = None,
     validate_current: Callable[[], bool] | None = None,
@@ -605,7 +605,7 @@ def run_correction_stage(
 
         a5_started = time.perf_counter()
 
-        n88 = run_a5_n88(
+        n88 = a5_n88_runner.run(
             observed=observed,
             a1_output=a1,
             authoritative_mask=mask,
@@ -618,7 +618,6 @@ def run_correction_stage(
             p_print_value=np.zeros(observed.shape, np.float32),
             p_print_available=np.zeros(observed.shape, np.float32),
             eligible_mask=mask & ambiguous,
-            config=a5_n88_config,
         )
 
         a5_seconds = time.perf_counter() - a5_started
