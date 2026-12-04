@@ -434,9 +434,6 @@ if (refreshRecentCleanButton) {
     refreshRecentCleanButton.addEventListener('click', loadRecentCleanFiles);
 }
 
-const recentCleanFiles = $('recent-clean-files');
-const refreshRecentCleanButton = $('refresh-recent-clean');
-
 async function loadRecentCleanFiles() {
     if (!recentCleanFiles) return;
 
