@@ -81,7 +81,26 @@ def launch(release_id, strategy, foundation_checkpoint, architecture_label, epoc
     if not yaml.is_file(): raise RuntimeError('Selected release does not contain dataset.yaml.')
     selected_device=choose_device(requested_device); output=run/'ultralytics'
     environment=os.environ.copy(); environment['PYTHONUNBUFFERED']='1'; environment['YOLO_CONFIG_DIR']=str(run/'foundation-cache')
-    command=[sys.executable,'-m','ultralytics','train','task=segment',f'model={model_argument}',f'data={yaml}',f'epochs={epochs}',f'imgsz={imgsz}',f'batch={batch}',f'device={selected_device}',f'patience={patience}',f'workers={workers}',f'project={run}',f'name={output.name}','exist_ok=False','plots=True','save=True']
+    command = [
+        sys.executable,
+        '-c',
+        'from ultralytics.cfg import entrypoint; entrypoint()',
+        'segment',
+        'train',
+        f'model={model_argument}',
+        f'data={yaml}',
+        f'epochs={epochs}',
+        f'imgsz={imgsz}',
+        f'batch={batch}',
+        f'device={selected_device}',
+        f'patience={patience}',
+        f'workers={workers}',
+        f'project={run}',
+        f'name={output.name}',
+        'exist_ok=False',
+        'plots=True',
+        'save=True',
+    ]
     revision=HfApi(token=settings.hf_token).repo_info(settings.dataset_repo,repo_type='dataset',revision=settings.dataset_revision).sha
     value={'run_id':run_id,'state':'queued','created_utc':utc(),'release_id':release_id,'dataset_revision':revision,'strategy':strategy,'architecture_label':architecture_label,'initialisation':initialisation,'epochs':epochs,'imgsz':imgsz,'batch':batch,'device':selected_device,'patience':patience,'workers':workers,'promotion_status':'not_promoted'}
     atomic(run/'status.json',value); threading.Thread(target=_worker,args=(run_id,command,environment),daemon=True).start(); return value
