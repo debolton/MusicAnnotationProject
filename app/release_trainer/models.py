@@ -13,7 +13,7 @@ class TrainingRequest(BaseModel):
     architecture_label: str | None = Field(default=None, max_length=100)
     epochs: int = Field(default=100, ge=1, le=300)
     imgsz: int = Field(default=640, ge=128, le=2048)
-    batch: int = Field(default=16, ge=1, le=128)
+    batch: int = Field(default=16, ge=-1, le=128)
     device: str = Field(default='auto', max_length=40)
     patience: int = Field(default=30, ge=0, le=300)
     workers: int = Field(default=4, ge=0, le=32)
