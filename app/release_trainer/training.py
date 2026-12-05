@@ -100,6 +100,7 @@ def launch(release_id, strategy, foundation_checkpoint, architecture_label, epoc
         'exist_ok=False',
         'plots=True',
         'save=True',
+        'compile=False',
     ]
     revision=HfApi(token=settings.hf_token).repo_info(settings.dataset_repo,repo_type='dataset',revision=settings.dataset_revision).sha
     value={'run_id':run_id,'state':'queued','created_utc':utc(),'release_id':release_id,'dataset_revision':revision,'strategy':strategy,'architecture_label':architecture_label,'initialisation':initialisation,'epochs':epochs,'imgsz':imgsz,'batch':batch,'device':selected_device,'patience':patience,'workers':workers,'promotion_status':'not_promoted'}
