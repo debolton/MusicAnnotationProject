@@ -390,8 +390,6 @@ def home(request: Request):
 # Add in YOLO trainer functionality
 # ---------------------------------------------------------------------------
 
-templates = Jinja2Templates(directory='app/templates')
-
 app.include_router(release_trainer_router)
 @app.get('/release-trainer', response_class=HTMLResponse)
 def release_trainer_page(request: Request):
