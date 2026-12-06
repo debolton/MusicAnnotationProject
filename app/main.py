@@ -347,7 +347,7 @@ async def lifespan(
 
 app = FastAPI(
     title=(
-        "Music Annotation Project Alpha "
+        "Music Annotation Removal Tool "
         "- staged queue"
     ),
     version=APP_VERSION,
@@ -374,21 +374,17 @@ app.mount(
     name="static",
 )
 
-
-@app.get(
-    "/",
-    response_class=HTMLResponse,
+templates = Jinja2Templates(
+    directory=str(ROOT / "app" / "templates")
 )
-def home():
-    if not TEMPLATE_PATH.is_file():
-        raise RuntimeError(
-            "Application template is missing: "
-            f"{TEMPLATE_PATH}"
-        )
 
-    return TEMPLATE_PATH.read_text(
-        encoding="utf-8"
+@app.get("/", response_class=HTMLResponse)
+def home(request: Request):
+    return templates.TemplateResponse(
+        "index.html",
+        {"request": request},
     )
+
 
 # ---------------------------------------------------------------------------
 # Add in YOLO trainer functionality
