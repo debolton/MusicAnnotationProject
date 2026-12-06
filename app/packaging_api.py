@@ -221,8 +221,6 @@ def create_packaging_router(
             "pdf_url": f"/api/batch/{batch_id}/clean.pdf",
         }
 
-    return router
-
     @router.get("/api/batches/recent-clean")
     def recent_clean_files(limit: int = 10):
         limit = max(1, min(limit, 50))
@@ -256,3 +254,5 @@ def create_packaging_router(
                 break
 
         return {"files": files}
+
+    return router
