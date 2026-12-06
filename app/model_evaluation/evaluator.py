@@ -17,11 +17,14 @@ def read(e):
     p=edir(e)/'status.json'
     if not p.exists():raise FileNotFoundError(e)
     return json.loads(p.read_text())
+
 def sha(path):
-    h=hashlib.sha256()
+    h = hashlib.sha256()
     with path.open('rb') as f:
-        for block in iter(lambda:h.update(block))
+        for block in iter(lambda: f.read(8192), b''):
+            h.update(block)
     return h.hexdigest()
+
 def device(v):
     if v=='auto':
         try:
