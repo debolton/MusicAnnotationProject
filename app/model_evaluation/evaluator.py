@@ -20,7 +20,7 @@ def read(e):
 def sha(path):
     h=hashlib.sha256()
     with path.open('rb') as f:
-        for block in iter(lambda:f.read(1024*1024),b''):h.update(block)
+        for block in iter(lambda:h.update(block))
     return h.hexdigest()
 def device(v):
     if v=='auto':
@@ -52,12 +52,21 @@ def _parse_results(csv_path):
     row=rows[-1]
     return {k.strip():float(v) for k,v in row.items() if v not in ('',None) and k.strip()!='epoch'}
 
+def _log_tail(log_path,limit=80):
+    if not log_path.is_file():return ''
+    lines=log_path.read_text(errors='replace').splitlines()
+    return '\n'.join(lines[-limit:])
+
 def _run_validation(model,data_yaml,out_dir,imgsz,batch,dev):
     command=[sys.executable,'-m','ultralytics','val','task=segment',f'model={model}',f'data={data_yaml}',f'imgsz={imgsz}',f'batch={batch}',f'device={dev}',f'project={out_dir.parent}',f'name={out_dir.name}','exist_ok=False','plots=True','save_json=True','verbose=True']
     out_dir.parent.mkdir(parents=True,exist_ok=True)
-    with (out_dir.parent/f'{out_dir.name}.log').open('w') as log:
+    log_path=out_dir.parent/f'{out_dir.name}.log'
+    with log_path.open('w') as log:
         code=subprocess.run(command,stdout=log,stderr=subprocess.STDOUT,text=True).returncode
-    if code:raise RuntimeError(f'Validation failed for {model}; see {out_dir.name}.log')
+    if code:
+        tail=_log_tail(log_path)
+        detail=f'\n--- validation log tail ({log_path}) ---\n{tail}' if tail else f'; see {log_path}'
+        raise RuntimeError(f'Validation failed for {model}; exit code {code}; see {log_path}{detail}')
     return _parse_results(out_dir/'results.csv')
 
 def _summary(metrics):
@@ -93,7 +102,10 @@ def _worker(evaluation_id):
         inc=_summary(inc_raw);chal=_summary(chal_raw);gate=_gate(inc,chal,s['policy'])
         s.update(state='completed',finished_utc=utc(),incumbent={'path':str(incumbent),'sha256':sha(incumbent),'metrics':inc},challenger={'run_id':s['challenger_run_id'],'sha256':sha(challenger),'metrics':chal},gate=gate,human_decision='pending',promotion_status='not_promoted')
         atomic(root/'status.json',s);s['model_commit_oid']=_upload(evaluation_id,s);atomic(root/'status.json',s)
-    except Exception as e:s=read(evaluation_id);s.update(state='failed',finished_utc=utc(),error=str(e),promotion_status='not_promoted');atomic(edir(evaluation_id)/'status.json',s)
+    except Exception as e:
+        s=read(evaluation_id)
+        s.update(state='failed',finished_utc=utc(),error=str(e),promotion_status='not_promoted')
+        atomic(edir(evaluation_id)/'status.json',s)
 
 def launch(challenger_run_id,release_id,imgsz,batch,requested_device,policy):
     if not settings.hf_token:raise RuntimeError('HF_TOKEN is not configured.')
@@ -103,5 +115,6 @@ def status(evaluation_id):return read(evaluation_id)
 def decide(evaluation_id,decision,note):
     s=read(evaluation_id)
     if s.get('state')!='completed':raise RuntimeError('Evaluation must complete before a decision is recorded.')
-    s.update(human_decision=decision,decision_note=note,decision_utc=utc(),promotion_status='approved_for_promotion' if decision=='adopt' else 'not_promoted');atomic(edir(evaluation_id)/'status.json',s)
+    s.update(human_decision=decision,decision_note=note,decision_utc=note,decision_utc=utc(),promotion_status='approved_for_promotion' if decision=='adopt' else 'not_promoted');atomic(edir(evaluation_id)/'status.json',s)
     api=HfApi(token=settings.hf_token);dest=f'{settings.evaluations_prefix}/{evaluation_id}/decision.json';commit=api.create_commit(repo_id=settings.model_repo,repo_type='model',operations=[CommitOperationAdd(path_in_repo=dest,path_or_fileobj=json.dumps({'evaluation_id':evaluation_id,'decision':decision,'note':note,'utc':s['decision_utc']},indent=2).encode())],commit_message=f'evaluation decision: {evaluation_id} {decision}');s['decision_commit_oid']=commit.oid;atomic(edir(evaluation_id)/'status.json',s);return s
+
