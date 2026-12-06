@@ -118,6 +118,6 @@ def status(evaluation_id):return read(evaluation_id)
 def decide(evaluation_id,decision,note):
     s=read(evaluation_id)
     if s.get('state')!='completed':raise RuntimeError('Evaluation must complete before a decision is recorded.')
-    s.update(human_decision=decision,decision_note=note,decision_utc=note,decision_utc=utc(),promotion_status='approved_for_promotion' if decision=='adopt' else 'not_promoted');atomic(edir(evaluation_id)/'status.json',s)
+    s.update(human_decision=decision,decision_note=note,decision_utc=utc(),promotion_status='approved_for_promotion' if decision=='adopt' else 'not_promoted');atomic(edir(evaluation_id)/'status.json',s)
     api=HfApi(token=settings.hf_token);dest=f'{settings.evaluations_prefix}/{evaluation_id}/decision.json';commit=api.create_commit(repo_id=settings.model_repo,repo_type='model',operations=[CommitOperationAdd(path_in_repo=dest,path_or_fileobj=json.dumps({'evaluation_id':evaluation_id,'decision':decision,'note':note,'utc':s['decision_utc']},indent=2).encode())],commit_message=f'evaluation decision: {evaluation_id} {decision}');s['decision_commit_oid']=commit.oid;atomic(edir(evaluation_id)/'status.json',s);return s
 
