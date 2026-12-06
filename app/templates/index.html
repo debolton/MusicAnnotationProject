@@ -5,127 +5,17 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
   <meta name="theme-color" content="#10233f">
   <meta name="description" content="Music Annotation Removal Tool">
-  <title>Music Annotation Removal Tool (HF-05.4 Alpha)</title>
+  <title>Music Annotation Removal Tool (HF-05.64 Alpha)</title>
   <link rel="icon" type="image/x-icon" href="/static/icons/favicon.ico">
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/control-centre/suite-nav.css">
 </head>
 <body data-suite-page="home" data-release-name="MF-05.6 ALPHA">
-        <header class="site-header">
-            <div class="site-header__inner">
 
-                <a
-                    class="brand"
-                    href="/"
-                    aria-label="Music Annotation Control Centre home"
-                >
-                    <img
-                        class="bandsync-logo"
-                        src="/static/icons/bandsync-horizontal.svg"
-                        alt="Music Library Annotation Restoration"
-                    >
-                </a>
-
-                <div class="suite-header__right">
-
-                    <div class="suite-page-identity">
-                        <span>ANNOTATION CLEANUP</span>
-                        <small>HF-05.6 ALPHA</small>
-                    </div>
-
-                    <button
-                        id="suite-release-menu-button"
-                        class="suite-menu-button"
-                        type="button"
-                        aria-expanded="false"
-                        aria-controls="suite-menu"
-                        aria-label="Open application menu"
-                    >
-                        <span
-                            class="suite-hamburger"
-                            aria-hidden="true"
-                        >
-                            <i></i>
-                            <i></i>
-                            <i></i>
-                        </span>
-                    </button>
-
-                    <nav
-                        id="suite-menu"
-                        class="suite-menu"
-                        aria-label="Music Annotation Control Centre"
-                        hidden
-                    >
-                        <a
-                            href="/"
-                            data-suite-link="home"
-                        >
-                            <span>00</span>
-
-                            <b>Restoration tool</b>
-
-                            <small>
-                                Process and review annotated music
-                            </small>
-                        </a>
-
-                        <a
-                            href="/dataset-ingestion"
-                            data-suite-link="ingestion"
-                        >
-                            <span>01</span>
-
-                            <b>Dataset ingestion</b>
-
-                            <small>
-                                Import authoritative page/mask evidence
-                            </small>
-                        </a>
-
-                        <a
-                            href="/training-library"
-                            data-suite-link="review"
-                        >
-                            <span>02</span>
-
-                            <b>Training library</b>
-
-                            <small>
-                                Review, correct and approve training masks
-                            </small>
-                        </a>
-
-                        <a
-                            href="/release-trainer"
-                            data-suite-link="release"
-                        >
-                            <span>03</span>
-
-                            <b>Releases &amp; training</b>
-
-                            <small>
-                                Build datasets and train challengers
-                            </small>
-                        </a>
-
-                        <a
-                            href="/model-evaluation"
-                            data-suite-link="evaluation"
-                        >
-                            <span>04</span>
-
-                            <b>Model evaluation</b>
-
-                            <small>
-                                Compare challenger and incumbent
-                            </small>
-                        </a>
-                    </nav>
-
-                </div>
-            </div>
-        </header>
+  <!-- ======================================================
+    Shared application header
+    ====================================================== -->
+  {% include 'partials/header.html' %}
 
   <main id="top">
     <section class="hero-panel">
@@ -235,7 +125,7 @@
 
     </section>
 
-    <section class="recent-clean-panel" aria-labelledby="recent-clean-title">
+    <section id="upload" class="recent-clean-panel" aria-labelledby="recent-clean-title">
         <div class="recent-clean-panel__heading">
           <div>
             <h3 id="recent-clean-title">Recently cleaned files</h3>
