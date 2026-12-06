@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
   <meta name="theme-color" content="#10233f">
   <meta name="description" content="Music Annotation Removal Tool">
-  <title>Music Annotation Removal Tool (HF-05.64 Alpha)</title>
+  <title>Music Annotation Removal Tool (HF-05.6 Alpha)</title>
   <link rel="icon" type="image/x-icon" href="/static/icons/favicon.ico">
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/control-centre/suite-nav.css">
@@ -122,22 +122,22 @@
         ></div>
       </div>
 
-      
-      <div id="download" class="recent-clean-panel" aria-labelledby="recent-clean-title">
-          <div class="recent-clean-panel__heading">
-            <div>
-              <h3 id="recent-clean-title">Recently cleaned files</h3>
-              <p>Download a recent CLEAN PDF again if the original download was interrupted.</p>
-            </div>
-            <button id="refresh-recent-clean" type="button" class="button">
-              Refresh
-            </button>
-          </div>
 
-          <div id="recent-clean-files" class="recent-clean-list" aria-live="polite">
-            <p class="recent-clean-empty">Loading recent files…</p>
+      <div class="recent-clean-panel" aria-labelledby="recent-clean-title">
+        <div class="recent-clean-panel__heading">
+          <div>
+            <h3 id="recent-clean-title">Recently cleaned files</h3>
+            <p>Download a recent CLEAN PDF again if the original download was interrupted.</p>
           </div>
+          <button id="refresh-recent-clean" type="button" class="button">
+            Refresh
+          </button>
         </div>
+
+        <div id="recent-clean-files" class="recent-clean-list" aria-live="polite">
+          <p class="recent-clean-empty">Loading recent files…</p>
+        </div>
+      </div>
 
     </section>
 
