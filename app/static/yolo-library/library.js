@@ -540,7 +540,10 @@ const editor = {
   displayWidth: 0,
   displayHeight: 0,
 
-  loadToken: 0
+  loadToken: 0,
+
+  maskSource: null,
+  maskEdited: false
 };
 
 
@@ -752,7 +755,7 @@ function updateStageCorrectionButton(
 
   button.disabled =
     busy ||
-    !maskHasPixels() ||
+    !editor.maskEdited ||
     !!active?.protected;
 }
 
@@ -1408,7 +1411,7 @@ function paintAt(point) {
     Math.ceil(point.y + radius)
   );
 
-  for (
+    for (
     let y = y0;
     y <= y1;
     y += 1
@@ -1435,6 +1438,7 @@ function paintAt(point) {
 
   updateStageCorrectionButton(false);
 }
+
 
 
 function paintStroke(start, end) {
@@ -1863,6 +1867,7 @@ async function initialiseEditor(
 
     editor.history = [];
     editor.future = [];
+    editor.maskEdited = false;
 
     updateEditorButtons();
 
@@ -1922,6 +1927,7 @@ async function initialiseEditor(
     editor.image = null;
     editor.mask = null;
     editor.original = null;
+  
 
     drawEditor();
 
@@ -2013,6 +2019,7 @@ async function openReview(id) {
   editor.image = null;
   editor.mask = null;
   editor.original = null;
+  editor.maskEdited = false;
   editor.history = [];
   editor.future = [];
 
@@ -2201,7 +2208,9 @@ function bindEditorControls() {
 
         editor.mask =
           editor.history.pop();
-
+        
+        editor.maskEdited = true;
+        
         drawEditor();
         updateEditorButtons();
         updateStageCorrectionButton(false);
@@ -2222,6 +2231,8 @@ function bindEditorControls() {
 
         editor.mask =
           editor.future.pop();
+
+        editor.maskEdited = true;
 
         drawEditor();
         updateEditorButtons();
@@ -2306,7 +2317,7 @@ function bindEditorControls() {
         if (
           !active ||
           !editor.mask ||
-          !maskHasPixels() ||
+          !editor.maskEdited ||
           active.protected
         ) {
           return;

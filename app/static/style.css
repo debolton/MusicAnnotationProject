@@ -422,6 +422,103 @@ button:disabled{opacity:.64;cursor:wait}
     color:#fff;
 }
 
+/* ============================================================
+   LAYOUT FOR PANEL - DOWNLOAD RECENT CLEANED
+   ============================================================ */
+
+.recent-clean-panel {
+  margin-top: 20px;
+  background: var(--paper);
+  border: 1px solid var(--line-dark);
+  box-shadow: var(--shadow);
+}
+
+.recent-clean-panel__heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 24px 26px;
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(90deg, #fffdf8, #f7f5ef);
+}
+
+.recent-clean-panel__heading h3 {
+  margin: 0;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 1.65rem;
+  color: var(--navy);
+  font-weight: 600;
+}
+
+.recent-clean-panel__heading p {
+  margin: 5px 0 0;
+  color: var(--muted);
+}
+
+.recent-clean-list {
+  padding: 20px 26px 26px;
+}
+
+.recent-clean-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.recent-clean-item:last-child {
+  border-bottom: 0;
+}
+
+.recent-clean-item__details {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.recent-clean-item__details strong {
+  overflow: hidden;
+  color: var(--navy);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent-clean-item__details small,
+.recent-clean-empty,
+.recent-clean-error {
+  color: var(--muted);
+}
+
+.recent-clean-error {
+  color: #8a3b32;
+}
+
+@media (max-width: 640px) {
+  .recent-clean-panel__heading,
+  .recent-clean-item {
+    align-items: flex-start;
+  }
+
+  .recent-clean-panel__heading,
+  .recent-clean-item {
+    flex-direction: column;
+  }
+
+  .recent-clean-list,
+  .recent-clean-panel__heading {
+    padding-right: 18px;
+    padding-left: 18px;
+  }
+
+  .recent-clean-item .button {
+    width: 100%;
+  }
+}
+
 .workspace-shell{margin:24px;border:1px solid #263545;background:#586371}
 .toolbar,.actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .toolbar{padding:10px;background:#eef1f4;border-bottom:1px solid #aab2bc}

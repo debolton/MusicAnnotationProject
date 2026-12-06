@@ -115,6 +115,18 @@ class HFTrainingStore:
         )
 
     @staticmethod
+    def _is_release_output(path: str) -> bool:
+        prefix = str(settings.releases_prefix or '').strip('/')
+        if not prefix:
+            return False
+
+        clean_path = str(path).strip('/')
+        return (
+            clean_path == prefix
+            or clean_path.startswith(prefix + '/')
+        )
+
+    @staticmethod
     def _candidate_label_path(image_path: str) -> str:
         path = PurePosixPath(image_path)
         parts = list(path.parts)
@@ -222,7 +234,12 @@ class HFTrainingStore:
                 paths.append(path)
 
         path_set = set(paths)
-        images = sorted(path for path in paths if self._is_training_image(path))
+        images = sorted(
+            path 
+            for path in paths 
+            if self._is_training_image(path)
+            and not self._is_release_output(path)
+        )
         manifests = [path for path in paths if path.endswith('/ingestion_manifest.json')]
         provenance, manifest_failures = self._manifest_provenance(manifests, revision)
         pairs: dict[str, dict[str, Any]] = {}

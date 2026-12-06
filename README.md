@@ -1,5 +1,5 @@
 ---
-title: Music Annotation HF-05.5 (ALPHA version)
+title: Music Annotation HF-05.6 (ALPHA version)
 emoji: 🎼
 colorFrom: blue
 colorTo: green
@@ -7,6 +7,10 @@ sdk: docker
 app_port: 7860
 license: mit
 ---
+
+# Music Annotation Removal Tool - HF-05.6 Alpha
+
+UI updates and bug fixes
 
 # Music Annotation Removal Tool - HF-05.5 Alpha
 

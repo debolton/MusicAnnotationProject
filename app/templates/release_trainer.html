@@ -31,7 +31,7 @@
 
                     <div class="suite-page-identity">
                         <span>RELEASE TRAINING</span>
-                        <small>HF-05.5 ALPHA</small>
+                        <small>HF-05.6 ALPHA</small>
                     </div>
 
                     <button
@@ -189,16 +189,25 @@
                 <label id="foundation-wrap" hidden>Foundation checkpoint<select id="foundation-checkpoint"><option value="yolo11n-seg.pt">YOLO11n segmentation</option><option value="yolo11s-seg.pt">YOLO11s segmentation</option><option value="yolo11m-seg.pt">YOLO11m segmentation</option><option value="custom">Custom compatible checkpoint…</option></select></label>
                 <label id="custom-checkpoint-wrap" hidden>Custom checkpoint<input id="custom-checkpoint" placeholder="e.g. a compatible Ultralytics segmentation .pt name"></label>
                 <label id="architecture-label-wrap" hidden>Architecture label<input id="architecture-label" value="yolo11n-seg" maxlength="100"></label>
-                <label>Epochs<input id="epochs" type="number" value="100"></label><label>Image size<input id="imgsz" type="number" value="640"></label><label>Batch<input id="batch" type="number" value="64"></label><label>Device<select id="device"><option value="auto">Auto</option><option value="0">GPU 0</option><option value="cpu">CPU</option></select></label><label>Patience<input id="patience" type="number" value="30"></label><label>Workers<input id="workers" type="number" value="4"></label>
+                <label>Epochs<input id="epochs" type="number" value="100"></label><label>Image size<input id="imgsz" type="number" value="640"></label>
+                <label>Batch<select id="batch"><option selected value="-1">Auto</option><option value="16">16</option><option value="32">32</option><option value="64">64</option><option value="128">128</option></select></label>
+                <label>Device<select id="device"><option selected value="auto">Auto</option><option value="0">GPU 0</option><option value="cpu">CPU</option></select></label>
+                <label>Patience<input id="patience" type="number" value="30"></label><label>Workers<input id="workers" type="number" value="4"></label>
                 <div id="strategy-lineage" class="strategy-lineage"><strong>Initialisation:</strong> frozen approved incumbent. Rejected challengers are never used as the next base.</div>
                 <div class="rt-actions"><button id="start-training" class="button button--primary">Start challenger</button><button id="cancel-training" disabled>Cancel</button></div>
                 </div>
 
-                
-                <div class="rt-run">
-                    <strong id="run-state">Idle</strong>
-                    <span id="run-id">No run</span>
-                </div>
+                                    
+                    <div class="rt-run">
+                        <strong id="run-state">Idle</strong>
+                        <span id="run-id">No run</span>
+                        <p
+                            id="run-message"
+                            class="rt-run__message"
+                            role="status"
+                            aria-live="polite"
+                        >No training run is active.</p>
+                    </div>
                 <pre id="training-log" class="rt-output rt-log">No training run started.</pre>
             </section>
         </main>

@@ -99,8 +99,16 @@ class ReleaseBuilder:
     @staticmethod
     def _valid_image(path: str) -> bool:
         lower = path.lower()
+        prefix = str(settings.releases_prefix or "").strip("/")
+        clean_path = path.strip("/")
+        is_release_output = bool(prefix) and (
+            clean_path == prefix
+            or clean_path.startswith(prefix + "/")
+        )
+
         return (
-            Path(path).suffix.lower() in IMAGE_EXTS
+            not is_release_output
+            and Path(path).suffix.lower() in IMAGE_EXTS
             and "/images/" in f"/{lower}"
             and "mask" not in lower
             and "corrected" not in lower
