@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 import os
-import pathlib
+from pathlib import Path
 
 @dataclass(frozen=True)
 class EvaluationSettings:
