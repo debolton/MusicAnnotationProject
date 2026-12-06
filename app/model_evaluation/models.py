@@ -12,7 +12,7 @@ class EvaluationRequest(BaseModel):
     challenger_run_id: str = Field(pattern=r'^[A-Za-z0-9][A-Za-z0-9._-]{2,99}$')
     release_id: str = Field(pattern=r'^[A-Za-z0-9][A-Za-z0-9._-]{2,99}$')
     imgsz: int = Field(default=640, ge=128, le=2048)
-    batch: int = Field(default=16, ge=1, le=128)
+    batch: int = Field(default=-1, ge=-1, le=128)
     device: str = Field(default='auto', max_length=40)
     policy: GatePolicy = Field(default_factory=GatePolicy)
 
