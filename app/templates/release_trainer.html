@@ -168,7 +168,7 @@
                         <button id="build-release" class="button button--primary">Create immutable release</button>
                     </div>
                 </div>
-                <pre id="preflight-output" class="rt-output">No preflight run.</pre>
+                <pre id="preflight-output" class="rt-output rt-log">No preflight run.</pre>
             </section>
             
             <section id="model-training" class="panel">
@@ -188,8 +188,8 @@
                 </fieldset>
                 <label id="foundation-wrap" hidden>Foundation checkpoint<select id="foundation-checkpoint"><option value="yolo11n-seg.pt">YOLO11n segmentation</option><option value="yolo11s-seg.pt">YOLO11s segmentation</option><option value="yolo11m-seg.pt">YOLO11m segmentation</option><option value="custom">Custom compatible checkpoint…</option></select></label>
                 <label id="custom-checkpoint-wrap" hidden>Custom checkpoint<input id="custom-checkpoint" placeholder="e.g. a compatible Ultralytics segmentation .pt name"></label>
-                <label id="architecture-label-wrap" hidden>Architecture label<input id="architecture-label" value="yolo11s-seg" maxlength="100"></label>
-                <label>Epochs<input id="epochs" type="number" value="100"></label><label>Image size<input id="imgsz" type="number" value="640"></label><label>Batch<input id="batch" type="number" value="16"></label><label>Device<select id="device"><option value="auto">Auto</option><option value="0">GPU 0</option><option value="cpu">CPU</option></select></label><label>Patience<input id="patience" type="number" value="30"></label><label>Workers<input id="workers" type="number" value="4"></label>
+                <label id="architecture-label-wrap" hidden>Architecture label<input id="architecture-label" value="yolo11n-seg" maxlength="100"></label>
+                <label>Epochs<input id="epochs" type="number" value="100"></label><label>Image size<input id="imgsz" type="number" value="640"></label><label>Batch<input id="batch" type="number" value="64"></label><label>Device<select id="device"><option value="auto">Auto</option><option value="0">GPU 0</option><option value="cpu">CPU</option></select></label><label>Patience<input id="patience" type="number" value="30"></label><label>Workers<input id="workers" type="number" value="4"></label>
                 <div id="strategy-lineage" class="strategy-lineage"><strong>Initialisation:</strong> frozen approved incumbent. Rejected challengers are never used as the next base.</div>
                 <div class="rt-actions"><button id="start-training" class="button button--primary">Start challenger</button><button id="cancel-training" disabled>Cancel</button></div>
                 </div>
