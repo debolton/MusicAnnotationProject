@@ -61,6 +61,8 @@ async function lists() {
             `${escapeHtml(item.release_id)}</option>`
         ))
         .join('');
+    
+    applyRequestedSelection();
 }
 
 
@@ -585,3 +587,33 @@ lists().catch(error => {
         error.message
     );
 });
+
+function applyRequestedSelection() {
+    const parameters = new URLSearchParams(
+        window.location.search
+    );
+
+    const challenger = parameters.get(
+        'challenger'
+    );
+
+    const release = parameters.get(
+        'release'
+    );
+
+    if (
+        challenger
+        && Array.from($('challenger').options)
+            .some(option => option.value === challenger)
+    ) {
+        $('challenger').value = challenger;
+    }
+
+    if (
+        release
+        && Array.from($('release').options)
+            .some(option => option.value === release)
+    ) {
+        $('release').value = release;
+    }
+}
