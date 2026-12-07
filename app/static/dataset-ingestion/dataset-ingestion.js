@@ -12,6 +12,7 @@ function show(value) { $('output').textContent = typeof value === 'string' ? val
 function setStatus(message, tone = 'neutral') { $('workflow-status').textContent = message; $('workflow-status').dataset.tone = tone; }
 function updateSelection() {
   const count = selected().length;
+  document.querySelectorAll('.di-delete').forEach((button) => { button.disabled = Boolean(activeLock); });
   $('selection-count').textContent = `${count} page${count === 1 ? '' : 's'} selected`;
   $('lock').disabled = count === 0;
   $('preflight').disabled = !activeLock;
@@ -29,6 +30,7 @@ function card(row) {
     <input class="di-check" type="checkbox" value="${row.sample_id}" checked>
     <span class="di-card__image"><img src="${api}/objects/${row.sample_id}/thumbnail" loading="lazy" alt="Candidate music page ${shortId}"></span>
     <span class="di-card__body"><code title="${row.sample_id}">${shortId}</code><strong>NEW</strong></span>
+    <button class="di-delete" type="button" data-sample-id="${row.sample_id}">Delete duplicate</button>
   </label>`;
 }
 function render(data) {
@@ -38,10 +40,39 @@ function render(data) {
   $('summary').innerHTML = `<strong>${candidates.length} new page${candidates.length === 1 ? '' : 's'}</strong><span>${hidden} previously ingested hidden · ${incomplete} incomplete</span>`;
   $('objects').innerHTML = candidates.map(card).join('') || '<p class="di-empty">No new complete objects are available to ingest.</p>';
   document.querySelectorAll('.di-check').forEach((box) => box.addEventListener('change', () => invalidateLock()));
+  document.querySelectorAll('.di-delete').forEach((button) => button.addEventListener('click', deleteDuplicate));
   activeLock = null;
   $('lock-id').textContent = 'Not locked';
   updateSelection();
 }
+
+async function deleteDuplicate(event) {
+  event.preventDefault();
+  event.stopPropagation();
+  const button = event.currentTarget;
+  const sampleId = button.dataset.sampleId;
+  if (activeLock) {
+    setStatus('Delete duplicate is disabled after a source lock has been created. Rescan to begin a new unlocked selection.', 'warning');
+    return;
+  }
+  const confirmed = window.confirm(
+    `Permanently delete this un-ingested source object as a confirmed duplicate?\n\n${sampleId}\n\nannotated.png, authoritative_mask.png, metadata.json and COMMIT.json will be deleted from the storage bucket.`
+  );
+  if (!confirmed) return;
+  try {
+    button.disabled = true;
+    setStatus(`Deleting duplicate ${sampleId.slice(0, 12)}…`, 'working');
+    const data = await read(await fetch(`${api}/objects/${sampleId}/duplicate`, { method: 'DELETE' }));
+    show(data);
+    setStatus('Duplicate deleted. Rescanning the storage bucket…', 'success');
+    await $('scan').onclick();
+  } catch (error) {
+    button.disabled = false;
+    show(error.message);
+    setStatus('Duplicate deletion was refused or failed. No other source object was changed.', 'error');
+  }
+}
+
 async function post(path, body) { return read(await fetch(`${api}/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })); }
 $('scan').onclick = async () => {
   try {

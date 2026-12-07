@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from .core import Ingester
 from .storage import get_bytes
 
+
 router = APIRouter(prefix="/api/dataset-ingestion", tags=["dataset-ingestion"])
 SOURCE_PREFIX = "detector_training/objects"
 
@@ -25,7 +26,7 @@ def service() -> Ingester:
     try:
         return Ingester()
     except Exception as error:
-        raise HTTPException(503, str(error)) from error
+        raise HTTPException(status_code=503, detail=str(error)) from error
 
 
 @router.get("/scan")
@@ -33,15 +34,18 @@ def scan():
     try:
         return service().scan()
     except Exception as error:
-        raise HTTPException(409, str(error)) from error
+        raise HTTPException(status_code=409, detail=str(error)) from error
 
 
 @router.get("/objects/{sample_id}/thumbnail")
 def thumbnail(sample_id: str):
     try:
-        if len(sample_id) != 64 or any(c not in "0123456789abcdef" for c in sample_id.lower()):
+        normalised = sample_id.strip().lower()
+        if len(normalised) != 64 or any(
+            character not in "0123456789abcdef" for character in normalised
+        ):
             raise ValueError("Invalid sample ID.")
-        raw = get_bytes(f"{SOURCE_PREFIX}/{sample_id}/annotated.png")
+        raw = get_bytes(f"{SOURCE_PREFIX}/{normalised}/annotated.png")
         page = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_GRAYSCALE)
         if page is None:
             raise ValueError("Unreadable annotated page.")
@@ -49,10 +53,15 @@ def thumbnail(sample_id: str):
         scale = min(1.0, target_width / page.shape[1])
         preview = cv2.resize(
             page,
-            (max(1, round(page.shape[1] * scale)), max(1, round(page.shape[0] * scale))),
+            (
+                max(1, round(page.shape[1] * scale)),
+                max(1, round(page.shape[0] * scale)),
+            ),
             interpolation=cv2.INTER_AREA,
         )
-        ok, encoded = cv2.imencode(".jpg", preview, [cv2.IMWRITE_JPEG_QUALITY, 84])
+        ok, encoded = cv2.imencode(
+            ".jpg", preview, [cv2.IMWRITE_JPEG_QUALITY, 84]
+        )
         if not ok:
             raise ValueError("Thumbnail encoding failed.")
         return StreamingResponse(
@@ -61,7 +70,17 @@ def thumbnail(sample_id: str):
             headers={"Cache-Control": "public, max-age=31536000, immutable"},
         )
     except Exception as error:
-        raise HTTPException(404, str(error)) from error
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@router.delete("/objects/{sample_id}/duplicate")
+def delete_duplicate(sample_id: str):
+    try:
+        return service().delete_duplicate(sample_id)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except Exception as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
 
 
 @router.post("/lock")
@@ -69,7 +88,7 @@ def lock(body: ObjectSelection):
     try:
         return service().create_lock(body.sample_ids)
     except Exception as error:
-        raise HTTPException(409, str(error)) from error
+        raise HTTPException(status_code=409, detail=str(error)) from error
 
 
 @router.post("/preflight")
@@ -77,7 +96,7 @@ def preflight(body: LockedObjectSelection):
     try:
         return service().preflight(body.sample_ids, body.lock_id)
     except Exception as error:
-        raise HTTPException(409, str(error)) from error
+        raise HTTPException(status_code=409, detail=str(error)) from error
 
 
 @router.post("/ingest")
@@ -85,4 +104,4 @@ def ingest(body: LockedObjectSelection):
     try:
         return service().ingest(body.sample_ids, body.lock_id)
     except Exception as error:
-        raise HTTPException(409, str(error)) from error
+        raise HTTPException(status_code=409, detail=str(error)) from error

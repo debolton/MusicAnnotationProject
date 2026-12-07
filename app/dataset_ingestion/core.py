@@ -9,7 +9,7 @@ import numpy as np
 from huggingface_hub import CommitOperationAdd, HfApi, hf_hub_download
 
 from .config import settings
-from .storage import get_bytes, list_keys
+from .storage import delete_keys, get_bytes, list_keys
 
 
 def sha(data: bytes) -> str:
@@ -325,6 +325,62 @@ class Ingester:
         if failures:
             raise RuntimeError("; ".join(failures))
         return raw, meta, page, mask
+
+    def delete_duplicate(self, object_id: str) -> dict:
+        normalised = str(object_id or "").strip().lower()
+        if (
+            len(normalised) != 64
+            or any(character not in "0123456789abcdef" for character in normalised)
+        ):
+            raise ValueError("Invalid source object ID.")
+
+        scan = self.scan()
+        row = next(
+            (item for item in scan["objects"] if item["sample_id"] == normalised),
+            None,
+        )
+        if row is None:
+            raise RuntimeError("Source object is not present in the current scan.")
+        if row["state"] != "new":
+            raise RuntimeError(
+                "Only a complete, un-ingested NEW source object may be deleted."
+            )
+
+        root = f"{self.prefix}/{normalised}"
+        expected = {
+            f"{root}/annotated.png",
+            f"{root}/authoritative_mask.png",
+            f"{root}/metadata.json",
+            f"{root}/COMMIT.json",
+        }
+        actual = set(list_keys(root))
+        unexpected = sorted(actual - expected)
+        missing = sorted(expected - actual)
+        if unexpected:
+            raise RuntimeError(
+                "Deletion refused because the source object contains unexpected files: "
+                + ", ".join(unexpected)
+            )
+        if missing:
+            raise RuntimeError(
+                "Deletion refused because the source object is incomplete: "
+                + ", ".join(missing)
+            )
+
+        result = delete_keys(sorted(expected))
+        remaining = set(list_keys(root))
+        if remaining:
+            raise RuntimeError(
+                "Deletion was not complete. Remaining keys: "
+                + ", ".join(sorted(remaining))
+            )
+        return {
+            "ok": True,
+            "sample_id": normalised,
+            "reason": "confirmed_duplicate",
+            "deleted_count": result["count"],
+            "deleted_objects": result["deleted"],
+        }
 
     def create_lock(self, ids: list[str]) -> dict:
         ids = sorted(set(ids))
