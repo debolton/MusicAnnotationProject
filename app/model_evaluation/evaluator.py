@@ -3,6 +3,7 @@ import hashlib,json,os,re,subprocess,sys,threading,uuid
 from datetime import datetime,timezone
 from pathlib import Path
 from typing import Any
+import traceback
 from huggingface_hub import CommitOperationAdd,HfApi,hf_hub_download,snapshot_download
 from .config import settings
 
@@ -88,7 +89,8 @@ def _run_validation(model, data_yaml, out_dir, imgsz, batch, dev):
                 verbose=True,
             )
     except Exception as exc:
-        log_output.write(f"\n{type(exc).__name__}: {exc}\n")
+        log_output.write("\n--- exception traceback ---\n")
+        log_output.write(traceback.format_exc())
         log_path.write_text(log_output.getvalue())
         tail = _log_tail(log_path)
         raise RuntimeError(
