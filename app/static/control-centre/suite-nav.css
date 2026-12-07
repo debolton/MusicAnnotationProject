@@ -1,269 +1,699 @@
 :root {
-  --suite-navy: #102b4e;
-  --suite-blue: #1769aa;
-  --suite-line: #cbd5df;
-  --suite-bg: #f5f7f9;
-  --suite-text: #10243b;
-  --suite-muted: #5c6e80;
-  --suite-green: #267247;
+    --suite-navy: #102b4e;
+    --suite-blue: #1769aa;
+
+    --suite-line: #cbd5df;
+    --suite-line-strong: #aebbc7;
+
+    --suite-bg: #f5f7f9;
+    --suite-current-bg: #e9f2fa;
+    --suite-hover-bg: #f0f5f9;
+
+    --suite-text: #10243b;
+    --suite-muted: #5c6e80;
+
+    --suite-green: #267247;
+    --suite-green-bg: #edf7f1;
+
+    --suite-white: #ffffff;
 }
 
-/* Shared application header and responsive menu. */
+
+/* ==========================================================================
+   Shared application header
+   ========================================================================== */
+
 .site-header {
-  position: relative;
-  z-index: 1000;
-  display: flex;
-  align-items: stretch;
-  justify-content: space-between;
-  min-height: 64px;
-  background: var(--suite-navy);
-  color: #fff;
-  box-shadow: 0 2px 7px rgba(0, 0, 0, .16);
+    position: relative;
+    z-index: 1000;
+
+    min-height: 64px;
+
+    background: var(--suite-navy);
+    color: var(--suite-white);
+
+    box-shadow:
+        0 2px 7px
+        rgba(0, 0, 0, 0.16);
 }
+
+
+/*
+   .site-header__inner is the actual flex container because the header's
+   direct children are wrapped by this element.
+*/
 
 .site-header__inner {
-  width: 100%;
+    box-sizing: border-box;
+
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+
+    width: 100%;
+    min-height: 64px;
 }
 
-.suite-brand {
-  display: flex;
-  align-items: center;
-  padding: 0 22px;
-  color: #fff;
-  font-weight: 800;
-  letter-spacing: .01em;
-  text-decoration: none;
-}
+
+/*
+   Logo / .brand styling remains owned by the global application stylesheet.
+   This stylesheet controls the suite-specific right-hand area.
+*/
 
 .suite-header__right {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-left: auto;
+    position: relative;
+
+    display: flex;
+    align-items: center;
+
+    gap: 13px;
+
+    margin-left: auto;
 }
+
+
+/* ==========================================================================
+   Page identity
+   ========================================================================== */
 
 .suite-page-identity {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 2px;
-  color: #fff;
-  text-align: right;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+
+    gap: 3px;
+
+    color: var(--suite-white);
+
+    line-height: 1.15;
+    text-align: right;
 }
+
+
+/*
+   Page name: Dataset Releases / Model Trainer / Model Evaluation etc.
+*/
 
 .suite-page-identity > span {
-  font-size: .68rem;
-  letter-spacing: .09em;
-  opacity: .8;
+    color: var(--suite-white);
+
+    font-size: 0.78rem;
+    font-weight: 800;
+    letter-spacing: 0.085em;
+
+    text-transform: uppercase;
 }
+
+
+/*
+   Application version is deliberately secondary to page identity.
+*/
 
 .suite-page-identity > small {
-  color: #fff;
-  font-size: .85rem;
-  font-weight: 750;
+    color:
+        rgba(255, 255, 255, 0.68);
+
+    font-size: 0.67rem;
+    font-weight: 650;
+    letter-spacing: 0.035em;
 }
 
-/* Explicitly override the site's generic button styles so the icon stays visible. */
+
+/* ==========================================================================
+   Hamburger button
+   ========================================================================== */
+
 .suite-menu-button {
-  display: grid;
-  place-items: center;
-  width: 48px;
-  min-width: 48px;
-  height: 48px;
-  min-height: 48px;
-  margin: 0 18px 0 0;
-  padding: 0;
-  border: 1px solid rgba(255, 255, 255, .35);
-  border-radius: 4px;
-  background: transparent;
-  color: #fff;
-  cursor: pointer;
+    display: grid;
+    place-items: center;
+
+    box-sizing: border-box;
+
+    width: 46px;
+    min-width: 46px;
+
+    height: 46px;
+    min-height: 46px;
+
+    margin: 0 18px 0 0;
+    padding: 0;
+
+    border:
+        1px solid
+        rgba(255, 255, 255, 0.34);
+
+    border-radius: 4px;
+
+    background: transparent;
+    color: var(--suite-white);
+
+    cursor: pointer;
 }
 
 .suite-menu-button:hover,
 .suite-menu-button:focus-visible,
 .suite-menu-button[aria-expanded="true"] {
-  border-color: rgba(255, 255, 255, .75);
-  background: rgba(255, 255, 255, .1);
-  box-shadow: none;
+    border-color:
+        rgba(255, 255, 255, 0.76);
+
+    background:
+        rgba(255, 255, 255, 0.10);
+
+    box-shadow: none;
 }
 
+.suite-menu-button:focus-visible {
+    outline:
+        3px solid
+        rgba(255, 255, 255, 0.24);
+
+    outline-offset: 2px;
+}
+
+
 .suite-hamburger {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  width: 22px;
-  height: 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+
+    width: 21px;
+    height: 15px;
 }
 
 .suite-hamburger i {
-  display: block;
-  width: 100%;
-  height: 2px;
-  border-radius: 2px;
-  background: currentColor;
+    display: block;
+
+    width: 100%;
+    height: 2px;
+
+    border-radius: 2px;
+
+    background: currentColor;
 }
 
+
+/* ==========================================================================
+   Hamburger menu
+   ========================================================================== */
+
 .suite-menu {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 10px;
-  z-index: 1100;
-  width: min(360px, calc(100vw - 20px));
-  padding: 8px;
-  border: 1px solid #aebbc7;
-  border-radius: 5px;
-  background: #fff;
-  box-shadow: 0 12px 34px rgba(8, 29, 51, .24);
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 10px;
+
+    z-index: 1100;
+
+    box-sizing: border-box;
+
+    width:
+        min(
+            360px,
+            calc(100vw - 20px)
+        );
+
+    padding: 8px;
+
+    border:
+        1px solid
+        var(--suite-line-strong);
+
+    border-radius: 5px;
+
+    background: var(--suite-white);
+
+    box-shadow:
+        0 12px 34px
+        rgba(8, 29, 51, 0.24);
 }
 
 .suite-menu[hidden] {
-  display: none !important;
+    display: none !important;
 }
+
+
+/* --------------------------------------------------------------------------
+   Menu links
+   -------------------------------------------------------------------------- */
 
 .suite-menu a {
-  display: grid;
-  grid-template-columns: 34px minmax(0, 1fr);
-  grid-template-rows: auto auto;
-  align-items: start;
-  gap: 2px 10px;
-  min-height: 0;
-  padding: 10px;
-  border: 0;
-  border-radius: 3px;
-  color: var(--suite-text);
-  text-decoration: none;
+    display: grid;
+
+    grid-template-columns:
+        34px
+        minmax(0, 1fr);
+
+    grid-template-rows:
+        auto
+        auto;
+
+    align-items: start;
+
+    gap: 2px 10px;
+
+    min-height: 0;
+
+    padding: 10px;
+
+    border: 0;
+    border-radius: 3px;
+
+    color: var(--suite-text);
+
+    text-decoration: none;
 }
 
-.suite-menu a:hover,
-.suite-menu a.is-current {
-  background: #edf4fa;
-  box-shadow: none;
+.suite-menu a:hover {
+    background: var(--suite-hover-bg);
+
+    box-shadow: none;
 }
+
+.suite-menu a.is-current {
+    background: var(--suite-current-bg);
+
+    box-shadow:
+        inset 3px 0 0
+        var(--suite-blue);
+}
+
+
+/* Stage / page number */
 
 .suite-menu a > span {
-  grid-column: 1;
-  grid-row: 1 / span 2;
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border: 1px solid currentColor;
-  border-radius: 50%;
-  color: var(--suite-blue);
-  font-size: .76rem;
-  font-weight: 800;
+    grid-column: 1;
+    grid-row: 1 / span 2;
+
+    display: grid;
+    place-items: center;
+
+    box-sizing: border-box;
+
+    width: 30px;
+    height: 30px;
+
+    border:
+        1px solid
+        currentColor;
+
+    border-radius: 50%;
+
+    color: var(--suite-blue);
+
+    font-size: 0.75rem;
+    font-weight: 800;
 }
+
+
+/* Page name */
 
 .suite-menu a > b {
-  grid-column: 2;
-  grid-row: 1;
-  color: var(--suite-text);
-  font-size: .93rem;
-  line-height: 1.35;
+    grid-column: 2;
+    grid-row: 1;
+
+    color: var(--suite-text);
+
+    font-size: 0.91rem;
+    line-height: 1.3;
 }
+
+
+/* Page description */
 
 .suite-menu a > small {
-  grid-column: 2;
-  grid-row: 2;
-  color: var(--suite-muted);
-  font-size: .76rem;
-  line-height: 1.4;
+    grid-column: 2;
+    grid-row: 2;
+
+    color: var(--suite-muted);
+
+    font-size: 0.75rem;
+    line-height: 1.38;
 }
 
-/* Horizontal workflow navigation below the page header. */
-.workflow-steps {
-  position: relative;
-  z-index: 20;
-  display: flex;
-  align-items: stretch;
-  justify-content: center;
-  gap: 0;
-  padding: 10px 18px;
-  overflow-x: auto;
-  border-bottom: 1px solid var(--suite-line);
-  background: #fff;
+
+/* Current menu number */
+
+.suite-menu a.is-current > span {
+    border-color: var(--suite-blue);
+    background: var(--suite-blue);
+    color: var(--suite-white);
 }
+
+
+/* ==========================================================================
+   Horizontal workflow navigation
+   ========================================================================== */
+
+/*
+   The workflow intentionally remains:
+
+   Ingest -> Review -> Create dataset -> Train model -> Evaluate model
+
+   This matches the project's explicit Prepare -> Review -> Build -> Train ->
+   Evaluate progression. notebooks.txt defines Build, Train and
+   Evaluate as separate stages 03, 04 and 05. 【1-523f8d】
+   【1-523f8d】
+*/
+
+.workflow-steps {
+    position: relative;
+    z-index: 20;
+
+    display: flex;
+    align-items: stretch;
+    justify-content: center;
+
+    gap: 0;
+
+    box-sizing: border-box;
+
+    width: 100%;
+
+    margin: 0;
+    padding: 9px 18px;
+
+    overflow-x: auto;
+    overflow-y: hidden;
+
+    border-bottom:
+        1px solid
+        var(--suite-line);
+
+    background: var(--suite-white);
+
+    scrollbar-width: thin;
+}
+
+
+/* --------------------------------------------------------------------------
+   Workflow links
+   -------------------------------------------------------------------------- */
 
 .workflow-steps > a {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: max-content;
-  padding: 8px 11px;
-  border: 0;
-  border-radius: 4px;
-  color: var(--suite-muted);
-  text-decoration: none;
+    display: flex;
+    align-items: center;
+
+    gap: 8px;
+
+    min-width: max-content;
+
+    padding: 7px 10px;
+
+    border: 0;
+    border-radius: 4px;
+
+    color: var(--suite-muted);
+
+    text-decoration: none;
+
+    transition:
+        background-color 120ms ease,
+        color 120ms ease;
 }
 
 .workflow-steps > a:hover {
-  background: #f0f5f9;
-  box-shadow: none;
+    background: var(--suite-hover-bg);
+
+    box-shadow: none;
 }
+
+
+/* Current stage */
 
 .workflow-steps > a.is-current {
-  background: #e9f2fa;
-  color: var(--suite-navy);
+    background: var(--suite-current-bg);
+    color: var(--suite-navy);
 }
+
+
+/* Completed stage */
 
 .workflow-steps > a.is-complete {
-  color: var(--suite-green);
+    color: var(--suite-green);
 }
+
+
+/*
+   If both classes ever occur, current status has visual priority.
+*/
+
+.workflow-steps > a.is-complete.is-current {
+    background: var(--suite-current-bg);
+    color: var(--suite-navy);
+}
+
+
+/* --------------------------------------------------------------------------
+   Workflow number
+   -------------------------------------------------------------------------- */
 
 .workflow-steps__number {
-  display: grid;
-  flex: 0 0 25px;
-  place-items: center;
-  width: 25px;
-  height: 25px;
-  border: 1px solid currentColor;
-  border-radius: 50%;
-  font-size: .76rem;
-  font-weight: 800;
+    display: grid;
+
+    flex:
+        0 0
+        25px;
+
+    place-items: center;
+
+    box-sizing: border-box;
+
+    width: 25px;
+    height: 25px;
+
+    border:
+        1px solid
+        currentColor;
+
+    border-radius: 50%;
+
+    font-size: 0.73rem;
+    font-weight: 850;
+    line-height: 1;
 }
 
+
+/* Current number is filled blue */
+
+.workflow-steps > a.is-current
+.workflow-steps__number {
+    border-color: var(--suite-blue);
+    background: var(--suite-blue);
+    color: var(--suite-white);
+}
+
+
+/* Completed number gets a subtle green fill */
+
+.workflow-steps > a.is-complete
+.workflow-steps__number {
+    border-color: var(--suite-green);
+    background: var(--suite-green-bg);
+    color: var(--suite-green);
+}
+
+
+/* Current wins if both classes somehow exist */
+
+.workflow-steps > a.is-current.is-complete
+.workflow-steps__number {
+    border-color: var(--suite-blue);
+    background: var(--suite-blue);
+    color: var(--suite-white);
+}
+
+
+/* --------------------------------------------------------------------------
+   Workflow text
+   -------------------------------------------------------------------------- */
+
 .workflow-steps > a span:last-child {
-  display: grid;
-  gap: 2px;
+    display: grid;
+
+    gap: 1px;
 }
 
 .workflow-steps b {
-  font-size: .82rem;
+    color: inherit;
+
+    font-size: 0.8rem;
+    font-weight: 800;
+    line-height: 1.2;
 }
 
 .workflow-steps small {
-  color: inherit;
-  font-size: .68rem;
-  opacity: .8;
+    color: inherit;
+
+    font-size: 0.66rem;
+    line-height: 1.25;
+
+    opacity: 0.78;
 }
+
+
+/* --------------------------------------------------------------------------
+   Workflow separators
+   -------------------------------------------------------------------------- */
 
 .workflow-steps > i {
-  align-self: center;
-  color: #9caab7;
-  font-size: 1.25rem;
-  font-style: normal;
+    align-self: center;
+
+    margin:
+        0
+        1px;
+
+    color: #9caab7;
+
+    font-size: 1.05rem;
+    font-style: normal;
+    line-height: 1;
 }
 
+
+/* ==========================================================================
+   Medium screens
+   ========================================================================== */
+
+/*
+   Five independent stages need earlier compression than the old combined
+   Releases & Training page.
+*/
+
+@media (max-width: 1000px) {
+
+    .workflow-steps {
+        justify-content: flex-start;
+
+        padding-right: 12px;
+        padding-left: 12px;
+    }
+
+    .workflow-steps > a {
+        gap: 6px;
+
+        padding-right: 8px;
+        padding-left: 8px;
+    }
+
+    .workflow-steps > i {
+        margin: 0;
+    }
+}
+
+
+/* ==========================================================================
+   Tablet / small screen
+   ========================================================================== */
+
 @media (max-width: 720px) {
-  .suite-page-identity {
-    display: none;
-  }
 
-  .suite-menu-button {
-    margin-right: 14px;
-  }
+    .suite-page-identity {
+        display: none;
+    }
 
-  .workflow-steps {
-    justify-content: flex-start;
-  }
+    .suite-menu-button {
+        margin-right: 14px;
+    }
 
-  .workflow-steps small {
-    display: none;
-  }
 
-  .workflow-steps > a {
-    padding: 6px 8px;
-  }
+    /*
+       Horizontal scrolling is intentional. Do not wrap workflow stages into
+       multiple rows because the process sequence should remain explicit.
+    */
+
+    .workflow-steps {
+        justify-content: flex-start;
+
+        padding:
+            7px
+            10px;
+    }
+
+    .workflow-steps small {
+        display: none;
+    }
+
+    .workflow-steps > a {
+        gap: 6px;
+
+        padding:
+            6px
+            7px;
+    }
+
+    .workflow-steps b {
+        font-size: 0.76rem;
+    }
+
+    .workflow-steps__number {
+        flex-basis: 23px;
+
+        width: 23px;
+        height: 23px;
+
+        font-size: 0.68rem;
+    }
+
+    .workflow-steps > i {
+        font-size: 0.95rem;
+    }
+}
+
+
+/* ==========================================================================
+   Very small screens
+   ========================================================================== */
+
+@media (max-width: 420px) {
+
+    .suite-menu {
+        top: calc(100% + 5px);
+        right: 5px;
+
+        width:
+            calc(100vw - 10px);
+    }
+
+    .suite-menu-button {
+        width: 43px;
+        min-width: 43px;
+
+        height: 43px;
+        min-height: 43px;
+
+        margin-right: 10px;
+    }
+
+    .workflow-steps {
+        padding-right: 6px;
+        padding-left: 6px;
+    }
+}
+
+
+/* ==========================================================================
+   User preferences
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+
+    .workflow-steps > a {
+        transition: none;
+    }
+}
+
+
+@media (prefers-contrast: more) {
+
+    .suite-menu {
+        border-color: #657687;
+    }
+
+    .workflow-steps {
+        border-bottom-color: #657687;
+    }
+
+    .workflow-steps__number,
+    .suite-menu a > span {
+        border-width: 2px;
+    }
 }

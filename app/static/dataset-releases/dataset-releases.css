@@ -1,1 +1,854 @@
-.dr-page{max-width:1240px;margin:0 auto;padding:22px}.dr-hero{display:flex;align-items:center;justify-content:space-between;gap:24px}.dr-badge,.dr-result-badge{padding:8px 12px;border-radius:999px;background:#e8edf1;color:#596875;font-size:.75rem;font-weight:900;letter-spacing:.07em}.dr-badge[data-state="running"]{background:#e6f2fb;color:#175a91}.dr-badge[data-state="pass"]{background:#dff2e4;color:#176a34}.dr-badge[data-state="fail"]{background:#f8dcd9;color:#a02218}.dr-section-header,.dr-result>header,.dr-created{display:flex;align-items:flex-start;justify-content:space-between;gap:20px}.dr-section-header h2,.dr-result h2,.dr-created h2{margin:2px 0;color:#17365d}.dr-section-header p,.dr-result p,.dr-created p{margin:6px 0 0;color:#63717d}.dr-form-grid{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px;margin-top:18px}.dr-form-grid label{display:grid;gap:6px;font-weight:700}.dr-form-grid input,.dr-form-grid textarea{box-sizing:border-box;width:100%;padding:10px;border:1px solid #aab6c3;background:#fff;font:inherit}.dr-note{grid-column:1/-1}.dr-actions{display:flex;gap:10px;margin-top:14px}.dr-result[data-result="pass"]{border-left:6px solid #277443;background:#f2f9f4}.dr-result[data-result="pass"] .dr-result-badge{background:#dff2e4;color:#176a34}.dr-result[data-result="fail"]{border-left:6px solid #aa2d23;background:#fff5f4}.dr-result[data-result="fail"] .dr-result-badge{background:#f8dcd9;color:#a02218}.dr-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:16px 0 0}.dr-summary div{padding:11px;border:1px solid #d3dce3;background:#fff}.dr-summary dt{color:#63717d;font-size:.75rem;text-transform:capitalize}.dr-summary dd{margin:4px 0 0;color:#172c3e;font-weight:850}.dr-issues{display:grid;gap:7px;margin-top:12px}.dr-issues div{padding:9px 11px;border-left:4px solid #aa2d23;background:#fff}.dr-created{align-items:center;border-left:6px solid #277443}.dr-release-list{display:grid;gap:9px;margin-top:16px}.dr-release-card{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:13px 15px;border:1px solid #d3dce3;background:#fff}.dr-release-card div{display:grid;gap:3px}.dr-release-card span{color:#6c7883;font-size:.7rem;font-weight:800}.dr-release-card strong{color:#17365d;font-family:Consolas,monospace;overflow-wrap:anywhere}.dr-release-card small{color:#75818b}.dr-release-card a{color:#175a91;font-weight:800;text-decoration:none;white-space:nowrap}.dr-empty,.dr-error{color:#6b7782}.dr-error{color:#a02218}@media(max-width:760px){.dr-page{padding:12px}.dr-hero,.dr-section-header,.dr-result>header,.dr-created,.dr-release-card{align-items:flex-start;flex-direction:column}.dr-form-grid{grid-template-columns:1fr}.dr-note{grid-column:auto}.dr-summary{grid-template-columns:1fr 1fr}.dr-release-card a{white-space:normal}}
+/* ==========================================================================
+   Dataset Releases
+   Stage 03 · Build
+   ========================================================================== */
+
+
+/* --------------------------------------------------------------------------
+   Page
+   -------------------------------------------------------------------------- */
+
+.dr-page {
+    box-sizing: border-box;
+
+    width: 100%;
+    max-width: 1180px;
+
+    margin: 0 auto;
+    padding: 20px 22px 56px;
+
+    color: #17212b;
+}
+
+
+/* --------------------------------------------------------------------------
+   Hero
+   -------------------------------------------------------------------------- */
+
+.dr-hero {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+
+    gap: 28px;
+
+    margin: 0 0 20px;
+    padding: 10px 0 22px;
+
+    border-bottom: 1px solid #c9d3dc;
+}
+
+.dr-hero > div:first-child {
+    min-width: 0;
+    max-width: 850px;
+}
+
+.dr-hero .eyebrow {
+    margin: 0 0 8px;
+
+    color: #1766a5;
+
+    font-size: 0.76rem;
+    font-weight: 800;
+    letter-spacing: 0.12em;
+    line-height: 1.2;
+
+    text-transform: uppercase;
+}
+
+.dr-hero h1 {
+    margin: 0;
+
+    color: #102a49;
+
+    font-size: clamp(
+        2.5rem,
+        4.1vw,
+        3.45rem
+    );
+
+    font-weight: 800;
+    line-height: 1.02;
+    letter-spacing: -0.025em;
+}
+
+.dr-hero p {
+    max-width: 800px;
+
+    margin: 13px 0 0;
+
+    color: #26384b;
+
+    font-size: 0.98rem;
+    line-height: 1.55;
+}
+
+
+/* --------------------------------------------------------------------------
+   Page-state badge
+   -------------------------------------------------------------------------- */
+
+.dr-badge {
+    flex: 0 0 auto;
+
+    margin-top: 54px;
+    padding: 9px 13px;
+
+    border-radius: 999px;
+
+    background: #edf1f4;
+    color: #596875;
+
+    font-size: 0.74rem;
+    font-weight: 900;
+    letter-spacing: 0.07em;
+    line-height: 1;
+
+    text-transform: uppercase;
+}
+
+.dr-badge[data-state="idle"] {
+    background: #edf1f4;
+    color: #596875;
+}
+
+.dr-badge[data-state="running"] {
+    background: #e5f1fb;
+    color: #175a91;
+}
+
+.dr-badge[data-state="pass"] {
+    background: #dff2e4;
+    color: #176a34;
+}
+
+.dr-badge[data-state="fail"] {
+    background: #f8dcd9;
+    color: #a02218;
+}
+
+
+/* ==========================================================================
+   Panels
+   ========================================================================== */
+
+/*
+   These selectors intentionally override generic .panel spacing from the
+   application's global stylesheet.
+
+   The screenshot showed panel contents starting directly against borders,
+   so each Dataset Releases panel owns its internal padding here.
+*/
+
+.dr-create,
+.dr-result,
+.dr-created,
+.dr-history {
+    box-sizing: border-box;
+
+    width: 100%;
+
+    margin: 0;
+    padding: 21px 23px;
+
+    border: 1px solid #c7d1da;
+    background: #fff;
+}
+
+
+/* Leave deliberate space between operational sections. */
+
+.dr-create + .dr-result,
+.dr-result + .dr-created,
+.dr-created + .dr-history,
+.dr-result + .dr-history {
+    margin-top: 18px;
+}
+
+
+/* --------------------------------------------------------------------------
+   Section headings
+   -------------------------------------------------------------------------- */
+
+.dr-section-header,
+.dr-result > header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+
+    gap: 20px;
+
+    margin: 0;
+}
+
+.dr-section-header > div,
+.dr-result > header > div {
+    min-width: 0;
+}
+
+.dr-section-header .eyebrow,
+.dr-result .eyebrow,
+.dr-created .eyebrow {
+    margin: 0 0 5px;
+
+    color: #58708a;
+
+    font-size: 0.72rem;
+    font-weight: 900;
+    letter-spacing: 0.09em;
+    line-height: 1.2;
+
+    text-transform: uppercase;
+}
+
+.dr-section-header h2,
+.dr-result h2,
+.dr-created h2 {
+    margin: 0;
+
+    color: #103865;
+
+    font-size: 1.35rem;
+    font-weight: 800;
+    line-height: 1.2;
+}
+
+.dr-section-header p,
+.dr-result > p,
+.dr-created p {
+    margin: 8px 0 0;
+
+    color: #627180;
+
+    font-size: 0.91rem;
+    line-height: 1.5;
+}
+
+
+/* ==========================================================================
+   Release form
+   ========================================================================== */
+
+.dr-form-grid {
+    display: grid;
+
+    grid-template-columns:
+        minmax(300px, 2fr)
+        minmax(180px, 1fr)
+        minmax(180px, 1fr);
+
+    column-gap: 12px;
+    row-gap: 15px;
+
+    margin: 21px 0 0;
+    padding: 0;
+}
+
+
+/* Reset generic/global label margins inside this form. */
+
+.dr-form-grid label {
+    display: grid;
+    align-content: start;
+
+    gap: 7px;
+
+    min-width: 0;
+
+    margin: 0;
+    padding: 0;
+
+    color: #17212b;
+
+    font-size: 0.9rem;
+    font-weight: 700;
+    line-height: 1.3;
+}
+
+
+/* --------------------------------------------------------------------------
+   Inputs
+   -------------------------------------------------------------------------- */
+
+.dr-form-grid input,
+.dr-form-grid textarea {
+    box-sizing: border-box;
+
+    display: block;
+
+    width: 100%;
+
+    margin: 0;
+
+    border: 1px solid #aab6c3;
+    border-radius: 0;
+
+    background: #fff;
+    color: #17212b;
+
+    font: inherit;
+    font-size: 0.91rem;
+    font-weight: 500;
+
+    outline: none;
+}
+
+.dr-form-grid input {
+    min-height: 41px;
+    padding: 9px 10px;
+}
+
+.dr-form-grid textarea {
+    min-height: 82px;
+    padding: 10px 11px;
+
+    line-height: 1.45;
+
+    resize: vertical;
+}
+
+.dr-form-grid input::placeholder,
+.dr-form-grid textarea::placeholder {
+    color: #778491;
+    opacity: 1;
+}
+
+.dr-form-grid input:hover,
+.dr-form-grid textarea:hover {
+    border-color: #8999a8;
+}
+
+.dr-form-grid input:focus,
+.dr-form-grid textarea:focus {
+    border-color: #3775a8;
+
+    box-shadow:
+        0 0 0 2px
+        rgba(55, 117, 168, 0.14);
+}
+
+
+/*
+   Release note should line up exactly with the three controls above it.
+   In particular, there is no extra left/right inset.
+*/
+
+.dr-note {
+    grid-column: 1 / -1;
+
+    width: 100%;
+
+    margin: 0;
+    padding: 0;
+}
+
+
+/* ==========================================================================
+   Action buttons
+   ========================================================================== */
+
+.dr-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+
+    gap: 10px;
+
+    margin: 15px 0 0;
+    padding: 0;
+}
+
+.dr-actions .button {
+    min-height: 40px;
+
+    padding: 9px 15px;
+
+    font-size: 0.9rem;
+    line-height: 1.2;
+}
+
+.dr-actions .button:disabled {
+    cursor: not-allowed;
+    opacity: 0.52;
+}
+
+
+/* ==========================================================================
+   Preflight result
+   ========================================================================== */
+
+.dr-result {
+    position: relative;
+
+    min-height: 118px;
+}
+
+.dr-result-badge {
+    flex: 0 0 auto;
+
+    padding: 8px 11px;
+
+    border-radius: 999px;
+
+    background: #e8edf1;
+    color: #596875;
+
+    font-size: 0.72rem;
+    font-weight: 900;
+    letter-spacing: 0.07em;
+    line-height: 1;
+
+    text-transform: uppercase;
+}
+
+.dr-result[data-result="pending"] {
+    border-left: 4px solid #aab6c3;
+}
+
+.dr-result[data-result="pending"]
+.dr-result-badge {
+    background: #e8edf1;
+    color: #596875;
+}
+
+.dr-result[data-result="pass"] {
+    border-left: 5px solid #277443;
+    background: #f5faf6;
+}
+
+.dr-result[data-result="pass"]
+.dr-result-badge {
+    background: #dff2e4;
+    color: #176a34;
+}
+
+.dr-result[data-result="fail"] {
+    border-left: 5px solid #aa2d23;
+    background: #fff7f6;
+}
+
+.dr-result[data-result="fail"]
+.dr-result-badge {
+    background: #f8dcd9;
+    color: #a02218;
+}
+
+
+/* --------------------------------------------------------------------------
+   Preflight summary metrics
+   -------------------------------------------------------------------------- */
+
+.dr-summary {
+    display: grid;
+
+    grid-template-columns:
+        repeat(4, minmax(0, 1fr));
+
+    gap: 9px;
+
+    margin: 17px 0 0;
+    padding: 0;
+}
+
+.dr-summary:empty {
+    display: none;
+}
+
+.dr-summary > div {
+    min-width: 0;
+
+    padding: 11px 12px;
+
+    border: 1px solid #d5dde4;
+    background: #fff;
+}
+
+.dr-summary dt {
+    margin: 0;
+
+    color: #667481;
+
+    font-size: 0.71rem;
+    font-weight: 800;
+    line-height: 1.25;
+
+    text-transform: capitalize;
+}
+
+.dr-summary dd {
+    margin: 4px 0 0;
+
+    color: #17365d;
+
+    font-size: 1.05rem;
+    font-weight: 850;
+    line-height: 1.2;
+
+    overflow-wrap: anywhere;
+}
+
+
+/* --------------------------------------------------------------------------
+   Preflight issues
+   -------------------------------------------------------------------------- */
+
+.dr-issues {
+    display: grid;
+
+    gap: 7px;
+
+    margin: 13px 0 0;
+}
+
+.dr-issues:empty {
+    display: none;
+}
+
+.dr-issues > div {
+    padding: 9px 11px;
+
+    border-left: 4px solid #aa2d23;
+
+    background: #fff;
+    color: #6f2721;
+
+    font-size: 0.84rem;
+    line-height: 1.45;
+}
+
+
+/* ==========================================================================
+   Release-created handoff
+   ========================================================================== */
+
+.dr-created {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+
+    gap: 22px;
+
+    border-left: 5px solid #277443;
+    background: #f3faf5;
+}
+
+.dr-created > div {
+    min-width: 0;
+}
+
+.dr-created h2 {
+    overflow-wrap: anywhere;
+}
+
+.dr-created .button {
+    flex: 0 0 auto;
+
+    text-decoration: none;
+}
+
+
+/* ==========================================================================
+   Release history
+   ========================================================================== */
+
+.dr-history {
+    margin-top: 18px;
+}
+
+.dr-release-list {
+    display: grid;
+
+    gap: 8px;
+
+    margin: 17px 0 0;
+}
+
+.dr-release-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+
+    gap: 20px;
+
+    min-width: 0;
+
+    padding: 12px 14px;
+
+    border: 1px solid #d5dde4;
+
+    background: #fbfcfd;
+}
+
+.dr-release-card > div {
+    display: grid;
+
+    gap: 3px;
+
+    min-width: 0;
+}
+
+.dr-release-card span {
+    color: #6b7884;
+
+    font-size: 0.68rem;
+    font-weight: 850;
+    letter-spacing: 0.06em;
+
+    text-transform: uppercase;
+}
+
+.dr-release-card strong {
+    color: #17365d;
+
+    font-family:
+        "SFMono-Regular",
+        Consolas,
+        "Liberation Mono",
+        Menlo,
+        monospace;
+
+    font-size: 0.83rem;
+    font-weight: 700;
+
+    overflow-wrap: anywhere;
+}
+
+.dr-release-card small {
+    color: #77838e;
+
+    font-size: 0.76rem;
+}
+
+.dr-release-card a {
+    flex: 0 0 auto;
+
+    color: #175a91;
+
+    font-size: 0.82rem;
+    font-weight: 800;
+
+    text-decoration: none;
+
+    white-space: nowrap;
+}
+
+.dr-release-card a:hover {
+    text-decoration: underline;
+}
+
+
+/* --------------------------------------------------------------------------
+   Empty / error states
+   -------------------------------------------------------------------------- */
+
+.dr-empty,
+.dr-error {
+    margin: 0;
+    padding: 10px 0;
+
+    color: #6b7782;
+
+    font-size: 0.88rem;
+}
+
+.dr-error {
+    color: #a02218;
+}
+
+
+/* ==========================================================================
+   Accessibility / interaction
+   ========================================================================== */
+
+.dr-actions .button:focus-visible,
+.dr-created .button:focus-visible,
+.dr-release-card a:focus-visible,
+.dr-section-header .button:focus-visible {
+    outline: 3px solid
+        rgba(53, 111, 167, 0.3);
+
+    outline-offset: 2px;
+}
+
+
+/* ==========================================================================
+   Tablet
+   ========================================================================== */
+
+@media (max-width: 900px) {
+
+    .dr-page {
+        max-width: none;
+        padding-right: 18px;
+        padding-left: 18px;
+    }
+
+    .dr-form-grid {
+        grid-template-columns:
+            minmax(0, 1.5fr)
+            minmax(150px, 1fr);
+    }
+
+    .dr-form-grid > label:nth-child(3) {
+        grid-column: 1 / -1;
+    }
+
+    .dr-summary {
+        grid-template-columns:
+            1fr 1fr;
+    }
+}
+
+
+/* ==========================================================================
+   Small tablet / mobile
+   ========================================================================== */
+
+@media (max-width: 680px) {
+
+    .dr-page {
+        padding:
+            12px
+            12px
+            42px;
+    }
+
+
+    /* Hero --------------------------------------------------------------- */
+
+    .dr-hero {
+        flex-direction: column;
+
+        gap: 13px;
+
+        padding-top: 5px;
+        padding-bottom: 17px;
+    }
+
+    .dr-hero h1 {
+        font-size: clamp(
+            2.15rem,
+            10vw,
+            2.85rem
+        );
+    }
+
+    .dr-badge {
+        align-self: flex-start;
+
+        margin-top: 0;
+    }
+
+
+    /* Panels ------------------------------------------------------------- */
+
+    .dr-create,
+    .dr-result,
+    .dr-created,
+    .dr-history {
+        padding: 17px 16px;
+    }
+
+
+    /* Headers ------------------------------------------------------------ */
+
+    .dr-section-header,
+    .dr-result > header,
+    .dr-created {
+        flex-direction: column;
+        align-items: flex-start;
+
+        gap: 10px;
+    }
+
+
+    /* Form --------------------------------------------------------------- */
+
+    .dr-form-grid {
+        grid-template-columns: 1fr;
+
+        row-gap: 13px;
+
+        margin-top: 18px;
+    }
+
+    .dr-form-grid > label:nth-child(3),
+    .dr-note {
+        grid-column: auto;
+    }
+
+
+    /* Summary ------------------------------------------------------------ */
+
+    .dr-summary {
+        grid-template-columns: 1fr;
+    }
+
+
+    /* Release history ---------------------------------------------------- */
+
+    .dr-release-card {
+        flex-direction: column;
+        align-items: flex-start;
+
+        gap: 9px;
+    }
+
+    .dr-release-card a {
+        white-space: normal;
+    }
+}
+
+
+/* ==========================================================================
+   Very small screens
+   ========================================================================== */
+
+@media (max-width: 420px) {
+
+    .dr-page {
+        padding-right: 9px;
+        padding-left: 9px;
+    }
+
+    .dr-actions {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .dr-actions .button {
+        width: 100%;
+    }
+
+    .dr-created .button {
+        width: 100%;
+
+        text-align: center;
+    }
+}
+
+
+/* ==========================================================================
+   User accessibility preferences
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+
+    * {
+        scroll-behavior: auto !important;
+    }
+}
+
+@media (prefers-contrast: more) {
+
+    .dr-create,
+    .dr-result,
+    .dr-created,
+    .dr-history,
+    .dr-form-grid input,
+    .dr-form-grid textarea,
+    .dr-summary > div,
+    .dr-release-card {
+        border-color: #687785;
+    }
+}
