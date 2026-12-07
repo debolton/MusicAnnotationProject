@@ -1,14 +1,29 @@
-<!-- Include immediately after <body> on every Control Centre page. Set body data-suite-page to one of: ingestion, review, release, evaluation. -->
+<!--
+Include immediately after <body> on every Control Centre page.
 
+Set body data-suite-page to:
+  ingestion
+  review
+  dataset-releases
+  model-trainer
+  evaluation
+
+Workflow stages remain:
+  ingestion
+  review
+  release
+  training
+  evaluation
+-->
 
 <nav class="workflow-steps" aria-label="Training workflow">
-  <a href="/dataset-ingestion" data-workflow-step="ingestion"><span class="workflow-steps__number">1</span><span><b>Ingest</b><small>Page + authoritative mask</small></span></a>
+  <a href="/dataset-ingestion" data-workflow-step="ingestion"><span class="workflow-steps__number">01</span><span><b>Ingest</b><small>Page + authoritative mask</small></span></a>
   <i aria-hidden="true">›</i>
-  <a href="/training-library" data-workflow-step="review"><span class="workflow-steps__number">2</span><span><b>Review</b><small>Tile-level QA</small></span></a>
+  <a href="/training-library" data-workflow-step="review"><span class="workflow-steps__number">02</span><span><b>Review</b><small>Tile-level QA</small></span></a>
   <i aria-hidden="true">›</i>
-  <a href="/release-trainer#dataset-release" data-workflow-step="release"><span class="workflow-steps__number">3</span><span><b>Create dataset</b><small>Immutable release</small></span></a>
+  <a href="/dataset-releases" data-workflow-step="release"><span class="workflow-steps__number">03</span><span><b>Create dataset</b><small>Immutable release</small></span></a>
   <i aria-hidden="true">›</i>
-  <a href="/release-trainer#model-training" data-workflow-step="training"><span class="workflow-steps__number">4</span><span><b>Train model</b><small>Challenger checkpoint</small></span></a>
+  <a href="/model-trainer" data-workflow-step="training"><span class="workflow-steps__number">04</span><span><b>Train model</b><small>Challenger checkpoint</small></span></a>
   <i aria-hidden="true">›</i>
-  <a href="/model-evaluation" data-workflow-step="evaluation"><span class="workflow-steps__number">5</span><span><b>Review model</b><small>Promotion evidence</small></span></a>
+  <a href="/model-evaluation" data-workflow-step="evaluation"><span class="workflow-steps__number">05</span><span><b>Evaluate model</b><small>Promotion evidence</small></span></a>
 </nav>

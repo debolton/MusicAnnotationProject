@@ -387,27 +387,38 @@ def home(request: Request):
 
 
 # ---------------------------------------------------------------------------
-# Add in YOLO trainer functionality
+# Workflow application pages and feature routers
 # ---------------------------------------------------------------------------
 
-app.include_router(release_trainer_router)
-@app.get('/release-trainer', response_class=HTMLResponse)
-def release_trainer_page(request: Request):
-    return templates.TemplateResponse('release_trainer.html', {'request': request})
+# Step 1 - ingest data
+app.include_router(dataset_ingestion_router)
+@app.get('/dataset-ingestion',response_class=HTMLResponse)
+def dataset_ingestion_page(request:Request):return templates.TemplateResponse('dataset_ingestion.html',{'request':request})
 
+# Step 2 - review ingested data
 app.include_router(yolo_library_router)
 @app.get("/training-library", response_class=HTMLResponse)
 def training_library_page(request: Request):
     return templates.TemplateResponse("training_library.html", {"request": request})
 
+# Step 3 - create dataset release from reviewed data
+app.include_router(release_trainer_router)
+@app.get("/dataset-releases",response_class=HTMLResponse)
+def dataset_releases_page(request: Request):
+    return templates.TemplateResponse("dataset_releases.html",{"request": request})
+
+# Step 4 - create new model based on dataset release
+@app.get("/model-trainer",response_class=HTMLResponse)
+def model_trainer_page(request: Request):
+    return templates.TemplateResponse("model_trainer.html",{"request": request})
+
+#Step 5 - evaluate new model
 app.include_router(model_evaluation_router)
 @app.get('/model-evaluation',response_class=HTMLResponse)
 def model_evaluation_page(request:Request):
     return templates.TemplateResponse('model_evaluation.html',{'request':request})
 
-app.include_router(dataset_ingestion_router)
-@app.get('/dataset-ingestion',response_class=HTMLResponse)
-def dataset_ingestion_page(request:Request):return templates.TemplateResponse('dataset_ingestion.html',{'request':request})
+
 
 
 # ---------------------------------------------------------------------------

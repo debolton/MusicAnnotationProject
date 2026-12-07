@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Dataset Releases</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/dataset-releases/dataset-releases.css">
+  <link rel="stylesheet" href="/static/control-centre/suite-nav.css">
+</head>
+<body data-suite-page="dataset-releases" data-release-name="Dataset releases">
+  {% include 'partials/header.html' %}
+  <main class="dr-page">
+    {% include 'partials/control_centre_nav.html' %}
+
+    <section class="hero-panel dr-hero">
+      <div>
+        <p class="eyebrow">STAGE 03 · BUILD</p>
+        <h1>Dataset Releases</h1>
+        <p>Preflight reviewed evidence and create an immutable dataset release for challenger training.</p>
+      </div>
+      <div id="release-badge" class="dr-badge" data-state="idle">READY</div>
+    </section>
+
+    <section class="panel dr-create">
+      <header class="dr-section-header">
+        <div><p class="eyebrow">NEW RELEASE</p><h2>Freeze reviewed training evidence</h2><p>Preflight is read-only. Creation remains disabled until the selected settings pass.</p></div>
+      </header>
+      <div class="dr-form-grid">
+        <label>Release ID<input id="release-id" maxlength="100" placeholder="release-20261207"></label>
+        <label>Validation split (%)<input id="validation-percent" type="number" min="1" max="50" value="20"></label>
+        <label>Split seed<input id="seed" type="number" value="20261207"></label>
+        <label class="dr-note">Release note<textarea id="note" rows="3" maxlength="1000" placeholder="What changed in this release?"></textarea></label>
+      </div>
+      <div class="dr-actions">
+        <button id="run-preflight" class="button" type="button">Run preflight</button>
+        <button id="create-release" class="button button--primary" type="button" disabled>Create immutable release</button>
+      </div>
+    </section>
+
+    <section id="preflight-panel" class="panel dr-result" data-result="pending">
+      <header><div><p class="eyebrow">PREFLIGHT</p><h2 id="preflight-title">Not run</h2></div><span id="preflight-status" class="dr-result-badge">PENDING</span></header>
+      <p id="preflight-message">Run preflight to verify the evidence roster and split controls.</p>
+      <dl id="preflight-summary" class="dr-summary"></dl>
+      <div id="preflight-issues" class="dr-issues"></div>
+    </section>
+
+    <section id="release-created" class="panel dr-created" hidden>
+      <div><p class="eyebrow">RELEASE CREATED</p><h2 id="created-release-id">—</h2><p>The immutable release is ready for challenger training.</p></div>
+      <a id="train-release-link" class="button button--primary" href="/model-trainer">Train challenger →</a>
+    </section>
+
+    <section class="panel dr-history">
+      <header class="dr-section-header"><div><p class="eyebrow">AVAILABLE RELEASES</p><h2>Release history</h2></div><button id="refresh-releases" class="button" type="button">Refresh</button></header>
+      <div id="release-list" class="dr-release-list"><p class="dr-empty">Loading releases…</p></div>
+    </section>
+  </main>
+  <script src="/static/dataset-releases/dataset-releases.js" defer></script>
+  <script src="/static/control-centre/suite-nav.js" defer></script>
+</body>
+</html>

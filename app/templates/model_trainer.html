@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Model Trainer</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/model-trainer/model-trainer.css">
+  <link rel="stylesheet" href="/static/model-trainer/training-strategy.css">
+  <link rel="stylesheet" href="/static/control-centre/suite-nav.css">
+</head>
+<body data-suite-page="model-trainer" data-release-name="Model trainer">
+  {% include 'partials/header.html' %}
+  <main class="mt-page">
+    {% include 'partials/control_centre_nav.html' %}
+
+    <section class="hero-panel mt-hero">
+      <div><p class="eyebrow">STAGE 04 · TRAIN</p><h1>Model Trainer</h1><p>Train one challenger from one immutable dataset release without changing the frozen incumbent.</p></div>
+      <div id="runtime-badge" class="mt-badge" data-state="idle">CHECKING RUNTIME</div>
+    </section>
+
+    <section class="panel mt-config-panel">
+      <details id="training-settings" class="mt-settings" open>
+        <summary><span><span class="eyebrow">CONFIGURE</span><strong>Training configuration</strong></span><small id="settings-summary">Select a dataset release</small></summary>
+        <div class="mt-form">
+          <label>Dataset release<select id="release"></select></label>
+          <label>Training strategy<select id="strategy"><option value="refresh_incumbent">Refresh incumbent</option><option value="foundation">Foundation checkpoint</option><option value="scratch">Train from scratch</option></select></label>
+          <label>Foundation checkpoint<input id="foundation-checkpoint" value="yolo11n-seg.pt"></label>
+          <label>Architecture label<input id="architecture-label" value="YOLO11n-seg"></label>
+          <label>Epochs<input id="epochs" type="number" min="1" value="100"></label>
+          <label>Image size<input id="imgsz" type="number" min="32" step="32" value="640"></label>
+          <label>Batch<input id="batch" type="number" min="1" value="16"></label>
+          <label>Device<select id="device"><option value="auto">Auto</option><option value="0">GPU 0</option><option value="cpu">CPU</option></select></label>
+          <label>Patience<input id="patience" type="number" min="0" value="20"></label>
+          <label>Workers<input id="workers" type="number" min="0" value="4"></label>
+          <div id="strategy-note" class="mt-strategy-note"></div>
+          <div class="mt-actions"><button id="start-training" class="button button--primary" type="button">Start challenger</button></div>
+        </div>
+      </details>
+    </section>
+
+    <section id="training-dashboard" class="panel mt-dashboard" hidden>
+      <header class="mt-dashboard-header">
+        <div><p class="eyebrow">LIVE TRAINING</p><h2 id="training-state">Preparing challenger</h2><p id="training-message">The training run is being prepared.</p></div>
+        <dl class="mt-run-meta"><div><dt>Run</dt><dd id="run-id">—</dd></div><div><dt>Release</dt><dd id="run-release">—</dd></div><div><dt>Runtime</dt><dd id="run-runtime">—</dd></div><div><dt>Strategy</dt><dd id="run-strategy">—</dd></div></dl>
+      </header>
+
+      <section class="mt-progress-panel">
+        <div class="mt-progress-heading"><div><p class="eyebrow">CHALLENGER TRAINING</p><h3 id="epoch-label">Initialising</h3></div><strong id="progress-percent">0%</strong></div>
+        <div class="mt-progress-track"><div id="progress-fill" class="mt-progress-fill"></div></div>
+        <div class="mt-stage-strip"><span id="stage-dataset">Dataset</span><span id="stage-initialise">Initialise</span><span id="stage-train">Train</span><span id="stage-save">Save</span><span id="stage-ready">Ready</span></div>
+      </section>
+
+      <div class="mt-metric-columns">
+        <section><p class="eyebrow">TRAINING</p><dl class="mt-metrics"><div><dt>Box loss</dt><dd id="box-loss">—</dd></div><div><dt>Seg loss</dt><dd id="seg-loss">—</dd></div><div><dt>Class loss</dt><dd id="cls-loss">—</dd></div><div><dt>Learning rate</dt><dd id="learning-rate">—</dd></div></dl></section>
+        <section><p class="eyebrow">VALIDATION</p><dl class="mt-metrics"><div><dt>Precision</dt><dd id="precision">—</dd></div><div><dt>Recall</dt><dd id="recall">—</dd></div><div><dt>mAP50</dt><dd id="map50">—</dd></div><div><dt>mAP50-95</dt><dd id="map50-95">—</dd></div></dl></section>
+      </div>
+
+      <section id="challenger-ready" class="mt-ready" hidden><div><p class="eyebrow">CHALLENGER READY</p><h3 id="ready-run-id">—</h3><p>The checkpoint has been retained as a challenger. The frozen incumbent has not been changed.</p></div><a id="evaluate-link" class="button button--primary" href="/model-evaluation">Evaluate challenger →</a></section>
+
+      <section class="mt-diagnostics">
+        <details id="commentary-details" open><summary><span><strong>Running commentary</strong><small id="commentary-count">0 events</small></span><span>High-level training stages</span></summary><pre id="commentary">No training has started.</pre></details>
+        <details id="training-log-details"><summary><span><strong>Detailed Ultralytics output</strong><small id="active-log">No active log</small></span><span>Epoch and validator output</span></summary><pre id="training-log">No trainer output.</pre></details>
+        <details><summary><span><strong>Raw training diagnostics</strong><small>Status JSON</small></span><span>Paths, hashes and runtime evidence</span></summary><pre id="raw-status">{}</pre></details>
+      </section>
+
+      <div class="mt-footer-actions"><button id="cancel-training" class="button" type="button" disabled>Cancel training</button></div>
+    </section>
+  </main>
+  <script src="/static/model-trainer/training-strategy.js" defer></script>
+  <script src="/static/model-trainer/model-trainer.js" defer></script>
+  <script src="/static/control-centre/suite-nav.js" defer></script>
+</body>
+</html>
