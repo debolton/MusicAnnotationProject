@@ -1,5 +1,5 @@
 ---
-title: Music Annotation HF-05.6 (ALPHA version)
+title: Music Annotation HF-06.0 (ALPHA version)
 emoji: 🎼
 colorFrom: blue
 colorTo: green
@@ -8,11 +8,16 @@ app_port: 7860
 license: mit
 ---
 
-# Music Annotation Removal Tool - HF-05.6 Alpha
+# Music Annotation Removal Tool - HF-06.0 Alpha
+
+Model evaluator now working.  Redesigned UI for model trainer, model evaluator.  
+Redesigned UI for dataset_ingestor including adding thumbnails.
+
+# Music Annotation Removal Tool - HF-05.6 
 
 UI updates and bug fixes
 
-# Music Annotation Removal Tool - HF-05.5 Alpha
+# Music Annotation Removal Tool - HF-05.5 
 
 Re-written back end to accelerate annotated image cleaning.  Cached A5 models through A5N88Runner class.  Avoided a1 creating routes and telea images where these were already created by v8_9_operator.
 

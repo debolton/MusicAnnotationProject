@@ -1,51 +1,42 @@
 <!doctype html>
 <html lang="en-GB">
-    <head>
-        <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width,initial-scale=1">
-        <title>Dataset ingestion</title>
-        <link rel="stylesheet" href="/static/style.css">
-        <link rel="stylesheet" href="/static/dataset-ingestion/dataset-ingestion.css">
-        <link rel="stylesheet" href="/static/control-centre/suite-nav.css">
-    </head>
-    
-    <body data-suite-page="ingestion" data-release-name="Training suite">
-
-
-        <!-- ======================================================
-            Shared application header
-            ====================================================== -->
-
-        {% include 'partials/header.html' %}
-
-        
-        <main class="di-page">
-
-            {% include 'partials/control_centre_nav.html' %}
-            
-            <section class="hero-panel">
-                <div>
-                    <p class="eyebrow">AUTHORITATIVE EVIDENCE</p>
-                    <h1>Storage bucket to reviewable dataset items</h1>
-                    <p>Verify committed page/mask pairs, apply the frozen HITL tile contract, and publish candidate tiles to the Dataset repository.</p>
-                </div>
-                <button id="scan" class="button button--primary">Scan bucket</button>
-            </section>
-
-
-            <section class="panel">
-                <div id="summary" class="di-summary">No scan run.</div>
-                <div class="di-actions">
-                    <button id="select-new">Select all new</button>
-                    <button id="preflight">Preflight selected</button>
-                    <button id="ingest" class="button button--primary">Ingest selected</button>
-                </div>
-                <div id="objects" class="di-list"></div>
-                <pre id="output" class="di-output"></pre>
-            </section>
-        </main>
-        
-        <script src="/static/dataset-ingestion/dataset-ingestion.js" defer></script>
-        <script src="/static/control-centre/suite-nav.js" defer></script>
-    </body>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Dataset ingestion</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/dataset-ingestion/dataset-ingestion.css">
+  <link rel="stylesheet" href="/static/control-centre/suite-nav.css">
+</head>
+<body data-suite-page="ingestion" data-release-name="Training suite">
+  {% include 'partials/header.html' %}
+  <main class="di-page">
+    {% include 'partials/control_centre_nav.html' %}
+    <section class="hero-panel">
+      <div><p class="eyebrow">AUTHORITATIVE EVIDENCE</p><h1>Storage bucket to reviewable dataset items</h1><p>Scan committed page/mask pairs, lock the exact source snapshot, run read-only preflight, then publish candidate tiles for tile-level QA.</p></div>
+      <button id="scan" class="button button--primary">1. Scan bucket</button>
+    </section>
+    <section class="di-stepper" aria-label="Ingestion workflow">
+      <div class="di-step"><strong>1 · Scan</strong><span>Discover committed source objects and ledger state.</span></div>
+      <div class="di-step"><strong>2 · Lock</strong><span>Hash the selected source files into an immutable record.</span></div>
+      <div class="di-step"><strong>3 · Preflight</strong><span>Verify evidence, grouping and tile counts without writing tiles.</span></div>
+      <div class="di-step"><strong>4 · Ingest</strong><span>Publish candidate tiles, manifest and ledger update.</span></div>
+    </section>
+    <section class="panel">
+      <div id="summary" class="di-summary">No scan run.</div>
+      <div class="di-lock"><span>Active source lock</span><code id="lock-id">Not locked</code></div>
+      <div class="di-actions">
+        <button id="select-new">Select all new</button>
+        <button id="lock" class="button button--primary">2. Lock selected source</button>
+        <button id="preflight">3. Preflight locked selection</button>
+        <button id="ingest" class="button button--primary">4. Ingest locked selection</button>
+      </div>
+      <div id="workflow-status" class="di-status" data-tone="neutral" role="status">Scan the bucket to begin.</div>
+      <div id="objects" class="di-list"></div>
+      <pre id="output" class="di-output" aria-label="Detailed ingestion evidence"></pre>
+    </section>
+  </main>
+  <script src="/static/dataset-ingestion/dataset-ingestion.js" defer></script>
+  <script src="/static/control-centre/suite-nav.js" defer></script>
+</body>
 </html>

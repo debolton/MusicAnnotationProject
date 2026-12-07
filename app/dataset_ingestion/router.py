@@ -1,19 +1,45 @@
-from fastapi import APIRouter,HTTPException
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
 from .core import Ingester
-from .models import ObjectSelection
-router=APIRouter(prefix='/api/dataset-ingestion',tags=['dataset-ingestion'])
-def service():
-    try:return Ingester()
-    except Exception as e:raise HTTPException(503,str(e))
-@router.get('/scan')
+
+router = APIRouter(prefix="/api/dataset-ingestion", tags=["dataset-ingestion"])
+
+class ObjectSelection(BaseModel):
+    sample_ids: list[str] = Field(default_factory=list)
+
+class LockedObjectSelection(ObjectSelection):
+    lock_id: str
+
+def service() -> Ingester:
+    try:
+        return Ingester()
+    except Exception as error:
+        raise HTTPException(503, str(error)) from error
+
+@router.get("/scan")
 def scan():
-    try:return service().scan()
-    except Exception as e:raise HTTPException(409,str(e))
-@router.post('/preflight')
-def preflight(body:ObjectSelection):
-    try:return service().preflight(body.sample_ids)
-    except Exception as e:raise HTTPException(409,str(e))
-@router.post('/ingest')
-def ingest(body:ObjectSelection):
-    try:return service().ingest(body.sample_ids)
-    except Exception as e:raise HTTPException(409,str(e))
+    try:
+        return service().scan()
+    except Exception as error:
+        raise HTTPException(409, str(error)) from error
+
+@router.post("/lock")
+def lock(body: ObjectSelection):
+    try:
+        return service().create_lock(body.sample_ids)
+    except Exception as error:
+        raise HTTPException(409, str(error)) from error
+
+@router.post("/preflight")
+def preflight(body: LockedObjectSelection):
+    try:
+        return service().preflight(body.sample_ids, body.lock_id)
+    except Exception as error:
+        raise HTTPException(409, str(error)) from error
+
+@router.post("/ingest")
+def ingest(body: LockedObjectSelection):
+    try:
+        return service().ingest(body.sample_ids, body.lock_id)
+    except Exception as error:
+        raise HTTPException(409, str(error)) from error

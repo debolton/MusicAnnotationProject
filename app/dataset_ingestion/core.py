@@ -1,4 +1,5 @@
 from __future__ import annotations
+from datetime import datetime, timezone
 
 import cv2
 import hashlib
@@ -325,7 +326,68 @@ class Ingester:
             raise RuntimeError("; ".join(failures))
         return raw, meta, page, mask
 
-    def preflight(self, ids: list[str]) -> dict:
+    def create_lock(self, ids: list[str]) -> dict:
+        ids = sorted(set(ids))
+        if not ids:
+            raise RuntimeError("Select at least one new object before creating a lock.")
+        scan_state = {row["sample_id"]: row for row in self.scan()["objects"]}
+        invalid = [object_id for object_id in ids if scan_state.get(object_id, {}).get("state") != "new"]
+        if invalid:
+            raise RuntimeError(f"Only complete new objects may be locked: {invalid}")
+        objects = []
+        for object_id in ids:
+            raw, meta, page, mask = self.verify(object_id)
+            objects.append({
+                "sample_id": object_id,
+                "source_group": resolve_source_group(meta, object_id)[0],
+                "shape": list(page.shape),
+                "files": {name: {"sha256": sha(data), "bytes": len(data)} for name, data in raw.items()},
+            })
+        payload = {
+            "schema_version": 1,
+            "purpose": "dataset_ingestion_source_lock",
+            "created_utc": datetime.now(timezone.utc).isoformat(),
+            "dataset_repo": settings.dataset_repo,
+            "dataset_revision": settings.dataset_revision,
+            "objects": objects,
+        }
+        lock_id = hashlib.sha256(canonical(payload)).hexdigest()
+        path = f"{settings.output_prefix}/_locks/{lock_id}.json"
+        self.api.create_commit(
+            repo_id=settings.dataset_repo, repo_type="dataset", revision=settings.dataset_revision,
+            operations=[CommitOperationAdd(path_in_repo=path, path_or_fileobj=json.dumps(payload, indent=2, sort_keys=True).encode())],
+            commit_message=f"lock {len(objects)} detector-training source object(s)",
+        )
+        return {"ok": True, "lock_id": lock_id, "lock_path": path, "objects": objects}
+
+    def load_lock(self, lock_id: str) -> dict:
+        if not lock_id or len(lock_id) != 64:
+            raise RuntimeError("A valid source lock ID is required.")
+        path = f"{settings.output_prefix}/_locks/{lock_id}.json"
+        local = hf_hub_download(settings.dataset_repo, path, repo_type="dataset", revision=settings.dataset_revision, token=settings.hf_token)
+        with open(local, encoding="utf-8") as file:
+            payload = json.load(file)
+        if hashlib.sha256(canonical(payload)).hexdigest() != lock_id:
+            raise RuntimeError("Source lock content does not match its lock ID.")
+        return payload
+
+    def verify_lock(self, ids: list[str], lock_id: str) -> dict:
+        lock = self.load_lock(lock_id)
+        requested = sorted(set(ids))
+        locked = sorted(item["sample_id"] for item in lock.get("objects", []))
+        if requested != locked:
+            raise RuntimeError("Current selection does not exactly match the locked source roster.")
+        by_id = {item["sample_id"]: item for item in lock["objects"]}
+        for object_id in requested:
+            raw, _, _, _ = self.verify(object_id)
+            expected = by_id[object_id]["files"]
+            actual = {name: {"sha256": sha(data), "bytes": len(data)} for name, data in raw.items()}
+            if actual != expected:
+                raise RuntimeError(f"Locked source object changed after lock creation: {object_id}")
+        return lock
+
+    def preflight(self, ids: list[str], lock_id: str) -> dict:
+        self.verify_lock(ids, lock_id)
         rows = []
         for object_id in ids:
             try:
@@ -367,6 +429,7 @@ class Ingester:
                 )
 
         return {
+            "lock_id": lock_id,
             "contract": {
                 "tile_size": settings.tile_size,
                 "tile_stride": settings.tile_stride,
@@ -386,7 +449,10 @@ class Ingester:
             "ready": bool(rows) and all(row["ok"] for row in rows),
         }
 
-    def ingest(self, ids: list[str]) -> dict:
+    def ingest(self, ids: list[str], lock_id: str) -> dict:
+        preflight = self.preflight(ids, lock_id)
+        if not preflight["ready"]:
+            raise RuntimeError("Locked preflight failed; ingestion is blocked.")
         ledger = self.ledger()
         operations = []
         results = []
@@ -483,7 +549,8 @@ class Ingester:
                     "metadata_sha256": sha(raw["metadata.json"]),
                     "commit_sha256": sha(raw["COMMIT.json"]),
                 },
-                "contract": self.preflight([object_id])["contract"],
+                "source_lock_id": lock_id,
+                "contract": preflight["contract"],
                 "status": "candidate_tiles_require_tile_level_qa",
                 "items": items,
             }
@@ -501,6 +568,7 @@ class Ingester:
 
             ledger["objects"][object_id] = {
                 "manifest_path": manifest_path,
+                "source_lock_id": lock_id,
                 "tiles": len(items),
                 "positive": sum(item["positive"] for item in items),
                 "source_group": group,
