@@ -1,292 +1,223 @@
 <!doctype html>
 <html lang="en-GB">
-    <head>
-        <meta charset="utf-8">
-        <meta
-            name="viewport"
-            content="width=device-width,initial-scale=1"
-        >
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Model Evaluation</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/model-evaluation/model-evaluation.css">
+  <link rel="stylesheet" href="/static/control-centre/suite-nav.css">
+</head>
+<body data-suite-page="evaluation" data-release-name="Evaluation suite">
+  {% include 'partials/header.html' %}
 
-        <title>Model Evaluation</title>
+  <main class="me-page">
+    {% include 'partials/control_centre_nav.html' %}
 
-        <link
-            rel="stylesheet"
-            href="/static/style.css"
-        >
+    <section class="hero-panel me-hero">
+      <div>
+        <p class="eyebrow">MODEL GOVERNANCE</p>
+        <h1>Incumbent vs challenger</h1>
+        <p>Run the same immutable release and validation settings against both checkpoints, then assess the predeclared promotion gates.</p>
+      </div>
+      <div id="evaluation-badge" class="me-badge" data-state="idle">IDLE</div>
+    </section>
 
-        <link
-            rel="stylesheet"
-            href="/static/model-evaluation/model-evaluation.css"
-        >
+    <section class="panel me-settings-panel">
+      <details id="evaluation-settings" class="me-settings" open>
+        <summary>
+          <span>
+            <span class="eyebrow">CONFIGURE</span>
+            <strong>Evaluation settings</strong>
+          </span>
+          <small id="settings-summary">Select a challenger and dataset release</small>
+        </summary>
 
-        <link
-            rel="stylesheet"
-            href="/static/control-centre/suite-nav.css"
-        >
-    </head>
+        <div class="me-form">
+          <label>Challenger
+            <select id="challenger"></select>
+          </label>
+          <label>Dataset release
+            <select id="release"></select>
+          </label>
+          <label>Image size
+            <input id="imgsz" type="number" min="32" step="32" value="640">
+          </label>
+          <label>Batch
+            <select id="batch">
+              <option value="8">8</option>
+              <option value="16" selected>16</option>
+              <option value="32">32</option>
+              <option value="64">64</option>
+            </select>
+          </label>
+          <label>Device
+            <select id="device">
+              <option value="auto" selected>Auto</option>
+              <option value="0">GPU 0</option>
+              <option value="cpu">CPU</option>
+            </select>
+          </label>
+          <label>Minimum mAP50 delta
+            <input id="minimum-map50-delta" type="number" step="0.0001" value="0">
+          </label>
+          <label>Minimum mAP50-95 delta
+            <input id="minimum-map50-95-delta" type="number" step="0.0001" value="0">
+          </label>
+          <label>Maximum recall drop
+            <input id="maximum-recall-drop" type="number" step="0.0001" min="0" value="0.01">
+          </label>
+          <label>Maximum precision drop
+            <input id="maximum-precision-drop" type="number" step="0.0001" min="0" value="0.01">
+          </label>
+          <div class="me-actions">
+            <button id="run-comparison" class="button button--primary" type="button">Run comparison</button>
+          </div>
+        </div>
+      </details>
+    </section>
 
-    <body
-        data-suite-page="evaluation"
-        data-release-name="Training suite"
-    >
-        <!-- ======================================================
-             Shared application header
-             ====================================================== -->
+    <section id="evaluation-dashboard" class="panel me-dashboard" hidden>
+      <header class="me-dashboard-header">
+        <div>
+          <p class="eyebrow">LIVE EVALUATION</p>
+          <h2 id="evaluation-state">Preparing comparison</h2>
+          <p id="evaluation-message">The evaluation is being prepared.</p>
+        </div>
+        <dl class="me-run-meta">
+          <div><dt>Evaluation</dt><dd id="evaluation-id">—</dd></div>
+          <div><dt>Release</dt><dd id="evaluation-release">—</dd></div>
+          <div><dt>Challenger</dt><dd id="evaluation-challenger">—</dd></div>
+          <div><dt>Runtime</dt><dd id="evaluation-runtime">—</dd></div>
+        </dl>
+      </header>
 
-        {% include 'partials/header.html' %}
+      <div class="me-comparison">
+        <article id="incumbent-panel" class="me-model-panel me-model-panel--incumbent" data-model-state="pending">
+          <header>
+            <div>
+              <p class="eyebrow">FROZEN MODEL</p>
+              <h3>Incumbent</h3>
+            </div>
+            <span id="incumbent-state" class="me-state-pill">Waiting</span>
+          </header>
 
-        <main class="me-page">
-            {% include 'partials/control_centre_nav.html' %}
+          <div id="incumbent-progress" class="me-model-progress">
+            <div><strong id="incumbent-progress-label">Waiting to validate</strong><span id="incumbent-progress-count">—</span></div>
+            <div class="me-progress-track"><div id="incumbent-progress-fill" class="me-progress-fill"></div></div>
+          </div>
 
-            <section class="hero-panel">
-                <div>
-                    <p class="eyebrow">PROMOTION GATE</p>
+          <dl class="me-model-metrics">
+            <div><dt>Precision</dt><dd id="incumbent-precision">—</dd></div>
+            <div><dt>Recall</dt><dd id="incumbent-recall">—</dd></div>
+            <div><dt>mAP50</dt><dd id="incumbent-map50">—</dd></div>
+            <div><dt>mAP50-95</dt><dd id="incumbent-map50-95">—</dd></div>
+          </dl>
+        </article>
 
-                    <h1>Incumbent vs challenger</h1>
+        <div class="me-versus" aria-hidden="true">VS</div>
 
-                    <p>
-                        Run both checkpoints against the same immutable
-                        validation release. A passing gate is evidence for
-                        consideration, not automatic promotion.
-                    </p>
-                </div>
-            </section>
+        <article id="challenger-panel" class="me-model-panel me-model-panel--challenger" data-model-state="pending">
+          <header>
+            <div>
+              <p class="eyebrow">CANDIDATE MODEL</p>
+              <h3>Challenger</h3>
+            </div>
+            <span id="challenger-state" class="me-state-pill">Waiting</span>
+          </header>
 
-            <section class="panel">
-                <div class="me-form">
-                    <label>
-                        Challenger
+          <div id="challenger-progress" class="me-model-progress">
+            <div><strong id="challenger-progress-label">Waiting for incumbent</strong><span id="challenger-progress-count">—</span></div>
+            <div class="me-progress-track"><div id="challenger-progress-fill" class="me-progress-fill"></div></div>
+          </div>
 
-                        <select id="challenger"></select>
-                    </label>
+          <dl class="me-model-metrics">
+            <div><dt>Precision</dt><dd id="challenger-precision">—</dd><small id="delta-precision">Pending</small></div>
+            <div><dt>Recall</dt><dd id="challenger-recall">—</dd><small id="delta-recall">Pending</small></div>
+            <div><dt>mAP50</dt><dd id="challenger-map50">—</dd><small id="delta-map50">Pending</small></div>
+            <div><dt>mAP50-95</dt><dd id="challenger-map50-95">—</dd><small id="delta-map50-95">Pending</small></div>
+          </dl>
+        </article>
+      </div>
 
-                    <label>
-                        Evaluation release
+      <section id="gate-panel" class="me-gate-panel" data-recommendation="pending">
+        <header>
+          <div>
+            <p class="eyebrow">PROMOTION GATES</p>
+            <h3 id="gate-title">Waiting for both validations</h3>
+          </div>
+          <span id="gate-recommendation" class="me-gate-badge">PENDING</span>
+        </header>
 
-                        <select id="release"></select>
-                    </label>
+        <div class="me-gate-grid">
+          <article id="gate-map50" class="me-gate-card" data-check="pending">
+            <span class="me-gate-icon">…</span>
+            <div><strong>mAP50 delta</strong><p id="gate-map50-value">Waiting for challenger</p><small id="gate-map50-rule">Required ≥ configured minimum</small></div>
+          </article>
+          <article id="gate-map50-95" class="me-gate-card" data-check="pending">
+            <span class="me-gate-icon">…</span>
+            <div><strong>mAP50-95 delta</strong><p id="gate-map50-95-value">Waiting for challenger</p><small id="gate-map50-95-rule">Required ≥ configured minimum</small></div>
+          </article>
+          <article id="gate-recall" class="me-gate-card" data-check="pending">
+            <span class="me-gate-icon">…</span>
+            <div><strong>Recall non-regression</strong><p id="gate-recall-value">Waiting for challenger</p><small id="gate-recall-rule">Drop must remain within allowance</small></div>
+          </article>
+          <article id="gate-precision" class="me-gate-card" data-check="pending">
+            <span class="me-gate-icon">…</span>
+            <div><strong>Precision non-regression</strong><p id="gate-precision-value">Waiting for challenger</p><small id="gate-precision-rule">Drop must remain within allowance</small></div>
+          </article>
+        </div>
 
-                    <label>
-                        Image size
+        <p class="me-gate-note">A passing gate is a recommendation only. Promotion remains a separate documented human decision.</p>
+      </section>
 
-                        <input
-                            id="imgsz"
-                            type="number"
-                            value="640"
-                            min="32"
-                            step="32"
-                        >
-                    </label>
+      <section id="decision-panel" class="me-decision-panel" hidden>
+        <div>
+          <p class="eyebrow">HUMAN DECISION</p>
+          <h3>Record the evaluation decision</h3>
+          <p>The challenger remains unpromoted until a decision and rationale are recorded.</p>
+        </div>
+        <div class="me-decision">
+          <select id="decision">
+            <option value="hold">Hold</option>
+            <option value="adopt">Approve for promotion</option>
+            <option value="reject">Reject challenger</option>
+          </select>
+          <input id="decision-note" placeholder="Required rationale">
+          <button id="save-decision" type="button">Record decision</button>
+        </div>
+        <p id="decision-warning" class="me-warning"></p>
+      </section>
 
-                    <label>
-                        Batch
+      <section class="me-diagnostics-stack">
+        <details id="commentary-details" class="me-diagnostic" open>
+          <summary>
+            <span><strong>Running commentary</strong><small id="commentary-count">0 events</small></span>
+            <span>High-level evaluation stages and results</span>
+          </summary>
+          <pre id="evaluation-commentary" class="me-console">No evaluation has started.</pre>
+        </details>
 
-                        <select id="batch">
-                            <option value="-1">Auto</option>
-                            <option selected value="16">16</option>
-                            <option value="32">32</option>
-                            <option value="64">64</option>
-                            <option value="128">128</option>
-                        </select>
-                    </label>
+        <details id="validator-details" class="me-diagnostic">
+          <summary>
+            <span><strong>Detailed validator output</strong><small id="active-log-name">No active log</small></span>
+            <span>Ultralytics validation output</span>
+          </summary>
+          <pre id="evaluation-log" class="me-console">No validator output.</pre>
+        </details>
 
-                    <label>
-                        Device
+        <details class="me-diagnostic">
+          <summary>
+            <span><strong>Raw evaluation diagnostics</strong><small>Status JSON</small></span>
+            <span>Paths, hashes, policy and repository evidence</span>
+          </summary>
+          <pre id="raw" class="me-console me-console--raw">{}</pre>
+        </details>
+      </section>
+    </section>
+  </main>
 
-                        <select id="device">
-                            <option value="auto">Auto</option>
-                            <option value="0">GPU 0</option>
-                            <option value="cpu">CPU</option>
-                        </select>
-                    </label>
-
-                    <label>
-                        Minimum mAP50 delta
-
-                        <input
-                            id="map50"
-                            type="number"
-                            step="0.001"
-                            value="0"
-                        >
-                    </label>
-
-                    <label>
-                        Minimum mAP50-95 delta
-
-                        <input
-                            id="map5095"
-                            type="number"
-                            step="0.001"
-                            value="0"
-                        >
-                    </label>
-
-                    <label>
-                        Maximum recall drop
-
-                        <input
-                            id="recall-drop"
-                            type="number"
-                            step="0.001"
-                            value="0.01"
-                        >
-                    </label>
-
-                    <label>
-                        Maximum precision drop
-
-                        <input
-                            id="precision-drop"
-                            type="number"
-                            step="0.001"
-                            value="0.01"
-                        >
-                    </label>
-
-                    <div class="me-actions">
-                        <button
-                            id="run"
-                            class="button button--primary"
-                            type="button"
-                        >
-                            Run comparison
-                        </button>
-                    </div>
-                </div>
-
-                <div
-                    id="results"
-                    class="me-results"
-                >
-                    <p>No evaluation run.</p>
-                </div>
-            </section>
-
-            <section class="panel">
-                <div class="me-run">
-                    <div>
-                        <p class="eyebrow">LIVE STATUS</p>
-
-                        <strong id="evaluation-state">
-                            Idle
-                        </strong>
-                    </div>
-
-                    <span id="evaluation-phase">
-                        No evaluation running
-                    </span>
-                </div>
-
-                <div class="me-log-section">
-                    <div class="me-log-heading">
-                        <div>
-                            <p class="eyebrow">
-                                RUNNING COMMENTARY
-                            </p>
-
-                            <h2>Evaluation progress</h2>
-                        </div>
-
-                        <small>
-                            High-level evaluation stages and results
-                        </small>
-                    </div>
-
-                    <pre
-                        id="evaluation-commentary"
-                        class="me-raw"
-                        aria-live="polite"
-                        aria-label="Evaluation running commentary"
-                    >No evaluation run started.</pre>
-                </div>
-
-                <div class="me-log-section">
-                    <div class="me-log-heading">
-                        <div>
-                            <p class="eyebrow">
-                                VALIDATOR OUTPUT
-                            </p>
-
-                            <h2 id="active-log-name">
-                                Detailed output
-                            </h2>
-                        </div>
-
-                        <small>
-                            Live output from the active Ultralytics
-                            validation
-                        </small>
-                    </div>
-
-                    <pre
-                        id="evaluation-log"
-                        class="me-raw"
-                        aria-live="polite"
-                        aria-label="Detailed validation output"
-                    >Detailed output will appear when validation starts.</pre>
-                </div>
-
-                <details class="me-diagnostics">
-                    <summary>
-                        Raw evaluation status and diagnostics
-                    </summary>
-
-                    <pre
-                        id="raw"
-                        class="me-raw"
-                        aria-label="Raw evaluation status"
-                    ></pre>
-                </details>
-            </section>
-
-            <section class="panel">
-                <h2>Human adoption decision</h2>
-
-                <div class="me-decision">
-                    <select id="decision">
-                        <option value="hold">
-                            Hold
-                        </option>
-
-                        <option value="adopt">
-                            Approve for promotion
-                        </option>
-
-                        <option value="reject">
-                            Reject challenger
-                        </option>
-                    </select>
-
-                    <input
-                        id="decision-note"
-                        placeholder="Required rationale"
-                    >
-
-                    <button
-                        id="record-decision"
-                        type="button"
-                        disabled
-                    >
-                        Record decision
-                    </button>
-                </div>
-
-                <p class="me-warning">
-                    This records approval evidence only. It does not
-                    replace the frozen incumbent automatically.
-                </p>
-            </section>
-        </main>
-
-        <script
-            src="/static/model-evaluation/model-evaluation.js"
-            defer
-        ></script>
-
-        <script
-            src="/static/control-centre/suite-nav.js"
-            defer
-        ></script>
-    </body>
+  <script src="/static/model-evaluation/model-evaluation.js" defer></script>
+  <script src="/static/control-centre/suite-nav.js" defer></script>
+</body>
 </html>
