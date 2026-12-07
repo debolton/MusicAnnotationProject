@@ -95,6 +95,13 @@ a {
         rgba(0, 0, 0, 0.18);
 }
 
+
+/*
+   Header reduced from the previous 84px design.
+
+   The total visual height is approximately 72px plus the 4px gold divider.
+*/
+
 .site-header__inner {
     display: flex;
     align-items: center;
@@ -104,27 +111,70 @@ a {
 
     width: 100%;
     max-width: 1280px;
-    min-height: 84px;
+    min-height: 72px;
 
     gap: 20px;
 
     margin: 0 auto;
-    padding: 10px 22px;
+    padding: 7px 22px;
 }
+
+
+/* --------------------------------------------------------------------------
+   Brand / BandSync logo
+   -------------------------------------------------------------------------- */
+
+/*
+   The BandSync SVG contains dark artwork and therefore needs a light plate
+   against the navy application header.
+
+   Put the white background around the complete brand anchor rather than on
+   the image itself. This produces deliberate padding around the artwork and
+   avoids the wordmark visually merging into the header.
+*/
 
 .brand {
     display: flex;
     align-items: center;
 
-    gap: 13px;
+    flex: 0 1 auto;
 
-    color: var(--white);
+    gap: 12px;
+
+    max-width: 260px;
+
+    padding: 5px 11px;
+
+    border:
+        1px solid
+        rgba(16, 35, 63, 0.10);
+
+    border-radius: 3px;
+
+    background: var(--white);
+    color: var(--navy);
 
     text-decoration: none;
+
+    box-shadow:
+        0 1px 3px
+        rgba(0, 0, 0, 0.10);
 }
 
 .brand:hover {
-    color: var(--white);
+    border-color:
+        rgba(16, 35, 63, 0.16);
+
+    background: var(--white);
+    color: var(--navy);
+
+    box-shadow:
+        0 2px 6px
+        rgba(0, 0, 0, 0.16);
+}
+
+.brand:active {
+    transform: none;
 }
 
 .brand__mark {
@@ -134,20 +184,26 @@ a {
 .brand__copy {
     display: flex;
     align-items: center;
+
+    min-width: 0;
 }
 
 .bandsync-logo {
     display: block;
 
-    width: 240px;
-    max-height: 64px;
+    width: 215px;
+    max-width: 100%;
+    max-height: 48px;
     height: auto;
 
     object-fit: contain;
 }
 
+
+/* Legacy optional header badge */
+
 .header-badge {
-    padding: 7px 10px;
+    padding: 6px 9px;
 
     border:
         1px solid
@@ -157,9 +213,9 @@ a {
 
     color: #f2dfaa;
 
-    font-size: 0.72rem;
+    font-size: 0.68rem;
     font-weight: 800;
-    letter-spacing: 0.11em;
+    letter-spacing: 0.10em;
 }
 
 
@@ -168,7 +224,7 @@ a {
    ========================================================================== */
 
 /*
-   Legacy and restoration pages retain the original application dimensions.
+   Legacy and Restoration pages retain the original application dimensions.
 
    Dataset Releases, Model Trainer and Model Evaluation own their layout in
    their page-specific stylesheets.
@@ -192,7 +248,7 @@ main:not(.dr-page):not(.mt-page):not(.me-page) {
 
 /*
    Specialised Control Centre pages use .dr-hero, .mt-hero and .me-hero and
-   therefore do not inherit this legacy grid.
+   therefore do not inherit this legacy two-column grid.
 */
 
 .hero-panel:not(.dr-hero):not(.mt-hero):not(.me-hero) {
@@ -544,7 +600,7 @@ main:not(.dr-page):not(.mt-page):not(.me-page) {
    ========================================================================== */
 
 /*
-   Normal anchors are no longer globally styled as buttons.
+   Normal anchors are not globally styled as buttons.
 
    Anchor-based actions should use class="button".
 */
@@ -1819,7 +1875,7 @@ body.lightbox-open {
 
 /*
    Textareas no longer impose page-level horizontal margins globally.
-   Page-specific forms can now align them with inputs.
+   Page-specific forms can align them exactly with input controls.
 */
 
 textarea {
@@ -2166,19 +2222,27 @@ textarea:focus {
 @media (max-width: 520px) {
 
     .site-header__inner {
-        padding-right: 14px;
-        padding-left: 14px;
+        min-height: 64px;
+
+        padding-right: 12px;
+        padding-left: 12px;
+    }
+
+    .brand {
+        max-width: 205px;
+
+        padding: 4px 8px;
+    }
+
+    .brand__copy img,
+    .bandsync-logo {
+        width: 170px;
+        max-height: 42px;
     }
 
     main:not(.dr-page):not(.mt-page):not(.me-page) {
         padding-right: 14px;
         padding-left: 14px;
-    }
-
-    .brand__copy img,
-    .bandsync-logo {
-        width: 180px;
-        max-height: 52px;
     }
 
     .header-badge {
@@ -2278,7 +2342,7 @@ textarea:focus {
     }
 
     .confirmation-dialog__actions {
-        flex-direction: column-reverse;
+        flex-direction: olumn-reverse;
     }
 
     .confirmation-dialog__actions .button {
