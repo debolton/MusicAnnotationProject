@@ -965,7 +965,7 @@ def _run_validation(
 
             live_log.write(
                 "ULTRALYTICS VALIDATION "
-                "RETURNED SUCCESSFULLYCCESSFULLY\n"
+                "RETURNED SUCCESSFULLY\n"
             )
 
             live_log.write(
@@ -1166,7 +1166,9 @@ def _upload(
         token=settings.hf_token
     )
 
-    root = edir(evaluation_id)
+    root = edir(
+        evaluation_id
+    )
 
     destination = (
         f"{settings.evaluations_prefix}/"
@@ -1175,21 +1177,90 @@ def _upload(
 
     operations = []
 
-    for path in root.rglob("*"):
-        if (
-            path.is_file()
-            and path.name != "status.json"
-        ):
-            operations.append(
-                CommitOperationAdd(
-                    path_in_repo=(
-                        f"{destination}/"
-                        f"{path.relative_to(root)}"
-                    ),
-                    path_or_fileobj=str(path),
-                )
+    # Explicit evidence allow-list.
+    #
+    # Do not recursively upload the complete evaluation workspace.
+    # The workspace also contains downloaded datasets, the local
+    # challenger checkpoint, Hugging Face cache metadata and other
+    # temporary working files.
+
+    evidence_files = [
+        root / "evaluation.log",
+        root / "incumbent_eval.log",
+        root / "challenger_eval.log",
+    ]
+
+    # Curated Ultralytics validation artefacts.
+    ultralytics_files = (
+        "confusion_matrix.png",
+        "confusion_matrix_normalized.png",
+        "BoxF1_curve.png",
+        "BoxPR_curve.png",
+        "BoxP_curve.png",
+        "BoxR_curve.png",
+        "MaskF1_curve.png",
+        "MaskPR_curve.png",
+        "MaskP_curve.png",
+        "MaskR_curve.png",
+    )
+
+    for evaluation_name in (
+        "incumbent_eval",
+        "challenger_eval",
+    ):
+        evaluation_dir = (
+            root / evaluation_name
+        )
+
+        if not evaluation_dir.is_dir():
+            continue
+
+        for filename in ultralytics_files:
+            candidate = (
+                evaluation_dir
+                / filename
             )
 
+            if candidate.is_file():
+                evidence_files.append(
+                    candidate
+                )
+
+    # Add the selected evidence files only.
+    seen = set()
+
+    for path in evidence_files:
+        if not path.is_file():
+            continue
+
+        relative = path.relative_to(
+            root
+        ).as_posix()
+
+        if relative in seen:
+            continue
+
+        # Defensive check. This should never be reached because
+        # the upload list above is explicit.
+        if ".cache" in Path(relative).parts:
+            raise RuntimeError(
+                "Internal error: attempted to upload "
+                f"cache artefact: {relative}"
+            )
+
+        seen.add(relative)
+
+        operations.append(
+            CommitOperationAdd(
+                path_in_repo=(
+                    f"{destination}/"
+                    f"{relative}"
+                ),
+                path_or_fileobj=str(path),
+            )
+        )
+
+    # Add the structured evaluation report.
     report = json.dumps(
         status_value,
         indent=2,
@@ -1207,6 +1278,26 @@ def _upload(
         )
     )
 
+    # Record exactly what is about to be uploaded.
+    _append_commentary(
+        root,
+        (
+            f"Prepared {len(operations)} "
+            "evaluation evidence artefacts "
+            "for upload."
+        ),
+    )
+
+    for operation in operations:
+        _append_commentary(
+            root,
+            (
+                "Evidence artefact: "
+                f"{operation.path_in_repo}"
+            ),
+        )
+
+    # Commit the curated evidence package.
     commit = api.create_commit(
         repo_id=settings.model_repo,
         repo_type="model",
@@ -1217,8 +1308,16 @@ def _upload(
         ),
     )
 
-    return commit.oid
+    _append_commentary(
+        root,
+        (
+            "Evaluation evidence uploaded "
+            "successfully. "
+            f"Commit: {commit.oid}."
+        ),
+    )
 
+    return commit.oid
 
 # ============================================================================
 # Background worker
