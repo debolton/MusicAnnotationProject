@@ -340,7 +340,7 @@ def _run_validation(model, data_yaml, out_dir, imgsz, batch, dev):
 
         raise RuntimeError(
             f"Validation failed for {model}; see {log_path}\n"
-            f"--- validation log tail ---\n{tail}"
+            f"--- validation log tail ---\n{log_output.getvalue()}"
         ) from exc
 
     log_path.write_text(log_output.getvalue())
@@ -354,7 +354,7 @@ def _run_validation(model, data_yaml, out_dir, imgsz, batch, dev):
         raise RuntimeError(
             f"Validation completed without readable results at "
             f"{out_dir / 'results.csv'}; see {log_path}\n"
-            f"--- validation log tail ---\n{tail}"
+            f"--- validation log tail ---\n{log_output.getvalue()}"
         ) from exc
 
 
