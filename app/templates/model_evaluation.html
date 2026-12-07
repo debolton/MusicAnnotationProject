@@ -35,7 +35,15 @@
                     <label>Challenger<select id="challenger"></select></label>
                     <label>Evaluation release<select id="release"></select></label>
                     <label>Image size<input id="imgsz" type="number" value="640"></label>
-                    <label>Batch<input id="batch" type="number" value="16"></label>
+                    <label>Batch
+                        <select id="batch">
+                            <option value="-1">Auto</option>
+                            <option selected value="16">16</option>
+                            <option value="32">32</option>
+                            <option value="64">64</option>
+                            <option value="128">128</option>
+                        </select>
+                    </label>
                     <label>Device
                         <select id="device">
                             <option value="auto">Auto</option>

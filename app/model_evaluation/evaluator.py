@@ -83,7 +83,7 @@ def _run_validation(model, data_yaml, out_dir, imgsz, batch, dev):
                 project=str(out_dir.parent),
                 name=out_dir.name,
                 exist_ok=False,
-                plots=True,
+                plots=False,
                 save_json=True,
                 verbose=True,
             )
