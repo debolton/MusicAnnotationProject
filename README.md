@@ -1,5 +1,5 @@
 ---
-title: Music Annotation HF-06.1 (ALPHA version)
+title: Music Annotation HF-06.1 (BETA version)
 emoji: 🎼
 colorFrom: blue
 colorTo: green
@@ -8,7 +8,7 @@ app_port: 7860
 license: mit
 ---
 
-# Music Annotation Removal Tool - HF-06.1 Alpha
+# Music Annotation Removal Tool - HF-06.1 Beta
 
 Bug fixes. 
 Preparing to deploy to BETA
