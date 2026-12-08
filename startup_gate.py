@@ -8,7 +8,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parent
 
-APP_VERSION = "6.0.0"
+APP_VERSION = "6.1.0"
 HF_VERSION = f"HF-0{APP_VERSION}"
 
 STARTUP_EVIDENCE = ROOT / "startup_evidence"

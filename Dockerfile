@@ -19,13 +19,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 RUN python -m pip uninstall -y \
     opencv-python \
-    opencv-python-headless \
-    opencv-contrib-python \
-    opencv-contrib-python-headless \
     || true
 
-RUN python -m pip install --no-cache-dir \
-    "opencv-python-headless==4.14.0.94"
+
 
 COPY . .
 
