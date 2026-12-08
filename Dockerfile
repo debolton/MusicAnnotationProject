@@ -25,7 +25,7 @@ RUN python -m pip uninstall -y \
     || true
 
 RUN python -m pip install --no-cache-dir \
-    "opency-python-headless==4.14.0.94"
+    "opencv-python-headless==4.14.0.94"
 
 
 COPY . .
