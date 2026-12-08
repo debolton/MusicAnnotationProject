@@ -505,6 +505,7 @@ def prepare_batch(batch_id: str, request: Prepare):
 
 @router.post('/batches/{batch_id}/publish')
 def publish_batch(batch_id: str, request: Publish):
+    
     with GUARD:
         m, etag = load_manifest(batch_id)
         if m['state'] != 'PREPARED' or request.lock_id != m['lock_id']:
