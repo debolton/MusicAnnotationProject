@@ -4,6 +4,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 import cv2
+
+print(
+    "CV2 IMPORT:",
+    getattr(cv2, "__file__", None),
+    getattr(cv2, "__version__", None),
+    list(getattr(cv2, "__path__", [])),
+    hasattr(cv2, "imdecode"),
+    flush=True
+)
+
 import numpy as np
 from botocore.exceptions import ClientError
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
@@ -58,7 +68,6 @@ def safe_key(value: str) -> str:
 
 
 def grayscale(data: bytes) -> np.ndarray:
-    print(cv2.__file__)
     a = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE)
     if a is None or a.ndim != 2 or a.size > MAX_PIXELS or min(a.shape) < 100:
         raise HTTPException(422, 'Unreadable, oversized or undersized image')
