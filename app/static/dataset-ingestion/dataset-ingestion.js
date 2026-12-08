@@ -124,7 +124,18 @@ $('lock').onclick = async () => {
     activeLock = await post('lock', { sample_ids: selected() });
     $('lock-id').textContent = activeLock.lock_id; show(activeLock);
     setStatus('Source lock created. Preflight will use only this snapshot.', 'success'); updateSelection();
-  } catch (error) { activeLock = null; setStatus('Lock creation failed.', 'error'); updateSelection(); }
+  } catch (error) {
+      activeLock = null;
+
+      $('lock-id').textContent = 'Not locked';
+
+      setStatus(
+          `Source lock failed: ${error.message}`,
+          'error'
+      );
+
+      updateSelection();
+  }
 };
 $('preflight').onclick = async () => {
   try {
