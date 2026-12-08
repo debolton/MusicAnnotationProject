@@ -122,7 +122,7 @@ $('lock').onclick = async () => {
   try {
     setStatus('Creating an immutable lock for the selected source pages…', 'working');
     activeLock = await post('lock', { sample_ids: selected() });
-    $('lock-id').textContent = activeLock.lock_id; show(activeLock);
+    $('lock-id').textContent = activeLock.lock_id; 
     setStatus('Source lock created. Preflight will use only this snapshot.', 'success'); updateSelection();
   } catch (error) {
       activeLock = null;
