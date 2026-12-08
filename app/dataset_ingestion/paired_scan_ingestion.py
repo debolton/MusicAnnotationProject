@@ -1,36 +1,46 @@
+"""S3-native paired scan ingestion with versioned Notebook-01-style candidate masks.
+
+Candidate settings are provisional until the original project_config.json auto_mask
+values are supplied. Never treats generated masks as authoritative.
+"""
 from __future__ import annotations
-import hashlib, io, json, re, threading
+import hashlib
+import json
+import os
+import re
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Annotated
 from uuid import uuid4
+
 import cv2
-
-print(
-    "CV2 IMPORT:",
-    getattr(cv2, "__file__", None),
-    getattr(cv2, "__version__", None),
-    list(getattr(cv2, "__path__", [])),
-    hasattr(cv2, "imdecode"),
-    flush=True
-)
-
 import numpy as np
 from botocore.exceptions import ClientError
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from typing import Annotated
 from . import storage as store
 
 router = APIRouter(prefix='/api/paired-scan-ingestion', tags=['paired-scan-ingestion'])
+GUARD = threading.RLock()
+MAX_FILE = 35 * 1024 * 1024
+MAX_PAGES = 100
+MAX_PIXELS = 28_000_000
+ALLOWED = {'.png', '.jpg', '.jpeg', '.tif', '.tiff', '.bmp'}
+PREFIX = 'paired_scan_evidence/v1'
+REG = {'max_feature_dimension': 1800, 'sift_features': 6000, 'ratio_test': 0.75,
+       'ransac_threshold': 3.0, 'minimum_matches': 20, 'minimum_inliers': 18,
+       'minimum_inlier_percentage': 55.0}
+# Provisional settings. Override with the three original Notebook 01 config values.
+AM = {'background_blur_sigma': float(os.getenv('PAIR_SCAN_MASK_BLUR_SIGMA', '35')),
+      'threshold': int(os.getenv('PAIR_SCAN_MASK_THRESHOLD', '20')),
+      'minimum_component_area': int(os.getenv('PAIR_SCAN_MASK_MIN_AREA', '8'))}
+MASK_VERSION = 'notebook01-local-ink-v1-provisional'
+if not (AM['background_blur_sigma'] > 0 and 1 <= AM['threshold'] <= 255 and
+        1 <= AM['minimum_component_area'] <= 100000):
+    raise RuntimeError('Invalid paired-scan candidate mask settings')
 
-GUARD=threading.RLock()
-MAX_FILE=35*1024*1024
-MAX_PAGES=100
-MAX_PIXELS=28_000_000
-ALLOWED={'.png','.jpg','.jpeg','.tif','.tiff','.bmp'}
-REG={'max_feature_dimension':1800,'sift_features':6000,'ratio_test':0.75,'ransac_threshold':3.0,'minimum_matches':20,'minimum_inliers':18,'minimum_inlier_percentage':55.0}
-PREFIX='paired_scan_evidence/v1'
 
 def utc():
     return datetime.now(timezone.utc).isoformat()
@@ -51,14 +61,11 @@ def ident(value: str) -> str:
 
 
 def filename_stem(name: str) -> str:
-    """Exact filename-stem matching; never infer page identity from ordering."""
     name = Path(name.replace('\\', '/')).name
     if Path(name).suffix.lower() not in ALLOWED:
         raise HTTPException(400, f'Unsupported image type: {name}')
     stem = Path(name).stem.strip()
-    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_. -]{0,100}', stem) or stem in ('.', '..'):
-        raise HTTPException(400, f'Unsafe filename stem: {stem}')
-    return stem
+    return safe_key(stem)
 
 
 def safe_key(value: str) -> str:
@@ -68,6 +75,8 @@ def safe_key(value: str) -> str:
 
 
 def grayscale(data: bytes) -> np.ndarray:
+    if not data:
+        raise HTTPException(422, 'Empty image')
     a = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE)
     if a is None or a.ndim != 2 or a.size > MAX_PIXELS or min(a.shape) < 100:
         raise HTTPException(422, 'Unreadable, oversized or undersized image')
@@ -107,18 +116,34 @@ def aligned_pair(clean: np.ndarray, returned: np.ndarray):
     percentage = 100.0 * n / len(good)
     aligned = cv2.warpPerspective(returned, H, (clean.shape[1], clean.shape[0]),
                                   flags=cv2.INTER_CUBIC, borderValue=255)
-    # A separate human check is mandatory even when these heuristics pass.
     passed = n >= REG['minimum_inliers'] and percentage >= REG['minimum_inlier_percentage']
     return aligned, H, {'matches': len(good), 'inliers': n,
-                         'inlier_percentage': round(percentage, 2),
-                         'automatic_gate': 'PASS' if passed else 'REVIEW',
-                         'registration_settings': REG}
+                        'inlier_percentage': round(percentage, 2),
+                        'automatic_gate': 'PASS' if passed else 'REVIEW',
+                        'registration_settings': REG}
 
 
 def candidate_mask(clean: np.ndarray, aligned: np.ndarray):
-    # Candidate only: never treated as authoritative without human review.
-    diff = cv2.absdiff(clean, aligned)
-    return np.where((diff > 35) & (aligned < 210), 255, 0).astype(np.uint8)
+    """Notebook 01 local-ink comparison, preserving uint8 saturated subtraction.
+
+    Returns (strength, candidate), never an authoritative annotation mask.
+    """
+    if clean.shape != aligned.shape:
+        raise ValueError('Candidate inputs must have identical dimensions')
+    cb = cv2.GaussianBlur(clean, (0, 0), AM['background_blur_sigma'])
+    ab = cv2.GaussianBlur(aligned, (0, 0), AM['background_blur_sigma'])
+    strength = cv2.subtract(cv2.subtract(ab, aligned), cv2.subtract(cb, clean))
+    strength = cv2.GaussianBlur(strength, (3, 3), 0)
+    _, mask = cv2.threshold(strength, AM['threshold'], 255, cv2.THRESH_BINARY)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE,
+                            cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
+    cleaned = np.zeros_like(mask)
+    for i in range(1, n):
+        if stats[i, cv2.CC_STAT_AREA] >= AM['minimum_component_area']:
+            cleaned[labels == i] = 255
+    return strength, cleaned
 
 
 def review_preview(clean: np.ndarray, aligned: np.ndarray, mask: np.ndarray):
@@ -140,272 +165,399 @@ class Publish(BaseModel):
     lock_id: str
 
 
-
 def object_path(batch_id, relative):
     return f'{PREFIX}/batches/{ident(batch_id)}/{relative}'
+
+
+def page_path(batch_id, page, filename):
+    return object_path(batch_id, f'pages/{safe_key(page)}/{filename}')
+
 
 def read_obj(path):
     try:
         return store.get_bytes(path)
     except ClientError as exc:
-        if exc.response.get('Error',{}).get('Code') in ('NoSuchKey','404','NotFound'):
-            raise HTTPException(404,'Object not found') from exc
-        raise HTTPException(503,'Object storage read failed') from exc
+        if exc.response.get('Error', {}).get('Code') in ('NoSuchKey', '404', 'NotFound'):
+            raise HTTPException(404, 'Object not found') from exc
+        raise HTTPException(503, 'Object storage read failed') from exc
+
 
 def write_obj(path, data, *, if_none=False, etag=None):
-    args={'Bucket':store.settings.bucket,'Key':store.key(path),'Body':data,
-          'Metadata':{'sha256':digest(data)}}
-    if if_none: args['IfNoneMatch']='*'
-    if etag is not None: args['IfMatch']=etag
+    args = {'Bucket': store.settings.bucket, 'Key': store.key(path), 'Body': data,
+            'Metadata': {'sha256': digest(data)}}
+    if if_none:
+        args['IfNoneMatch'] = '*'
+    if etag is not None:
+        args['IfMatch'] = etag
     try:
         return store.client().put_object(**args)
     except ClientError as exc:
-        if exc.response.get('ResponseMetadata',{}).get('HTTPStatusCode')==412:
-            raise HTTPException(409,'Concurrent update or existing immutable object') from exc
-        raise HTTPException(503,'Object storage write failed') from exc
+        if exc.response.get('ResponseMetadata', {}).get('HTTPStatusCode') == 412:
+            raise HTTPException(409, 'Concurrent update or existing immutable object') from exc
+        raise HTTPException(503, 'Object storage write failed') from exc
 
-def write_verified(path,data,**kwargs):
-    write_obj(path,data,**kwargs)
-    if digest(read_obj(path))!=digest(data):
-        raise HTTPException(503,'S3 verification failed')
+
+def write_verified(path, data, **kwargs):
+    write_obj(path, data, **kwargs)
+    if digest(read_obj(path)) != digest(data):
+        raise HTTPException(503, 'S3 verification failed')
+
 
 def load_manifest(batch_id):
-    path=object_path(batch_id,'manifest.json')
+    path = object_path(batch_id, 'manifest.json')
     try:
-        response=store.client().get_object(Bucket=store.settings.bucket,Key=store.key(path))
-        return json.loads(response['Body'].read()),response['ETag']
+        response = store.client().get_object(Bucket=store.settings.bucket, Key=store.key(path))
+        return json.loads(response['Body'].read()), response['ETag']
     except ClientError as exc:
-        if exc.response.get('Error',{}).get('Code') in ('NoSuchKey','404','NotFound'):
-            raise HTTPException(404,'Batch not found') from exc
-        raise HTTPException(503,'Manifest read failed') from exc
+        if exc.response.get('Error', {}).get('Code') in ('NoSuchKey', '404', 'NotFound'):
+            raise HTTPException(404, 'Batch not found') from exc
+        raise HTTPException(503, 'Manifest read failed') from exc
 
-def save_manifest(batch_id,record,etag):
-    write_verified(object_path(batch_id,'manifest.json'),canonical(record),etag=etag)
 
-def page_record(m,page):
-    result=m['pages'].get(safe_key(page))
-    if result is None: raise HTTPException(404,'Page not found')
-    return result
+def save_manifest(batch_id, record, etag):
+    write_verified(object_path(batch_id, 'manifest.json'), canonical(record), etag=etag)
 
-def page_path(batch_id,page,filename):
-    return object_path(batch_id,f'pages/{safe_key(page)}/{filename}')
+
+def page_record(m, page):
+    record = m['pages'].get(safe_key(page))
+    if record is None:
+        raise HTTPException(404, 'Page not found')
+    return record
+
+
+def candidate_outputs(batch_id, page, clean, aligned, record):
+    """Write versioned candidates; do not touch authoritative mask or approvals."""
+    strength, mask = candidate_mask(clean, aligned)
+    settings = {'algorithm': MASK_VERSION, 'settings': AM,
+                'clean_sha256': digest(png(clean)), 'aligned_sha256': digest(png(aligned))}
+    version = digest(canonical(settings))[:16]
+    base = f'candidate_versions/{version}'
+    objects = {'candidate_mask.png': png(mask), 'strength.png': png(strength),
+               'overlay.png': png(review_preview(clean, aligned, mask)),
+               'candidate_diagnostics.json': canonical({**settings,
+                   'candidate_pixels': int(np.count_nonzero(mask)),
+                   'strength_nonzero_pixels': int(np.count_nonzero(strength)),
+                   'created_utc': utc()})}
+    # Preserve original candidate files for an existing batch. New versions are immutable.
+    for filename, data in objects.items():
+        path = page_path(batch_id, page, f'{base}/{filename}')
+        try:
+            old = read_obj(path)
+        except HTTPException as exc:
+            if exc.status_code != 404:
+                raise
+            write_verified(path, data, if_none=True)
+        else:
+            if filename != 'candidate_diagnostics.json' and old != data:
+                raise HTTPException(409, 'Candidate version hash conflict')
+    record['candidate_version'] = version
+    record['candidate_algorithm'] = MASK_VERSION
+    record['candidate_settings'] = dict(AM)
+    return version
+
 
 @router.post('/batches')
-async def create_batch(name:Annotated[str,Form()],source_group:Annotated[str,Form()],
-                       clean:Annotated[list[UploadFile],File()],returned:Annotated[list[UploadFile],File()],
-                       edition:Annotated[str,Form()]=''):
-    if not (1<=len(name.strip())<=120 and 1<=len(source_group.strip())<=120):
-        raise HTTPException(422,'Batch name and source group required')
-    if not clean or not returned or len(clean)>MAX_PAGES or len(returned)>MAX_PAGES:
-        raise HTTPException(422,'Each set must contain 1 to 100 scans')
-    sets={}
-    for role,uploads in (('clean',clean),('returned',returned)):
-        records={}
+async def create_batch(name: Annotated[str, Form()], source_group: Annotated[str, Form()],
+                       clean: Annotated[list[UploadFile], File()],
+                       returned: Annotated[list[UploadFile], File()],
+                       edition: Annotated[str, Form()] = ''):
+    if not (1 <= len(name.strip()) <= 120 and 1 <= len(source_group.strip()) <= 120):
+        raise HTTPException(422, 'Batch name and source group required')
+    if not clean or not returned or len(clean) > MAX_PAGES or len(returned) > MAX_PAGES:
+        raise HTTPException(422, 'Each set must contain 1 to 100 scans')
+    sets = {}
+    for role, uploads in (('clean', clean), ('returned', returned)):
+        records = {}
         for upload in uploads:
-            stem=filename_stem(upload.filename or '')
-            if stem in records: raise HTTPException(422,f'Duplicate {role} page stem: {stem}')
-            data=await upload.read(MAX_FILE+1)
-            if len(data)>MAX_FILE: raise HTTPException(413,'File exceeds 35 MB')
+            stem = filename_stem(upload.filename or '')
+            if stem in records:
+                raise HTTPException(422, f'Duplicate {role} page stem: {stem}')
+            data = await upload.read(MAX_FILE + 1)
+            if len(data) > MAX_FILE:
+                raise HTTPException(413, 'File exceeds 35 MB')
             grayscale(data)
-            records[stem]=(upload.filename,data)
-        sets[role]=records
-    if set(sets['clean'])!=set(sets['returned']):
-        raise HTTPException(422,{'message':'Filename stems must match exactly',
-          'unmatched_clean':sorted(set(sets['returned'])-set(sets['clean'])),
-          'unmatched_returned':sorted(set(sets['clean'])-set(sets['returned']))})
-    batch_id=uuid4().hex
-    pages={}
+            records[stem] = (upload.filename, data)
+        sets[role] = records
+    if set(sets['clean']) != set(sets['returned']):
+        raise HTTPException(422, {'message': 'Filename stems must match exactly',
+            'unmatched_clean': sorted(set(sets['returned']) - set(sets['clean'])),
+            'unmatched_returned': sorted(set(sets['clean']) - set(sets['returned']))})
+    batch_id = uuid4().hex
+    pages = {}
     for stem in sorted(sets['clean']):
-        record={'status':'UPLOADED','review':None,'registration':None,'files':{},'pair_id':None}
-        for role in ('clean','returned'):
-            filename,data=sets[role][stem]
-            path=page_path(batch_id,stem,f'{role}_original.bin')
-            write_verified(path,data,if_none=True)
-            record['files'][role]={'name':filename,'sha256':digest(data),'bytes':len(data),
-                                   'path':f'pages/{stem}/{role}_original.bin'}
-        pages[stem]=record
-    m={'batch_id':batch_id,'name':name.strip(),'source_group':source_group.strip(),
-       'edition':edition.strip()[:200],'created_utc':utc(),'state':'DRAFT','pages':pages,'lock_id':None,
-       'storage_schema':'paired-scans-s3-v1','training_eligibility':'NOT_REVIEWED'}
-    # Manifest last: orphaned objects from interrupted uploads are not visible as batches.
-    write_verified(object_path(batch_id,'manifest.json'),canonical(m),if_none=True)
-    return {'batch_id':batch_id,'pages':len(pages),'state':'DRAFT'}
+        record = {'status': 'UPLOADED', 'review': None, 'registration': None,
+                  'files': {}, 'pair_id': None}
+        for role in ('clean', 'returned'):
+            filename, data = sets[role][stem]
+            path = page_path(batch_id, stem, f'{role}_original.bin')
+            write_verified(path, data, if_none=True)
+            record['files'][role] = {'name': filename, 'sha256': digest(data),
+                                    'bytes': len(data),
+                                    'path': f'pages/{stem}/{role}_original.bin'}
+        pages[stem] = record
+    m = {'batch_id': batch_id, 'name': name.strip(), 'source_group': source_group.strip(),
+         'edition': edition.strip()[:200], 'created_utc': utc(), 'state': 'DRAFT',
+         'pages': pages, 'lock_id': None, 'storage_schema': 'paired-scans-s3-v1',
+         'training_eligibility': 'NOT_REVIEWED'}
+    write_verified(object_path(batch_id, 'manifest.json'), canonical(m), if_none=True)
+    return {'batch_id': batch_id, 'pages': len(pages), 'state': 'DRAFT'}
+
 
 @router.get('/batches')
 def list_batches():
-    results=[]
-    try: paths=store.list_keys(f'{PREFIX}/batches')
-    except Exception as exc: raise HTTPException(503,'Unable to list S3 batches') from exc
+    try:
+        paths = store.list_keys(f'{PREFIX}/batches')
+    except Exception as exc:
+        raise HTTPException(503, 'Unable to list S3 batches') from exc
+    results = []
     for path in paths:
-        if not re.fullmatch(re.escape(PREFIX)+r'/batches/[a-f0-9]{32}/manifest\.json',path):continue
+        if not re.fullmatch(re.escape(PREFIX) + r'/batches/[a-f0-9]{32}/manifest\.json', path):
+            continue
         try:
-            m=json.loads(read_obj(path))
-            results.append({k:m[k] for k in ('batch_id','name','source_group','state','created_utc')} |
-                           {'pages':len(m['pages'])})
-        except (ValueError,KeyError):continue
-    return {'batches':sorted(results,key=lambda x:x['created_utc'],reverse=True)}
+            m = json.loads(read_obj(path))
+            results.append({k: m[k] for k in ('batch_id', 'name', 'source_group',
+                                               'state', 'created_utc')} | {'pages': len(m['pages'])})
+        except (ValueError, KeyError):
+            continue
+    return {'batches': sorted(results, key=lambda x: x['created_utc'], reverse=True)}
+
 
 @router.get('/batches/{batch_id}')
-def get_batch(batch_id:str):
-    m,_=load_manifest(batch_id)
-    return {k:m[k] for k in ('batch_id','name','source_group','edition','state','lock_id')} | {
-      'pages':[{'page':p,**{k:r[k] for k in ('status','registration','review','pair_id')}}
-               for p,r in sorted(m['pages'].items())]}
+def get_batch(batch_id: str):
+    m, _ = load_manifest(batch_id)
+    return {k: m[k] for k in ('batch_id', 'name', 'source_group', 'edition', 'state', 'lock_id')} | {
+        'pages': [{'page': p, **{k: r[k] for k in ('status', 'registration', 'review', 'pair_id')},
+                   'candidate_version': r.get('candidate_version')}
+                  for p, r in sorted(m['pages'].items())]}
+
 
 @router.post('/batches/{batch_id}/align')
-def align_batch(batch_id:str):
+def align_batch(batch_id: str):
     with GUARD:
-        m,etag=load_manifest(batch_id)
-        if m['state']!='DRAFT':raise HTTPException(409,'Only draft batches may be aligned')
-        for stem,r in m['pages'].items():
-            if r['status']!='UPLOADED':continue
+        m, etag = load_manifest(batch_id)
+        if m['state'] != 'DRAFT':
+            raise HTTPException(409, 'Only draft batches may be aligned')
+        for stem, r in m['pages'].items():
+            if r['status'] not in ('UPLOADED', 'REGISTRATION_FAILED'):
+                continue
             try:
-                clean=grayscale(read_obj(page_path(batch_id,stem,'clean_original.bin')))
-                returned=grayscale(read_obj(page_path(batch_id,stem,'returned_original.bin')))
-                aligned,H,diagnostics=aligned_pair(clean,returned)
-                candidate=candidate_mask(clean,aligned)
-                objects={'clean.png':png(clean),'returned_aligned.png':png(aligned),
-                         'candidate_mask.png':png(candidate),
-                         'overlay.png':png(review_preview(clean,aligned,candidate)),
-                         'homography.json':canonical(H.tolist())}
-                for filename,data in objects.items():
-                    write_verified(page_path(batch_id,stem,filename),data)
-                r['registration']=diagnostics
-                r['status']='NEEDS_REVIEW' if diagnostics['automatic_gate']=='PASS' else 'REGISTRATION_REVIEW'
-            except (ValueError,HTTPException,cv2.error) as exc:
-                # Storage failure is not a registration failure; leave the batch retryable.
-                if isinstance(exc,HTTPException) and exc.status_code>=500:raise
-                r['status']='REGISTRATION_FAILED'
-                r['registration']={'automatic_gate':'FAIL','error':str(exc)}
-            save_manifest(batch_id,m,etag)
-            m,etag=load_manifest(batch_id)
+                clean = grayscale(read_obj(page_path(batch_id, stem, 'clean_original.bin')))
+                returned = grayscale(read_obj(page_path(batch_id, stem, 'returned_original.bin')))
+                aligned, H, diagnostics = aligned_pair(clean, returned)
+                objects = {'clean.png': png(clean), 'returned_aligned.png': png(aligned),
+                           'homography.json': canonical(H.tolist())}
+                for filename, data in objects.items():
+                    write_verified(page_path(batch_id, stem, filename), data)
+                candidate_outputs(batch_id, stem, clean, aligned, r)
+                r['registration'] = diagnostics
+                r['status'] = ('NEEDS_REVIEW' if diagnostics['automatic_gate'] == 'PASS'
+                               else 'REGISTRATION_REVIEW')
+            except (ValueError, HTTPException, cv2.error) as exc:
+                if isinstance(exc, HTTPException) and exc.status_code >= 500:
+                    raise
+                r['status'] = 'REGISTRATION_FAILED'
+                r['registration'] = {'automatic_gate': 'FAIL', 'error': str(exc)}
+            save_manifest(batch_id, m, etag)
+            m, etag = load_manifest(batch_id)
     return get_batch(batch_id)
 
+
+@router.post('/batches/{batch_id}/candidate/rebuild')
+def rebuild_candidates(batch_id: str):
+    """Recompute candidates on existing aligned pages without SIFT or new uploads.
+
+    Does not modify authoritative masks, review decisions, page status or releases.
+    PREPARED/PUBLISHED batches cannot be altered.
+    """
+    with GUARD:
+        m, etag = load_manifest(batch_id)
+        if m['state'] != 'DRAFT':
+            raise HTTPException(409, 'Only draft batches can regenerate candidates')
+        changed = []
+        for page, r in m['pages'].items():
+            if r['status'] not in ('NEEDS_REVIEW', 'REGISTRATION_REVIEW', 'REVIEWED'):
+                continue
+            clean = grayscale(read_obj(page_path(batch_id, page, 'clean.png')))
+            aligned = grayscale(read_obj(page_path(batch_id, page, 'returned_aligned.png')))
+            version = candidate_outputs(batch_id, page, clean, aligned, r)
+            save_manifest(batch_id, m, etag)
+            m, etag = load_manifest(batch_id)
+            changed.append({'page': page, 'candidate_version': version})
+    return {'batch_id': batch_id, 'regenerated': changed,
+            'review_decisions_unchanged': True, 'algorithm': MASK_VERSION, 'settings': AM}
+
+
 @router.get('/batches/{batch_id}/pages/{page}/image/{kind}')
-def image(batch_id:str,page:str,kind:str):
-    m,_=load_manifest(batch_id);page_record(m,page)
-    mapping={'clean':'clean.png','returned':'returned_aligned.png','candidate':'candidate_mask.png',
-             'overlay':'overlay.png','reviewed':'authoritative_mask.png'}
-    if kind not in mapping:raise HTTPException(404,'Unknown image kind')
-    return Response(read_obj(page_path(batch_id,page,mapping[kind])),media_type='image/png',
-                    headers={'Cache-Control':'no-store'})
+def image(batch_id: str, page: str, kind: str):
+    m, _ = load_manifest(batch_id)
+    r = page_record(m, page)
+    mapping = {'clean': 'clean.png', 'returned': 'returned_aligned.png',
+               'reviewed': 'authoritative_mask.png'}
+    candidates = {'candidate': 'candidate_mask.png', 'overlay': 'overlay.png',
+                  'strength': 'strength.png'}
+    if kind in candidates:
+        version = r.get('candidate_version')
+        filename = (f'candidate_versions/{version}/{candidates[kind]}' if version
+                    else candidates[kind])
+    elif kind in mapping:
+        filename = mapping[kind]
+    else:
+        raise HTTPException(404, 'Unknown image kind')
+    return Response(read_obj(page_path(batch_id, page, filename)), media_type='image/png',
+                    headers={'Cache-Control': 'no-store'})
+
 
 @router.put('/batches/{batch_id}/pages/{page}/mask')
-async def upload_mask(batch_id:str,page:str,mask:UploadFile=File(...)):
+async def upload_mask(batch_id: str, page: str, mask: UploadFile = File(...)):
     with GUARD:
-        m,etag=load_manifest(batch_id);r=page_record(m,page)
-        if m['state']!='DRAFT':raise HTTPException(409,'Batch already prepared')
-        if r['status'] not in ('NEEDS_REVIEW','REGISTRATION_REVIEW','REVIEWED'):
-            raise HTTPException(409,'Align page first')
-        data=await mask.read(MAX_FILE+1)
-        if len(data)>MAX_FILE:raise HTTPException(413,'Mask exceeds size limit')
-        raw=grayscale(data);clean=grayscale(read_obj(page_path(batch_id,page,'clean.png')))
-        if raw.shape!=clean.shape:raise HTTPException(422,'Mask dimensions do not match')
-        binary=np.where(raw>127,255,0).astype(np.uint8)
-        encoded=png(binary)
-        write_verified(page_path(batch_id,page,'authoritative_mask.png'),encoded)
-        r['review']=None
-        r['status']='NEEDS_REVIEW' if r['registration']['automatic_gate']=='PASS' else 'REGISTRATION_REVIEW'
-        save_manifest(batch_id,m,etag)
-        return {'page':page,'mask_sha256':digest(encoded),'status':r['status']}
+        m, etag = load_manifest(batch_id)
+        r = page_record(m, page)
+        if m['state'] != 'DRAFT':
+            raise HTTPException(409, 'Batch already prepared')
+        if r['status'] not in ('NEEDS_REVIEW', 'REGISTRATION_REVIEW', 'REVIEWED'):
+            raise HTTPException(409, 'Align page first')
+        data = await mask.read(MAX_FILE + 1)
+        if len(data) > MAX_FILE:
+            raise HTTPException(413, 'Mask exceeds size limit')
+        raw = grayscale(data)
+        clean = grayscale(read_obj(page_path(batch_id, page, 'clean.png')))
+        if raw.shape != clean.shape:
+            raise HTTPException(422, 'Mask dimensions do not match')
+        binary = np.where(raw > 127, 255, 0).astype(np.uint8)
+        encoded = png(binary)
+        write_verified(page_path(batch_id, page, 'authoritative_mask.png'), encoded)
+        r['review'] = None
+        r['status'] = ('NEEDS_REVIEW' if r['registration']['automatic_gate'] == 'PASS'
+                       else 'REGISTRATION_REVIEW')
+        save_manifest(batch_id, m, etag)
+        return {'page': page, 'mask_sha256': digest(encoded), 'status': r['status']}
+
 
 @router.post('/batches/{batch_id}/pages/{page}/review')
-def review_page(batch_id:str,page:str,decision:Review):
+def review_page(batch_id: str, page: str, decision: Review):
     with GUARD:
-        m,etag=load_manifest(batch_id);r=page_record(m,page)
-        if m['state']!='DRAFT':raise HTTPException(409,'Batch already prepared')
-        if r['status'] not in ('NEEDS_REVIEW','REGISTRATION_REVIEW','REVIEWED'):
-            raise HTTPException(409,'Align page first')
-        if decision.approved and r['registration']['automatic_gate']!='PASS':
-            raise HTTPException(409,'Registration gate failed')
-        mask_hash=None
+        m, etag = load_manifest(batch_id)
+        r = page_record(m, page)
+        if m['state'] != 'DRAFT':
+            raise HTTPException(409, 'Batch already prepared')
+        if r['status'] not in ('NEEDS_REVIEW', 'REGISTRATION_REVIEW', 'REVIEWED'):
+            raise HTTPException(409, 'Align page first')
+        if decision.approved and r['registration']['automatic_gate'] != 'PASS':
+            raise HTTPException(409, 'Registration gate failed')
+        mask_hash = None
         if decision.approved:
-            mask_hash=digest(read_obj(page_path(batch_id,page,'authoritative_mask.png')))
-        r['review']={'approved':decision.approved,'notes':decision.notes,'reviewed_utc':utc(),
-                     'mask_sha256':mask_hash}
-        r['status']='REVIEWED' if decision.approved else 'NEEDS_REVIEW'
-        save_manifest(batch_id,m,etag)
-        return {'page':page,'status':r['status']}
+            try:
+                mask_hash = digest(read_obj(page_path(batch_id, page, 'authoritative_mask.png')))
+            except HTTPException as exc:
+                if exc.status_code == 404:
+                    raise HTTPException(409, 'Upload reviewed authoritative mask first') from exc
+                raise
+        r['review'] = {'approved': decision.approved, 'notes': decision.notes,
+                       'reviewed_utc': utc(), 'mask_sha256': mask_hash}
+        r['status'] = 'REVIEWED' if decision.approved else 'NEEDS_REVIEW'
+        save_manifest(batch_id, m, etag)
+        return {'page': page, 'status': r['status']}
 
-def lock_payload(batch_id,m):
-    entries=[]
-    for page,r in sorted(m['pages'].items()):
-        if r['status']!='REVIEWED' or not r['review'] or not r['review']['approved']:
-            raise HTTPException(409,f'Page {page} not approved')
-        files={}
-        for filename in ('clean_original.bin','returned_original.bin','clean.png',
-                         'returned_aligned.png','authoritative_mask.png','homography.json'):
-            files[filename]=digest(read_obj(page_path(batch_id,page,filename)))
-        if files['authoritative_mask.png']!=r['review']['mask_sha256']:
-            raise HTTPException(409,f'Mask changed after review: {page}')
-        entries.append({'page':page,'files':files,'registration':r['registration'],'review':r['review']})
-    return {'schema':'paired-scans-v1','batch_id':batch_id,'source_group':m['source_group'],
-            'edition':m['edition'],'pages':entries,'registration_settings':REG}
+
+def lock_payload(batch_id, m):
+    entries = []
+    for page, r in sorted(m['pages'].items()):
+        if r['status'] != 'REVIEWED' or not r['review'] or not r['review']['approved']:
+            raise HTTPException(409, f'Page {page} not approved')
+        files = {}
+        for filename in ('clean_original.bin', 'returned_original.bin', 'clean.png',
+                         'returned_aligned.png', 'authoritative_mask.png', 'homography.json'):
+            files[filename] = digest(read_obj(page_path(batch_id, page, filename)))
+        if files['authoritative_mask.png'] != r['review']['mask_sha256']:
+            raise HTTPException(409, f'Mask changed after review: {page}')
+        entries.append({'page': page, 'files': files, 'registration': r['registration'],
+                        'review': r['review']})
+    return {'schema': 'paired-scans-v1', 'batch_id': batch_id,
+            'source_group': m['source_group'], 'edition': m['edition'],
+            'pages': entries, 'registration_settings': REG}
+
 
 @router.post('/batches/{batch_id}/prepare')
-def prepare_batch(batch_id:str,request:Prepare):
+def prepare_batch(batch_id: str, request: Prepare):
     with GUARD:
-        m,etag=load_manifest(batch_id)
-        if m['state'] not in ('DRAFT','PREPARED'):raise HTTPException(409,'Invalid state')
-        if len(request.expected_pages)!=len(set(request.expected_pages)) or set(request.expected_pages)!=set(m['pages']):
-            raise HTTPException(409,'Page roster mismatch')
-        payload=lock_payload(batch_id,m)
-        lock_id=digest(canonical(payload))
-        lock_path=object_path(batch_id,f'locks/{lock_id}.json')
-        lock_bytes=canonical({'lock_id':lock_id,'payload':payload})
+        m, etag = load_manifest(batch_id)
+        if m['state'] not in ('DRAFT', 'PREPARED'):
+            raise HTTPException(409, 'Invalid state')
+        if (len(request.expected_pages) != len(set(request.expected_pages)) or
+                set(request.expected_pages) != set(m['pages'])):
+            raise HTTPException(409, 'Page roster mismatch')
+        payload = lock_payload(batch_id, m)
+        lock_id = digest(canonical(payload))
+        lock_path = object_path(batch_id, f'locks/{lock_id}.json')
+        lock_bytes = canonical({'lock_id': lock_id, 'payload': payload})
         try:
-            if read_obj(lock_path)!=lock_bytes:raise HTTPException(409,'Prepared lock conflict')
+            if read_obj(lock_path) != lock_bytes:
+                raise HTTPException(409, 'Prepared lock conflict')
         except HTTPException as exc:
-            if exc.status_code!=404:raise
-            write_verified(lock_path,lock_bytes,if_none=True)
-        m['lock_id']=lock_id;m['state']='PREPARED'
-        save_manifest(batch_id,m,etag)
-        return {'state':'PREPARED','lock_id':lock_id,'pages':len(payload['pages'])}
+            if exc.status_code != 404:
+                raise
+            write_verified(lock_path, lock_bytes, if_none=True)
+        m['lock_id'] = lock_id
+        m['state'] = 'PREPARED'
+        save_manifest(batch_id, m, etag)
+        return {'state': 'PREPARED', 'lock_id': lock_id, 'pages': len(payload['pages'])}
+
 
 @router.post('/batches/{batch_id}/publish')
-def publish_batch(batch_id:str,request:Publish):
+def publish_batch(batch_id: str, request: Publish):
     with GUARD:
-        m,etag=load_manifest(batch_id)
-        if m['state']!='PREPARED' or request.lock_id!=m['lock_id']:
-            raise HTTPException(409,'Exact prepared lock required')
-        lock=json.loads(read_obj(object_path(batch_id,f'locks/{request.lock_id}.json')))
-        payload=lock['payload']
-        if digest(canonical(payload))!=request.lock_id or payload!=lock_payload(batch_id,m):
-            raise HTTPException(409,'Prepared evidence changed')
-        release=f'{PREFIX}/releases/{request.lock_id}'
-        # Retry-safe: verified identical objects are accepted, conflicting objects rejected.
+        m, etag = load_manifest(batch_id)
+        if m['state'] != 'PREPARED' or request.lock_id != m['lock_id']:
+            raise HTTPException(409, 'Exact prepared lock required')
+        lock = json.loads(read_obj(object_path(batch_id, f'locks/{request.lock_id}.json')))
+        payload = lock['payload']
+        if digest(canonical(payload)) != request.lock_id or payload != lock_payload(batch_id, m):
+            raise HTTPException(409, 'Prepared evidence changed')
+        release = f'{PREFIX}/releases/{request.lock_id}'
         for entry in payload['pages']:
-            page=entry['page'];files=entry['files']
-            for filename,expected in files.items():
-                source=read_obj(page_path(batch_id,page,filename))
-                if digest(source)!=expected:raise HTTPException(409,'Source evidence changed')
-                dest=f'{release}/pages/{page}/{filename}'
+            page, files = entry['page'], entry['files']
+            for filename, expected in files.items():
+                source = read_obj(page_path(batch_id, page, filename))
+                if digest(source) != expected:
+                    raise HTTPException(409, 'Source evidence changed')
+                dest = f'{release}/pages/{page}/{filename}'
                 try:
-                    current=read_obj(dest)
-                    if digest(current)!=expected:raise HTTPException(409,'Release object conflict')
+                    current = read_obj(dest)
+                    if digest(current) != expected:
+                        raise HTTPException(409, 'Release object conflict')
                 except HTTPException as exc:
-                    if exc.status_code!=404:raise
-                    write_verified(dest,source,if_none=True)
-            pair_id=digest(canonical({'page':page,'files':files}))
-            meta={'pair_id':pair_id,'page':page,'source_group':m['source_group'],
-                  'edition':m['edition'],'registration':entry['registration'],
-                  'review':entry['review'],'training_eligibility':'PENDING_DATASET_BUILDER_AUDIT',
-                  'role':'paired_scan_evidence','files':files}
-            metadata=canonical(meta);dest=f'{release}/pages/{page}/metadata.json'
+                    if exc.status_code != 404:
+                        raise
+                    write_verified(dest, source, if_none=True)
+            pair_id = digest(canonical({'page': page, 'files': files}))
+            meta = {'pair_id': pair_id, 'page': page, 'source_group': m['source_group'],
+                    'edition': m['edition'], 'registration': entry['registration'],
+                    'review': entry['review'],
+                    'training_eligibility': 'PENDING_DATASET_BUILDER_AUDIT',
+                    'role': 'paired_scan_evidence', 'files': files}
+            metadata = canonical(meta)
+            dest = f'{release}/pages/{page}/metadata.json'
             try:
-                if read_obj(dest)!=metadata:raise HTTPException(409,'Release metadata conflict')
+                if read_obj(dest) != metadata:
+                    raise HTTPException(409, 'Release metadata conflict')
             except HTTPException as exc:
-                if exc.status_code!=404:raise
-                write_verified(dest,metadata,if_none=True)
-            m['pages'][page]['pair_id']=pair_id
-        marker=canonical({'lock_id':request.lock_id,'pages':len(payload['pages']),
-                          'dataset_release':False,'model_training':False,'schema':'paired-scans-v1'})
-        commit=f'{release}/COMMIT.json'
+                if exc.status_code != 404:
+                    raise
+                write_verified(dest, metadata, if_none=True)
+            m['pages'][page]['pair_id'] = pair_id
+        marker = canonical({'lock_id': request.lock_id, 'pages': len(payload['pages']),
+                            'dataset_release': False, 'model_training': False,
+                            'schema': 'paired-scans-v1'})
+        commit = f'{release}/COMMIT.json'
         try:
-            if read_obj(commit)!=marker:raise HTTPException(409,'Commit marker conflict')
+            if read_obj(commit) != marker:
+                raise HTTPException(409, 'Commit marker conflict')
         except HTTPException as exc:
-            if exc.status_code!=404:raise
-            write_verified(commit,marker,if_none=True)
-        m['state']='PUBLISHED';save_manifest(batch_id,m,etag)
-        return {'state':'PUBLISHED','lock_id':request.lock_id,'object_prefix':release,
-                'pages':len(payload['pages']),'dataset_release':False}
+            if exc.status_code != 404:
+                raise
+            write_verified(commit, marker, if_none=True)
+        m['state'] = 'PUBLISHED'
+        save_manifest(batch_id, m, etag)
+        return {'state': 'PUBLISHED', 'lock_id': request.lock_id,
+                'object_prefix': release, 'pages': len(payload['pages']),
+                'dataset_release': False}
