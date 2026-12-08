@@ -19,6 +19,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 RUN python -m pip uninstall -y \
     opencv-python \
+    opencv-contrib-python \
+    opencv-contrib-python-headless \
     || true
 
 

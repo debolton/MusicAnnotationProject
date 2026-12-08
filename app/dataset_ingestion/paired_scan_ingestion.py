@@ -58,6 +58,7 @@ def safe_key(value: str) -> str:
 
 
 def grayscale(data: bytes) -> np.ndarray:
+    print(cv2.__file__)
     a = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE)
     if a is None or a.ndim != 2 or a.size > MAX_PIXELS or min(a.shape) < 100:
         raise HTTPException(422, 'Unreadable, oversized or undersized image')
