@@ -182,3 +182,12 @@
     );
   }
 })();
+
+/* Add to existing Control Centre navigation loader after its normal render. */
+(function(){
+ const container=document.querySelector('#workflow, #project-tools, nav');
+ if(!container || document.querySelector('[data-paired-scan-link]')) return;
+ const a=document.createElement('a');a.href='paired_scan_ingestion.html';
+ a.textContent='Paired Scan Ingestion';a.dataset.pairedScanLink='true';
+ a.className='paired-scan-nav-link';container.appendChild(a);
+})();

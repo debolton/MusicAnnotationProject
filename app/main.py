@@ -30,6 +30,7 @@ from app.release_trainer.router import router as release_trainer_router
 from app.yolo_library.router import router as yolo_library_router
 from app.model_evaluation.router import router as model_evaluation_router
 from app.dataset_ingestion.router import router as dataset_ingestion_router
+from app.dataset_ingestion.paired_scan_ingestion import router as paired_scan_router
 
 from . import yolo
 from .a1_operator import A1Operator
@@ -69,7 +70,7 @@ log = logging.getLogger(__name__)
 # Application identity and paths
 # ---------------------------------------------------------------------------
 
-APP_VERSION = "4.15.1-alpha"
+APP_VERSION = "6.2-alpha"
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -418,6 +419,11 @@ app.include_router(model_evaluation_router)
 def model_evaluation_page(request:Request):
     return templates.TemplateResponse('model_evaluation.html',{'request':request})
 
+# Step 6 - clean/annotated scan ingestion for A5_n88 training
+app.include_router(paired_scan_router)
+@app.get('/paired-scan-ingestion',response_class=HTMLResponse)
+async def paired_scan_ingestion_page(request:Request):
+    return template.TemplateResponse('paired_scan_ingestion.html',{'request':request})
 
 
 

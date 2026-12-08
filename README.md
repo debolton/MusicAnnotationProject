@@ -1,5 +1,5 @@
 ---
-title: Music Annotation HF-06.1 (ALPHA version)
+title: Music Annotation HF-06.2 (ALPHA version)
 emoji: 🎼
 colorFrom: blue
 colorTo: green
@@ -7,6 +7,10 @@ sdk: docker
 app_port: 7860
 license: mit
 ---
+
+# Music Annotation Removal Tool - HF-06.2 Alpha
+
+Add in paired scan page ingestion - A5_N88 trainer will require annotated/clean scan pairs to train.  These are not otherwise available through the 'normal' ingestion route as the MART starts from the position that it needs to clean the annotated music, and no clean version exists.
 
 # Music Annotation Removal Tool - HF-06.1 Alpha
 
