@@ -1,4 +1,10 @@
+'use strict';
+
 const api = '/api/training-library';
+
+/* ============================================================
+   Application state
+   ============================================================ */
 
 let state = {
   revision: null,
@@ -15,20 +21,21 @@ const cardNodes = new Map();
 
 window.correctedMasks = correctedMasks;
 
-const $ = id =>
-  document.getElementById(id);
+const $ = id => document.getElementById(id);
 
+let stagedRevision = null;
+let saveBusy = false;
+let loadSequence = 0;
+let searchTimer = null;
 
 /* ============================================================
    General helpers
    ============================================================ */
 
 async function read(response) {
-  const data = await response
-    .json()
-    .catch(() => ({
-      detail: 'Invalid server response'
-    }));
+  const data = await response.json().catch(() => ({
+    detail: 'Invalid server response'
+  }));
 
   if (!response.ok) {
     throw new Error(
@@ -40,7 +47,6 @@ async function read(response) {
 
   return data;
 }
-
 
 function esc(value) {
   return String(value ?? '').replace(
@@ -56,20 +62,21 @@ function esc(value) {
 }
 
 function displayFilename(path) {
-  const clean = String(path || '').split('/').filter(Boolean).pop();
+  const clean = String(path || '')
+    .split('/')
+    .filter(Boolean)
+    .pop();
+
   return clean || 'Unknown file';
 }
 
 function truncateSource(value) {
   const source = String(value || '').trim();
 
-  if (source.length <= 8) {
-    return source;
-  }
-
-  return `${source.slice(0, 5)}...`;
+  return source.length <= 8
+    ? source
+    : `${source.slice(0, 5)}...`;
 }
-
 
 function revisionToken() {
   return encodeURIComponent(
@@ -77,11 +84,8 @@ function revisionToken() {
   );
 }
 
-
 function fileUrl(path) {
-  if (!path) {
-    return '';
-  }
+  if (!path) return '';
 
   return (
     `${api}/file` +
@@ -89,7 +93,6 @@ function fileUrl(path) {
     `&revision=${revisionToken()}`
   );
 }
-
 
 function overlayUrl(item) {
   if (item.has_overlay) {
@@ -104,7 +107,6 @@ function overlayUrl(item) {
   return fileUrl(item.image_path);
 }
 
-
 function maskUrl(item) {
   return (
     `${api}/items/${encodeURIComponent(item.id)}` +
@@ -113,7 +115,6 @@ function maskUrl(item) {
   );
 }
 
-
 function msg(text) {
   const node = $('library-status');
 
@@ -121,7 +122,6 @@ function msg(text) {
     node.textContent = text;
   }
 }
-
 
 function newRequestId() {
   if (globalThis.crypto?.randomUUID) {
@@ -134,12 +134,41 @@ function newRequestId() {
   );
 }
 
+function hasStagedWork() {
+  return staged.size > 0 || correctedMasks.size > 0;
+}
+
+function clearStagedWork() {
+  staged.clear();
+  correctedMasks.clear();
+  stagedRevision = null;
+}
+
+function rememberStagedRevision() {
+  if (!hasStagedWork()) {
+    stagedRevision = null;
+    return;
+  }
+
+  if (stagedRevision === null) {
+    stagedRevision = state.revision;
+  }
+}
+
+function stagedRevisionMatches() {
+  return (
+    !hasStagedWork() ||
+    stagedRevision === state.revision
+  );
+}
 
 /* ============================================================
-   Library loading and card rendering
+   Library loading
    ============================================================ */
 
 async function load() {
+  const sequence = ++loadSequence;
+
   const limit =
     $('library-limit')?.value || '50';
 
@@ -149,12 +178,10 @@ async function load() {
   const query =
     $('library-search')?.value?.trim() || '';
 
-  msg(
-    `Loading first ${limit} matching items from HF…`
-  );
+  msg(`Loading first ${limit} matching items from HF…`);
 
   try {
-    state = await read(
+    const nextState = await read(
       await fetch(
         `${api}/items` +
         `?limit=${encodeURIComponent(limit)}` +
@@ -166,8 +193,28 @@ async function load() {
       )
     );
 
-    staged.clear();
-    correctedMasks.clear();
+    // Ignore stale responses from earlier searches.
+    if (sequence !== loadSequence) {
+      return;
+    }
+
+    // Never silently discard staged corrections.
+    if (
+      hasStagedWork() &&
+      stagedRevision !== nextState.revision
+    ) {
+      msg(
+        'The Hugging Face revision has changed. ' +
+        'Your staged work is retained, but saving is blocked ' +
+        'until the revision conflict is resolved. ' +
+        'Do not discard the corrections.'
+      );
+
+      updateSummary();
+      return;
+    }
+
+    state = nextState;
 
     renderGrid();
     updateSummary();
@@ -176,14 +223,28 @@ async function load() {
       `Loaded ` +
       `${state.returned ?? state.items.length} item(s) ` +
       `from ${state.totals?.all ?? state.total_items ?? 'the'} ` +
-      `total at revision ${state.revision || 'unknown'}.`
+      `total at revision ${state.revision || 'unknown'}.` +
+      (
+        hasStagedWork()
+          ? ' Unsaved staged work has been preserved.'
+          : ''
+      )
     );
+
   } catch (error) {
+    if (sequence !== loadSequence) {
+      return;
+    }
+
     msg(
       `Training library unavailable: ${error.message}`
     );
   }
 }
+
+/* ============================================================
+   Card rendering
+   ============================================================ */
 
 function issueMarkup(issue) {
   const text = String(issue || '').trim();
@@ -195,16 +256,20 @@ function issueMarkup(issue) {
     return '';
   }
 
-  return `<p class="training-card__issue">${esc(text)}</p>`;
+  return `
+    <p class="training-card__issue">
+      ${esc(text)}
+    </p>
+  `;
 }
 
 function cardMarkup(item) {
   const protectedWarning = item.protected
-    ? (
-      '<p class="protected-warning">' +
-      'Protected evidence: excluded from batch decisions.' +
-      '</p>'
-    )
+    ? `
+      <p class="protected-warning">
+        Protected evidence: excluded from batch decisions.
+      </p>
+    `
     : '';
 
   return `
@@ -244,6 +309,7 @@ function cardMarkup(item) {
           >
             ${esc(truncateSource(item.source_group))}
           </span>
+
           · ${esc(item.role)}
         </div>
 
@@ -268,19 +334,16 @@ function cardMarkup(item) {
         </div>
 
         ${issueMarkup(item.issue)}
+        ${protectedWarning}
       </div>
-      
     </article>
   `;
 }
 
-
 function renderGrid() {
   const grid = $('library-grid');
 
-  if (!grid) {
-    return;
-  }
+  if (!grid) return;
 
   grid.innerHTML =
     state.items.map(cardMarkup).join('');
@@ -314,9 +377,7 @@ function renderGrid() {
             image.src = fallback;
           }
         },
-        {
-          once: true
-        }
+        { once: true }
       );
     });
 
@@ -326,16 +387,12 @@ function renderGrid() {
         'button[data-action]'
       );
 
-    if (!button) {
-      return;
-    }
+    if (!button) return;
 
     const card =
       button.closest('.training-card');
 
-    if (!card) {
-      return;
-    }
+    if (!card) return;
 
     const id = card.dataset.itemId;
 
@@ -348,8 +405,16 @@ function renderGrid() {
       openReview(id);
     }
   };
+
+  // Restore visual indicators for staged work.
+  for (const id of cardNodes.keys()) {
+    updateCardState(id);
+  }
 }
 
+/* ============================================================
+   Review disposition
+   ============================================================ */
 
 function cycle(id) {
   const item =
@@ -366,6 +431,16 @@ function cycle(id) {
     return;
   }
 
+  if (saveBusy) return;
+
+  if (!stagedRevisionMatches()) {
+    msg(
+      'The staged revision does not match the current library. ' +
+      'Resolve the conflict before changing decisions.'
+    );
+    return;
+  }
+
   const current = staged.get(id);
 
   if (!current) {
@@ -376,10 +451,11 @@ function cycle(id) {
     staged.delete(id);
   }
 
+  rememberStagedRevision();
+
   updateCardState(id);
   updateSummary();
 }
-
 
 function updateCardState(id) {
   const item =
@@ -389,9 +465,7 @@ function updateCardState(id) {
 
   const card = cardNodes.get(id);
 
-  if (!item || !card) {
-    return;
-  }
+  if (!item || !card) return;
 
   const disposition = staged.get(id);
   const corrected = correctedMasks.has(id);
@@ -455,7 +529,6 @@ function updateCardState(id) {
   }
 }
 
-
 function updateSummary() {
   const values = [...staged.values()];
 
@@ -476,8 +549,9 @@ function updateSummary() {
 
   if ($('save-staged')) {
     $('save-staged').disabled =
-      staged.size === 0 &&
-      correctedMasks.size === 0;
+      saveBusy ||
+      !hasStagedWork() ||
+      !stagedRevisionMatches();
   }
 
   if ($('count-all')) {
@@ -502,7 +576,6 @@ function updateSummary() {
       state.totals?.quarantined ?? 0;
   }
 }
-
 
 /* ============================================================
    Mask editor state
@@ -542,10 +615,9 @@ const editor = {
 
   loadToken: 0,
 
-  maskSource: null,
-  maskEdited: false
+  maskEdited: false,
+  loading: false
 };
-
 
 const EDITOR_DEFAULTS = Object.freeze({
   tool: 'paint',
@@ -556,21 +628,56 @@ const EDITOR_DEFAULTS = Object.freeze({
   panY: 0
 });
 
-
 const EDITOR_LAYOUT_MINIMUM = Object.freeze({
   width: 300,
   height: 180
 });
 
+/* ============================================================
+   Mask dirty-state tracking
+
+   A mask is edited only when its current pixels differ
+   from the original loaded mask.
+   ============================================================ */
+
+function masksEqual(first, second) {
+  if (!first || !second) {
+    return false;
+  }
+
+  if (first.length !== second.length) {
+    return false;
+  }
+
+  for (
+    let index = 0;
+    index < first.length;
+    index += 1
+  ) {
+    if (first[index] !== second[index]) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function refreshMaskEditedState() {
+  editor.maskEdited =
+    !!editor.mask &&
+    !!editor.original &&
+    !masksEqual(
+      editor.mask,
+      editor.original
+    );
+
+  updateStageCorrectionButton();
+
+  return editor.maskEdited;
+}
 
 /* ============================================================
    Layout ownership
-
-   CSS is the sole owner of dialog and stage geometry.
-
-   Older builds wrote inline geometry onto the dialog, layout,
-   body, wrapper and stage. Those inline declarations overrode
-   later CSS fixes, so they are removed before each measurement.
    ============================================================ */
 
 function applyEditorLayoutContract() {
@@ -606,11 +713,6 @@ function applyEditorLayoutContract() {
     );
   }
 
-  /*
-   * Remove only geometry declarations previously written by
-   * JavaScript. Do not remove unrelated inline properties such
-   * as the hidden state, which is represented by an attribute.
-   */
   const geometryProperties = [
     'position',
     'inset',
@@ -642,13 +744,8 @@ function applyEditorLayoutContract() {
       stage
     ]
   ) {
-    for (
-      const property
-      of geometryProperties
-    ) {
-      element.style.removeProperty(
-        property
-      );
+    for (const property of geometryProperties) {
+      element.style.removeProperty(property);
     }
 
     if (
@@ -658,7 +755,6 @@ function applyEditorLayoutContract() {
     }
   }
 }
-
 
 /* ============================================================
    Editor controls and status
@@ -710,30 +806,23 @@ function resetEditorControls() {
   updateEditorButtons();
 }
 
-
 function setEditorError(message = '') {
   const box = $('mask-editor-error');
 
-  if (!box) {
-    return;
-  }
+  if (!box) return;
 
   box.textContent = message;
   box.hidden = !message;
 }
-
 
 function setEditorNotice(message = '') {
   const box = $('mask-editor-notice');
 
-  if (!box) {
-    return;
-  }
+  if (!box) return;
 
   box.textContent = message;
   box.hidden = !message;
 }
-
 
 function maskHasPixels() {
   return (
@@ -742,28 +831,29 @@ function maskHasPixels() {
   );
 }
 
-
 function updateStageCorrectionButton(
-  busy = false
+  busy = editor.loading
 ) {
   const button =
     $('stage-mask-correction');
 
-  if (!button) {
-    return;
-  }
+  if (!button) return;
 
   button.disabled =
     busy ||
+    !editor.mask ||
     !editor.maskEdited ||
-    !!active?.protected;
+    !!active?.protected ||
+    saveBusy ||
+    !stagedRevisionMatches();
 }
-
 
 function setEditorBusy(
   busy,
   text = ''
 ) {
+  editor.loading = busy;
+
   const loading =
     $('mask-editor-loading');
 
@@ -778,7 +868,6 @@ function setEditorBusy(
   updateStageCorrectionButton(busy);
 }
 
-
 function editorRasterSize() {
   if (!editor.image) {
     return {
@@ -792,7 +881,6 @@ function editorRasterSize() {
     height: editor.image.naturalHeight
   };
 }
-
 
 /* ============================================================
    Layout validation
@@ -811,7 +899,6 @@ function editorStageRect() {
   return stage.getBoundingClientRect();
 }
 
-
 function stageIsUsable(rect) {
   return (
     Number.isFinite(rect.width) &&
@@ -822,7 +909,6 @@ function stageIsUsable(rect) {
       EDITOR_LAYOUT_MINIMUM.height
   );
 }
-
 
 function waitForEditorLayout(
   callback,
@@ -841,10 +927,6 @@ function waitForEditorLayout(
 
   applyEditorLayoutContract();
 
-  /*
-   * Force one measurement after CSS has become the sole owner
-   * of the element geometry.
-   */
   void dialog.offsetHeight;
 
   const rect = editorStageRect();
@@ -875,7 +957,6 @@ function waitForEditorLayout(
     );
   });
 }
-
 
 /* ============================================================
    Canvas initialisation and resizing
@@ -937,9 +1018,7 @@ function ensureEditorCanvas() {
             candidate.target === stage
           );
 
-        if (!entry) {
-          return;
-        }
+        if (!entry) return;
 
         const nextWidth =
           Math.floor(
@@ -975,7 +1054,6 @@ function ensureEditorCanvas() {
     editor.observedStage = stage;
   }
 }
-
 
 function resizeDisplayCanvas() {
   const stage =
@@ -1053,15 +1131,12 @@ function resizeDisplayCanvas() {
   return true;
 }
 
-
 /* ============================================================
    Editor history and zoom
    ============================================================ */
 
 function snapshot() {
-  if (!editor.mask) {
-    return;
-  }
+  if (!editor.mask) return;
 
   editor.history.push(
     new Uint8ClampedArray(editor.mask)
@@ -1076,7 +1151,6 @@ function snapshot() {
   updateEditorButtons();
 }
 
-
 function updateEditorButtons() {
   if ($('mask-undo')) {
     $('mask-undo').disabled =
@@ -1089,14 +1163,12 @@ function updateEditorButtons() {
   }
 }
 
-
 function updateZoomLabel() {
   if ($('mask-zoom-value')) {
     $('mask-zoom-value').textContent =
       `${Math.round(editor.zoom * 100)}%`;
   }
 }
-
 
 function fitEditor() {
   const stage =
@@ -1153,7 +1225,6 @@ function fitEditor() {
   return true;
 }
 
-
 function setZoom(
   next,
   anchorX,
@@ -1197,7 +1268,6 @@ function setZoom(
   updateZoomLabel();
   drawEditor();
 }
-
 
 /* ============================================================
    Drawing
@@ -1340,7 +1410,6 @@ function drawEditor() {
   ctx.restore();
 }
 
-
 /* ============================================================
    Mask painting
    ============================================================ */
@@ -1365,7 +1434,6 @@ function imagePoint(event) {
       ) / editor.zoom
   };
 }
-
 
 function paintAt(point) {
   const {
@@ -1411,7 +1479,9 @@ function paintAt(point) {
     Math.ceil(point.y + radius)
   );
 
-    for (
+  let changed = false;
+
+  for (
     let y = y0;
     y <= y1;
     y += 1
@@ -1429,22 +1499,24 @@ function paintAt(point) {
         distanceSquared <=
         radius ** 2
       ) {
-        editor.mask[
-          y * width + x
-        ] = value;
+        const index =
+          y * width + x;
+
+        if (editor.mask[index] !== value) {
+          editor.mask[index] = value;
+          changed = true;
+        }
       }
     }
   }
 
-  updateStageCorrectionButton(false);
+  if (changed) {
+    refreshMaskEditedState();
+  }
 }
 
-
-
 function paintStroke(start, end) {
-  if (!start || !end) {
-    return;
-  }
+  if (!start || !end) return;
 
   const distance = Math.hypot(
     end.x - start.x,
@@ -1489,7 +1561,6 @@ function paintStroke(start, end) {
   drawEditor();
 }
 
-
 /* ============================================================
    Canvas events
    ============================================================ */
@@ -1509,7 +1580,8 @@ function bindCanvasEvents(canvas) {
     event => {
       if (
         !editor.mask ||
-        active?.protected
+        active?.protected ||
+        editor.loading
       ) {
         return;
       }
@@ -1558,9 +1630,7 @@ function bindCanvasEvents(canvas) {
     'pointermove',
     event => {
       if (editor.mode === 'pan') {
-        if (!editor.last) {
-          return;
-        }
+        if (!editor.last) return;
 
         editor.panX +=
           event.clientX -
@@ -1576,6 +1646,7 @@ function bindCanvasEvents(canvas) {
         };
 
         drawEditor();
+
       } else if (
         editor.mode === 'draw'
       ) {
@@ -1635,9 +1706,7 @@ function bindCanvasEvents(canvas) {
   canvas.addEventListener(
     'wheel',
     event => {
-      if (!editor.image) {
-        return;
-      }
+      if (!editor.image) return;
 
       event.preventDefault();
 
@@ -1661,7 +1730,6 @@ function bindCanvasEvents(canvas) {
     }
   );
 }
-
 
 /* ============================================================
    Image and mask loading
@@ -1687,7 +1755,6 @@ function loadImage(src) {
   );
 }
 
-
 async function loadMaskImage(src) {
   const response = await fetch(
     src,
@@ -1706,6 +1773,7 @@ async function loadMaskImage(src) {
       detail = body.detail
         ? `: ${body.detail}`
         : '';
+
     } catch {
       detail = '';
     }
@@ -1734,11 +1802,11 @@ async function loadMaskImage(src) {
 
       source
     };
+
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
 }
-
 
 /* ============================================================
    Editor initialisation
@@ -1901,6 +1969,7 @@ async function initialiseEditor(
         reason.value =
           'Mask created from blank';
       }
+
     } else if (
       editor.maskSource ===
       'yolo_label'
@@ -1910,13 +1979,14 @@ async function initialiseEditor(
       );
     }
 
-    updateStageCorrectionButton(false);
+    refreshMaskEditedState();
 
     if (!fitEditor()) {
       throw new Error(
         'The editor received no usable area for fitting the page.'
       );
     }
+
   } catch (error) {
     if (
       token !== editor.loadToken
@@ -1927,7 +1997,7 @@ async function initialiseEditor(
     editor.image = null;
     editor.mask = null;
     editor.original = null;
-  
+    editor.maskEdited = false;
 
     drawEditor();
 
@@ -1941,7 +2011,6 @@ async function initialiseEditor(
     );
   }
 }
-
 
 /* ============================================================
    Open and close editor
@@ -1966,18 +2035,26 @@ function reviewDisplayTitle(path) {
   return `${parent}/${filename}`;
 }
 
-
 async function openReview(id) {
   const item =
     state.items.find(candidate =>
       candidate.id === id
     );
 
-  if (!item) {
+  if (!item) return;
+
+  if (
+    active &&
+    editor.maskEdited &&
+    $('review-dialog')?.open
+  ) {
+    msg(
+      'Stage or discard the current mask correction ' +
+      'before opening another page.'
+    );
+
     return;
   }
-
-  active = item;
 
   const dialog =
     $('review-dialog');
@@ -1986,9 +2063,10 @@ async function openReview(id) {
     msg(
       'Mask editor dialog is missing from the page.'
     );
-
     return;
   }
+
+  active = item;
 
   const title =
     $('review-title');
@@ -2020,6 +2098,7 @@ async function openReview(id) {
   editor.mask = null;
   editor.original = null;
   editor.maskEdited = false;
+
   editor.history = [];
   editor.future = [];
 
@@ -2034,41 +2113,37 @@ async function openReview(id) {
     'Preparing mask editor…'
   );
 
-  /*
-   * Remove geometry written by previous builds before opening.
-   * CSS now establishes the complete dialog layout.
-   */
-  applyEditorLayoutContract();
+  try {
+    applyEditorLayoutContract();
 
-  if (!dialog.open) {
-    dialog.showModal();
+    if (!dialog.open) {
+      dialog.showModal();
+    }
+
+    applyEditorLayoutContract();
+
+    const token =
+      ++editor.loadToken;
+
+    requestAnimationFrame(() => {
+      waitForEditorLayout(
+        () => {
+          initialiseEditor(
+            item,
+            token
+          );
+        },
+        token
+      );
+    });
+
+  } catch (error) {
+    setEditorBusy(false);
+    setEditorError(error.message);
   }
-
-  /*
-   * Native dialog user-agent styles are applied during
-   * showModal(). Re-remove only the obsolete inline geometry.
-   */
-  applyEditorLayoutContract();
-
-  const token =
-    ++editor.loadToken;
-
-  requestAnimationFrame(() => {
-    waitForEditorLayout(
-      () => {
-        initialiseEditor(
-          item,
-          token
-        );
-      },
-      token
-    );
-  });
 }
 
-
 window.openReview = openReview;
-
 
 /* ============================================================
    Mask serialisation
@@ -2146,6 +2221,81 @@ function maskDataUrl() {
   );
 }
 
+/* ============================================================
+   Stage corrected mask
+   ============================================================ */
+
+function stageMaskCorrection() {
+  if (
+    !active ||
+    !editor.mask ||
+    !editor.maskEdited ||
+    active.protected ||
+    editor.loading ||
+    saveBusy
+  ) {
+    return;
+  }
+
+  if (!stagedRevisionMatches()) {
+    setEditorError(
+      'The library revision has changed. ' +
+      'This correction cannot be staged against stale evidence.'
+    );
+
+    return;
+  }
+
+  try {
+    const correction = {
+      item_id: active.id,
+
+      mask_png_base64:
+        maskDataUrl(),
+
+      reason:
+        $('review-reason')
+          ?.value
+          ?.trim() ||
+        'Mask corrected',
+
+      note:
+        $('review-note')
+          ?.value
+          ?.trim() ||
+        '',
+
+      mask_path:
+        active.mask_path || null
+    };
+
+    correctedMasks.set(
+      active.id,
+      correction
+    );
+
+    rememberStagedRevision();
+
+  } catch (error) {
+    setEditorError(
+      `Mask could not be staged. ${error.message}`
+    );
+
+    return;
+  }
+
+  staged.delete(active.id);
+
+  updateCardState(active.id);
+  updateSummary();
+
+  $('review-dialog').close();
+
+  msg(
+    'Corrected mask staged locally. ' +
+    'It will join the next atomic Save.'
+  );
+}
 
 /* ============================================================
    Editor button bindings
@@ -2208,12 +2358,11 @@ function bindEditorControls() {
 
         editor.mask =
           editor.history.pop();
-        
-        editor.maskEdited = true;
-        
+
+        refreshMaskEditedState();
+
         drawEditor();
         updateEditorButtons();
-        updateStageCorrectionButton(false);
       }
     ],
     [
@@ -2232,11 +2381,10 @@ function bindEditorControls() {
         editor.mask =
           editor.future.pop();
 
-        editor.maskEdited = true;
+        refreshMaskEditedState();
 
         drawEditor();
         updateEditorButtons();
-        updateStageCorrectionButton(false);
       }
     ],
     [
@@ -2253,9 +2401,10 @@ function bindEditorControls() {
             editor.original
           );
 
-        drawEditor();
+        refreshMaskEditedState();
 
-        updateStageCorrectionButton(false);
+        drawEditor();
+        updateEditorButtons();
       }
     ]
   ];
@@ -2266,9 +2415,7 @@ function bindEditorControls() {
   ) {
     const button = $(id);
 
-    if (!button) {
-      continue;
-    }
+    if (!button) continue;
 
     button.onclick = () => {
       handler();
@@ -2313,64 +2460,30 @@ function bindEditorControls() {
 
   if ($('stage-mask-correction')) {
     $('stage-mask-correction').onclick =
-      () => {
-        if (
-          !active ||
-          !editor.mask ||
-          !editor.maskEdited ||
-          active.protected
-        ) {
-          return;
-        }
-
-        try {
-          correctedMasks.set(
-            active.id,
-            {
-              item_id: active.id,
-
-              mask_png_base64:
-                maskDataUrl(),
-
-              reason:
-                $('review-reason')
-                  ?.value
-                  ?.trim() ||
-                'Mask corrected',
-
-              note:
-                $('review-note')
-                  ?.value
-                  ?.trim() ||
-                '',
-
-              mask_path:
-                active.mask_path || null
-            }
-          );
-        } catch (error) {
-          setEditorError(
-            `Mask could not be staged. ${error.message}`
-          );
-
-          return;
-        }
-
-        staged.delete(active.id);
-
-        updateCardState(active.id);
-        updateSummary();
-
-        $('review-dialog').close();
-
-        msg(
-          'Corrected mask staged locally. ' +
-          'It will join the next atomic Save.'
-        );
-      };
+      stageMaskCorrection;
   }
 
-  $('review-dialog')?.addEventListener(
+  const dialog = $('review-dialog');
+
+  // Warn before closing an editor containing unstaged edits.
+  dialog?.addEventListener(
+    'cancel',
+    event => {
+      if (!editor.maskEdited) {
+        return;
+      }
+
+      const discard = window.confirm(
+        'Discard the unstaged mask edits for this page?'
+      );
+
+      if (!discard) {
+        event.preventDefault();
+      }
+    }
+  );
+
+  dialog?.addEventListener(
     'close',
     () => {
       editor.loadToken += 1;
@@ -2388,6 +2501,9 @@ function bindEditorControls() {
         'is-panning'
       );
 
+      editor.maskEdited = false;
+      editor.loading = false;
+
       setEditorError('');
       setEditorNotice('');
       setEditorBusy(false);
@@ -2403,11 +2519,6 @@ function bindEditorControls() {
         return;
       }
 
-      /*
-       * CSS automatically recalculates geometry. The following
-       * frame only resizes the bitmap backing store and refits
-       * the image once the new CSS layout has settled.
-       */
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
           if (
@@ -2422,188 +2533,241 @@ function bindEditorControls() {
   );
 }
 
-
 /* ============================================================
    Atomic save
    ============================================================ */
 
-if ($('save-staged')) {
-  $('save-staged').onclick =
-    async () => {
-      const approveIds = [];
-      const quarantineIds = [];
+async function saveStagedDecisions() {
+  if (saveBusy || !hasStagedWork()) {
+    return;
+  }
 
-      for (
-        const [id, disposition]
-        of staged
-      ) {
-        if (
-          disposition === 'approved'
-        ) {
-          approveIds.push(id);
-        } else {
-          quarantineIds.push(id);
+  if (!stagedRevisionMatches()) {
+    msg(
+      'Save blocked: the staged work belongs to a different ' +
+      'Hugging Face revision. No changes were committed.'
+    );
+
+    return;
+  }
+
+  const approveIds = [];
+  const quarantineIds = [];
+
+  for (
+    const [id, disposition]
+    of staged
+  ) {
+    if (disposition === 'approved') {
+      approveIds.push(id);
+
+    } else if (
+      disposition === 'quarantined'
+    ) {
+      quarantineIds.push(id);
+    }
+  }
+
+  const correctedMaskValues =
+    [...correctedMasks.values()];
+
+  if (
+    !approveIds.length &&
+    !quarantineIds.length &&
+    !correctedMaskValues.length
+  ) {
+    return;
+  }
+
+  const requestId =
+    newRequestId();
+
+  saveBusy = true;
+  updateSummary();
+
+  msg(
+    `Saving one HF commit: ` +
+    `${approveIds.length} approval(s), ` +
+    `${quarantineIds.length} quarantine(s), ` +
+    `${correctedMaskValues.length} corrected mask(s)…`
+  );
+
+  try {
+    const result = await read(
+      await fetch(
+        `${api}/save`,
+        {
+          method: 'POST',
+
+          headers: {
+            'Content-Type':
+              'application/json',
+
+            'Idempotency-Key':
+              requestId
+          },
+
+          body: JSON.stringify({
+            approve_ids:
+              approveIds,
+
+            quarantine_ids:
+              quarantineIds,
+
+            corrected_masks:
+              correctedMaskValues,
+
+            expected_revision:
+              stagedRevision ?? state.revision,
+
+            note:
+              'Staged on training-library screen',
+
+            request_id:
+              requestId
+          })
         }
-      }
+      )
+    );
 
-      const correctedMaskValues =
-        [...correctedMasks.values()];
-
-      if (
-        !approveIds.length &&
-        !quarantineIds.length &&
-        !correctedMaskValues.length
-      ) {
-        return;
-      }
-
-      const requestId =
-        newRequestId();
-
-      $('save-staged').disabled =
-        true;
-
-      msg(
-        `Saving one HF commit: ` +
-        `${approveIds.length} approval(s), ` +
-        `${quarantineIds.length} quarantine(s), ` +
-        `${correctedMaskValues.length} corrected mask(s)…`
+    if (
+      result.one_commit !== true ||
+      !result.commit_oid
+    ) {
+      throw new Error(
+        'Server did not confirm ' +
+        'one-commit save semantics.'
       );
+    }
 
-      try {
-        const result = await read(
-          await fetch(
-            `${api}/save`,
-            {
-              method: 'POST',
+    clearStagedWork();
 
-              headers: {
-                'Content-Type':
-                  'application/json',
+    msg(
+      `Saved as one HF commit ` +
+      `${result.commit_oid}. ` +
+      `Refreshing…`
+    );
 
-                'Idempotency-Key':
-                  requestId
-              },
+    await load();
 
-              body: JSON.stringify({
-                approve_ids:
-                  approveIds,
+  } catch (error) {
+    msg(
+      `Save failed. Staged work retained: ` +
+      error.message
+    );
 
-                quarantine_ids:
-                  quarantineIds,
-
-                corrected_masks:
-                  correctedMaskValues,
-
-                expected_revision:
-                  state.revision,
-
-                note:
-                  'Staged on training-library screen',
-
-                request_id:
-                  requestId
-              })
-            }
-          )
-        );
-
-        if (
-          result.one_commit !== true ||
-          !result.commit_oid
-        ) {
-          throw new Error(
-            'Server did not confirm ' +
-            'one-commit save semantics.'
-          );
-        }
-
-        staged.clear();
-        correctedMasks.clear();
-
-        msg(
-          `Saved as one HF commit ` +
-          `${result.commit_oid}. ` +
-          `Refreshing…`
-        );
-
-        await load();
-      } catch (error) {
-        msg(
-          `Save failed. Staged work retained: ` +
-          error.message
-        );
-
-        $('save-staged').disabled =
-          false;
-      }
-    };
+  } finally {
+    saveBusy = false;
+    updateSummary();
+  }
 }
 
+/* ============================================================
+   Clear staged work
+   ============================================================ */
 
-if ($('clear-staged')) {
-  $('clear-staged').onclick =
-    () => {
-      staged.clear();
-      correctedMasks.clear();
+function clearStagedDecisions() {
+  if (saveBusy) {
+    return;
+  }
 
-      for (
-        const id of cardNodes.keys()
-      ) {
-        updateCardState(id);
-      }
+  if (hasStagedWork()) {
+    const confirmed = window.confirm(
+      'Discard all staged approvals, quarantines and ' +
+      'corrected masks? Nothing will be saved to Hugging Face.'
+    );
 
-      updateSummary();
+    if (!confirmed) {
+      return;
+    }
+  }
 
-      msg(
-        'Staged work cleared. ' +
-        'No HF changes made.'
-      );
-    };
+  clearStagedWork();
+
+  for (
+    const id of cardNodes.keys()
+  ) {
+    updateCardState(id);
+  }
+
+  updateSummary();
+
+  msg(
+    'Staged work cleared. ' +
+    'No HF changes made.'
+  );
 }
-
 
 /* ============================================================
    Search and filter bindings
    ============================================================ */
 
-let searchTimer;
+function bindLibraryControls() {
+  if ($('save-staged')) {
+    $('save-staged').onclick =
+      saveStagedDecisions;
+  }
 
-if ($('library-search')) {
-  $('library-search').oninput =
-    () => {
-      clearTimeout(searchTimer);
+  if ($('clear-staged')) {
+    $('clear-staged').onclick =
+      clearStagedDecisions;
+  }
 
-      searchTimer = setTimeout(
-        load,
-        350
-      );
-    };
+  if ($('library-search')) {
+    $('library-search').oninput =
+      () => {
+        clearTimeout(searchTimer);
+
+        searchTimer = setTimeout(
+          load,
+          350
+        );
+      };
+  }
+
+  if ($('library-filter')) {
+    $('library-filter').onchange =
+      load;
+  }
+
+  if ($('library-limit')) {
+    $('library-limit').onchange =
+      load;
+  }
+
+  if ($('library-refresh')) {
+    $('library-refresh').onclick =
+      load;
+  }
 }
 
+/* ============================================================
+   Browser navigation protection
+   ============================================================ */
 
-if ($('library-filter')) {
-  $('library-filter').onchange =
-    load;
-}
+window.addEventListener(
+  'beforeunload',
+  event => {
+    if (
+      !hasStagedWork() &&
+      !editor.maskEdited
+    ) {
+      return;
+    }
 
-
-if ($('library-limit')) {
-  $('library-limit').onchange =
-    load;
-}
-
-
-if ($('library-refresh')) {
-  $('library-refresh').onclick =
-    load;
-}
-
+    event.preventDefault();
+    event.returnValue = '';
+  }
+);
 
 /* ============================================================
    Start
    ============================================================ */
 
 bindEditorControls();
+bindLibraryControls();
+
 resetEditorControls();
+updateSummary();
+
 load();

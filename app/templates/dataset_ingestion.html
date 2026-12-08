@@ -1,1 +1,59 @@
-<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dataset ingestion</title><link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/dataset-ingestion/dataset-ingestion.css"><link rel="stylesheet" href="/static/control-centre/suite-nav.css"></head><body data-suite-page="ingestion" data-release-name="Training suite">{% include 'partials/header.html' %}<main class="di-page">{% include 'partials/control_centre_nav.html' %}<section class="hero-panel"><div><p class="eyebrow">AUTHORITATIVE EVIDENCE</p><h1>Storage bucket to reviewable dataset items</h1><p>Scan committed page/mask pairs, lock the exact source snapshot, run read-only preflight, then publish candidate tiles for tile-level QA.</p></div><button id="scan" class="button button--primary">1. Scan bucket</button></section><section class="di-stepper" aria-label="Ingestion workflow"><div class="di-step"><strong>1 · Scan</strong><span>Discover committed source objects and ledger state.</span></div><div class="di-step"><strong>2 · Lock</strong><span>Hash the selected source files into an immutable record.</span></div><div class="di-step"><strong>3 · Preflight</strong><span>Verify evidence, grouping and tile counts without writing tiles.</span></div><div class="di-step"><strong>4 · Ingest</strong><span>Publish candidate tiles, manifest and ledger update.</span></div></section><section class="panel"><div id="summary" class="di-summary"><strong>No scan run</strong><span>Scan the bucket to load candidates.</span></div><div class="di-lock"><span>Active source lock</span><code id="lock-id">Not locked</code></div><div class="di-actions"><button id="select-new">Select all new</button><button id="clear-selection">Clear selection</button><button id="lock" class="button button--primary">2. Lock selected source</button><button id="preflight">3. Preflight locked selection</button><button id="ingest" class="button button--primary">4. Ingest locked selection</button><span id="selection-count" class="di-selection">0 pages selected</span></div><div id="workflow-status" class="di-status" data-tone="neutral" role="status">Scan the bucket to begin.</div><div id="objects" class="di-gallery"></div></section><dialog id="delete-dialog" class="di-delete-dialog"><div class="di-delete-dialog__content"><div class="di-delete-dialog__header"><span class="di-delete-dialog__icon" aria-hidden="true">!</span><div><p class="eyebrow">DUPLICATE SOURCE EVIDENCE</p><h2>Delete duplicate source page?</h2></div></div><div class="di-delete-dialog__body"><div class="di-delete-dialog__preview"><img id="delete-dialog-thumbnail" alt="Source page selected for deletion"></div><div class="di-delete-dialog__copy"><p>This page has not been ingested. Deleting it will permanently remove the page, its authoritative mask and its source metadata from the storage bucket.</p><code id="delete-dialog-id"></code><strong>This cannot be undone.</strong><details><summary>Technical details</summary><ul><li>annotated.png</li><li>authoritative_mask.png</li><li>metadata.json</li><li>COMMIT.json</li></ul></details></div></div><p id="delete-dialog-error" class="di-delete-dialog__error" hidden></p><div class="di-delete-dialog__actions"><button id="delete-dialog-cancel" type="button">Cancel</button><button id="delete-dialog-confirm" class="button button--danger-solid" type="button">Delete duplicate</button></div></div></dialog></main><script src="/static/dataset-ingestion/dataset-ingestion.js" defer></script><script src="/static/control-centre/suite-nav.js" defer></script></body></html>
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Dataset ingestion</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/dataset-ingestion/dataset-ingestion.css">
+  <link rel="stylesheet" href="/static/control-centre/suite-nav.css">
+</head>
+<body data-suite-page="ingestion" data-release-name="Training suite">
+  {% include 'partials/header.html' %}
+  <main class="di-page">
+    {% include 'partials/control_centre_nav.html' %}
+    <header class="di-heading">
+      <div><p class="eyebrow">AUTHORITATIVE EVIDENCE</p><h1>Dataset Ingestion</h1><p>Import reviewed music pages and masks.</p></div>
+      <button id="scan" type="button" class="di-refresh">Refresh pages</button>
+    </header>
+    <section class="di-workspace" aria-label="Pages available for ingestion">
+      <div class="di-summary"><div><h2 id="new-count">New pages</h2><p id="summary-detail">Checking storage…</p></div><span id="selection-count" class="di-selection" hidden></span></div>
+      <div id="selection-toolbar" class="di-toolbar" hidden>
+        <button id="select-new" type="button" class="di-link">Select all</button>
+        <button id="clear-selection" type="button" class="di-link">Clear</button>
+      </div>
+      <div id="workflow-status" class="di-status" role="status" aria-live="polite" hidden></div>
+      <div id="preparation-summary" class="di-prepared" hidden></div>
+      <div id="objects" class="di-gallery" aria-label="New page thumbnails"></div>
+      <div class="di-footer" id="action-footer" hidden>
+        <button id="prepare" type="button" class="button button--primary">Prepare pages</button>
+        <button id="ingest" type="button" class="button button--primary" hidden>Ingest pages</button>
+      </div>
+    </section>
+    <dialog id="delete-dialog" class="di-dialog" aria-labelledby="delete-title">
+      <div class="di-dialog__content">
+        <p class="eyebrow">DUPLICATE SOURCE PAGE</p>
+        <h2 id="delete-title">Delete this page?</h2>
+        <div class="di-dialog__body">
+          <div class="di-dialog__preview"><img id="delete-dialog-thumbnail" alt="Page selected for deletion"></div>
+          <div><p>This page has not been ingested. Deleting it permanently removes the page, its authoritative mask and associated metadata.</p>
+            <code id="delete-dialog-id"></code><p class="di-warning">This cannot be undone.</p>
+            <details><summary>Technical details</summary><p>annotated.png, authoritative_mask.png, metadata.json and COMMIT.json</p></details>
+          </div>
+        </div>
+        <p id="delete-dialog-error" class="di-dialog__error" role="alert" hidden></p>
+        <div class="di-dialog__actions"><button id="delete-dialog-cancel" type="button">Cancel</button><button id="delete-dialog-confirm" type="button" class="button button--danger-solid">Delete duplicate</button></div>
+      </div>
+    </dialog>
+    <dialog id="ingest-dialog" class="di-dialog di-dialog--compact" aria-labelledby="ingest-title">
+      <div class="di-dialog__content"><p class="eyebrow">PUBLISH TRAINING EVIDENCE</p><h2 id="ingest-title">Ingest prepared pages?</h2>
+        <p id="ingest-dialog-description"></p><p>Only the prepared, locked selection will be published. This does not promote a model.</p>
+        <p id="ingest-dialog-error" class="di-dialog__error" role="alert" hidden></p>
+        <div class="di-dialog__actions"><button id="ingest-dialog-cancel" type="button">Cancel</button><button id="ingest-dialog-confirm" type="button" class="button button--primary">Ingest pages</button></div>
+      </div>
+    </dialog>
+  </main>
+  <script src="/static/dataset-ingestion/dataset-ingestion.js" defer></script>
+  <script src="/static/control-centre/suite-nav.js" defer></script>
+</body>
+</html>
