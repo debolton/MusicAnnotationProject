@@ -1,1 +1,1177 @@
-:root{--ink:#1b2a41;--muted:#64748b;--blue:#1858aa;--line:#dce4ee;--bg:#f4f7fb;--white:#fff;--green:#166534;--amber:#92400e;--red:#991b1b}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,Segoe UI,Arial,sans-serif}.psi-shell{max-width:1320px;margin:0 auto;padding:30px 24px 60px}.psi-header{background:linear-gradient(110deg,#123864,#2467a9);color:#fff;padding:34px;border-radius:16px;display:flex;justify-content:space-between;gap:24px}.psi-header h1{font-size:32px;margin:5px 0}.psi-header p{max-width:790px;margin:0;color:#dceaff}.psi-kicker{font-size:11px!important;font-weight:800;letter-spacing:.12em}.psi-tag{align-self:flex-start;background:#d9ecff;color:#163e66;border-radius:20px;padding:8px 14px;white-space:nowrap;font-size:12px;font-weight:800}.psi-flow{display:flex;flex-wrap:wrap;gap:12px;padding:22px 6px;color:#46627f;font-size:13px;font-weight:700}.psi-flow b{color:#9aaec3}.psi-panel{background:var(--white);border:1px solid var(--line);border-radius:14px;padding:24px;margin:0 0 20px;box-shadow:0 4px 16px #14355b0a}.psi-heading{margin-bottom:18px}.psi-heading h2{font-size:20px;margin:0 0 4px}.psi-heading p{margin:0;color:var(--muted)}.psi-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px}label{display:block;font-size:13px;font-weight:700}input:not([type=file]),select,textarea{display:block;width:100%;padding:11px;border:1px solid #bdcadb;border-radius:8px;background:#fff;color:var(--ink);font:inherit;margin-top:6px}.psi-dropgrid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:18px}.psi-drop{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:7px;border:2px dashed #9ab9d7;border-radius:12px;background:#f8fbff;padding:23px;cursor:pointer}.psi-drop small{font-weight:400;color:var(--muted)}.psi-drop input{max-width:100%}.psi-drop span{font-size:12px;color:var(--blue)}.psi-actions,.psi-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-top:17px}button{border:1px solid #aabdd2;background:#fff;color:#21405f;border-radius:8px;padding:10px 16px;font-weight:700;cursor:pointer}button:hover{background:#eaf2fc}button.psi-primary{background:var(--blue);border-color:var(--blue);color:white}button.psi-primary:hover{background:#134783}button:disabled{opacity:.45;cursor:not-allowed}.psi-toolbar label{min-width:270px}.psi-summary{margin:16px 0;color:var(--muted)}.psi-tablewrap{overflow:auto}table{border-collapse:collapse;width:100%;min-width:550px}th,td{padding:12px 10px;text-align:left;border-bottom:1px solid var(--line)}th{background:#f6f9fd;font-size:12px;color:#536b83}.psi-badge{border-radius:20px;padding:4px 9px;font-size:11px;font-weight:800;background:#edf2f7;color:#42546a}.psi-badge.ok{background:#dcfce7;color:var(--green)}.psi-badge.warn{background:#fef3c7;color:var(--amber)}.psi-badge.fail{background:#fee2e2;color:var(--red)}.psi-images{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.psi-images figure{margin:0;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:#eef2f6}.psi-images img{display:block;width:100%;max-height:440px;object-fit:contain}.psi-images figcaption{background:#fff;padding:9px 12px;font-weight:700;font-size:12px}.psi-reviewform{margin-top:20px;display:grid;gap:14px}.psi-reviewform label{max-width:850px}.psi-hint{color:var(--amber);font-size:13px}.psi-mono{overflow-wrap:anywhere;font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--muted)}.psi-toast{min-height:22px;margin:10px 0;color:var(--blue);font-weight:600}.psi-toast.error{color:var(--red)}footer{color:var(--muted);font-size:12px;margin-top:30px}@media(max-width:760px){.psi-shell{padding:12px}.psi-header{padding:22px;display:block}.psi-fields,.psi-dropgrid,.psi-images{grid-template-columns:1fr}.psi-header h1{font-size:25px}}
+/* ==========================================================================
+   PAIRED SCAN INGESTION
+   Music Annotation Control Centre
+
+   Page-specific stylesheet.
+
+   Global application styling is owned by:
+       style.css
+
+   Shared navigation styling is owned by:
+       suite-nav.css
+
+   All rules below are scoped to .psi-shell to avoid
+   changing the BandSync header or other application pages.
+   ========================================================================== */
+
+
+/* ==========================================================================
+   Page variables
+   ========================================================================== */
+
+.psi-shell {
+    --psi-navy: var(--navy, #10233f);
+    --psi-blue: var(--blue, #1769aa);
+    --psi-blue-dark: var(--blue-2, #0f5891);
+
+    --psi-paper: var(--paper, #fffdf8);
+    --psi-white: #ffffff;
+
+    --psi-ink: var(--ink, #172234);
+    --psi-muted: var(--muted, #667386);
+
+    --psi-line: var(--line, #d8dde4);
+    --psi-line-dark: var(--line-dark, #c7ced8);
+
+    --psi-green: var(--green, #247a52);
+    --psi-green-soft: var(--green-soft, #e7f4ed);
+
+    --psi-amber: var(--amber, #c37b13);
+    --psi-red: var(--red, #a83a35);
+
+    box-sizing: border-box;
+
+    width: 100%;
+    max-width: 1280px;
+
+    margin: 0 auto;
+    padding: 22px 22px 56px;
+
+    color: var(--psi-ink);
+}
+
+
+/* ==========================================================================
+   Page introduction
+   ========================================================================== */
+
+.psi-shell .psi-header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+
+    gap: 24px;
+
+    margin: 0 0 24px;
+    padding: 24px 0 26px;
+
+    border-bottom:
+        1px solid
+        var(--psi-line-dark);
+
+    background: transparent;
+    color: var(--psi-ink);
+
+    border-radius: 0;
+    box-shadow: none;
+}
+
+.psi-shell .psi-header > div {
+    min-width: 0;
+}
+
+.psi-shell .psi-kicker {
+    margin: 0 0 7px;
+
+    color: var(--psi-blue);
+
+    font-size: 0.72rem;
+    font-weight: 850;
+    letter-spacing: 0.14em;
+    line-height: 1.4;
+
+    text-transform: uppercase;
+}
+
+.psi-shell .psi-header h1 {
+    margin: 0;
+
+    color: var(--psi-navy);
+
+    font-family:
+        Georgia,
+        "Times New Roman",
+        serif;
+
+    font-size:
+        clamp(
+            2rem,
+            4vw,
+            3.3rem
+        );
+
+    font-weight: 600;
+    line-height: 1.08;
+}
+
+.psi-shell .psi-header p:not(.psi-kicker) {
+    max-width: 760px;
+
+    margin: 12px 0 0;
+
+    color: var(--psi-muted);
+
+    font-size: 1rem;
+    line-height: 1.55;
+}
+
+
+/* --------------------------------------------------------------------------
+   Review-required badge
+   -------------------------------------------------------------------------- */
+
+.psi-shell .psi-tag {
+    display: inline-flex;
+    align-items: center;
+
+    flex: 0 0 auto;
+    align-self: center;
+
+    min-height: 30px;
+
+    padding: 6px 11px;
+
+    border:
+        1px solid
+        #e4d09a;
+
+    border-radius: 3px;
+
+    background: #fff7df;
+    color: #785915;
+
+    font-size: 0.68rem;
+    font-weight: 850;
+    letter-spacing: 0.08em;
+
+    white-space: nowrap;
+}
+
+
+/* ==========================================================================
+   Shared page panels
+   ========================================================================== */
+
+.psi-shell .psi-panel {
+    margin: 0 0 20px;
+    padding: 0;
+
+    border:
+        1px solid
+        var(--psi-line-dark);
+
+    border-radius: 3px;
+
+    background: var(--psi-paper);
+
+    box-shadow:
+        0 8px 22px
+        rgba(18, 35, 62, 0.07);
+}
+
+
+/* --------------------------------------------------------------------------
+   Panel headings
+   -------------------------------------------------------------------------- */
+
+.psi-shell .psi-heading {
+    margin: 0;
+    padding: 21px 24px;
+
+    border-bottom:
+        1px solid
+        var(--psi-line);
+
+    background:
+        linear-gradient(
+            90deg,
+            #fffdf8,
+            #f7f5ef
+        );
+}
+
+.psi-shell .psi-heading h2 {
+    margin: 0;
+
+    color: var(--psi-navy);
+
+    font-family:
+        Georgia,
+        "Times New Roman",
+        serif;
+
+    font-size: 1.5rem;
+    font-weight: 600;
+    line-height: 1.25;
+}
+
+.psi-shell .psi-heading h2 span {
+    color: var(--psi-muted);
+
+    font-family: inherit;
+    font-size: 0.95rem;
+    font-weight: 500;
+}
+
+.psi-shell .psi-heading p {
+    margin: 6px 0 0;
+
+    color: var(--psi-muted);
+
+    font-size: 0.88rem;
+    line-height: 1.5;
+}
+
+
+/* ==========================================================================
+   Form controls
+   ========================================================================== */
+
+.psi-shell label {
+    display: block;
+
+    min-width: 0;
+
+    color: var(--psi-ink);
+
+    font-size: 0.84rem;
+    font-weight: 750;
+    line-height: 1.4;
+}
+
+.psi-shell input:not([type="file"]),
+.psi-shell select,
+.psi-shell textarea {
+    display: block;
+
+    box-sizing: border-box;
+
+    width: 100%;
+    min-height: 42px;
+
+    margin: 6px 0 0;
+    padding: 10px 12px;
+
+    border:
+        1px solid
+        #aab4c0;
+
+    border-radius: 3px;
+
+    background: var(--psi-white);
+    color: var(--psi-ink);
+
+    font: inherit;
+    font-size: 0.9rem;
+    font-weight: 450;
+}
+
+.psi-shell textarea {
+    min-height: 90px;
+
+    resize: vertical;
+}
+
+.psi-shell input:focus-visible,
+.psi-shell select:focus-visible,
+.psi-shell textarea:focus-visible {
+    border-color: var(--psi-blue);
+
+    outline:
+        3px solid
+        rgba(23, 105, 170, 0.17);
+
+    outline-offset: 1px;
+}
+
+.psi-shell input::placeholder,
+.psi-shell textarea::placeholder {
+    color: #8894a2;
+
+    opacity: 1;
+}
+
+
+/* ==========================================================================
+   Buttons
+   ========================================================================== */
+
+.psi-shell button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+
+    box-sizing: border-box;
+
+    min-height: 42px;
+
+    padding: 9px 15px;
+
+    border:
+        1px solid
+        #a9b3bf;
+
+    border-radius: 3px;
+
+    background: var(--psi-white);
+    color: var(--psi-navy);
+
+    font: inherit;
+    font-size: 0.85rem;
+    font-weight: 750;
+    line-height: 1.3;
+
+    cursor: pointer;
+
+    transition:
+        background-color 140ms ease,
+        border-color 140ms ease,
+        box-shadow 140ms ease;
+}
+
+.psi-shell button:hover:not(:disabled) {
+    border-color: var(--psi-blue);
+
+    background: #f1f6fb;
+
+    box-shadow:
+        0 3px 9px
+        rgba(16, 35, 63, 0.10);
+}
+
+.psi-shell button.psi-primary {
+    border-color: var(--psi-blue);
+
+    background: var(--psi-blue);
+    color: var(--psi-white);
+}
+
+.psi-shell button.psi-primary:hover:not(:disabled) {
+    border-color: var(--psi-blue-dark);
+
+    background: var(--psi-blue-dark);
+    color: var(--psi-white);
+}
+
+.psi-shell button:disabled {
+    opacity: 0.5;
+
+    cursor: not-allowed;
+
+    box-shadow: none;
+    transform: none;
+}
+
+.psi-shell button:focus-visible {
+    outline:
+        3px solid
+        rgba(23, 105, 170, 0.30);
+
+    outline-offset: 2px;
+}
+
+
+/* ==========================================================================
+   New scan batch
+   ========================================================================== */
+
+.psi-shell #psi-upload {
+    padding: 24px;
+}
+
+.psi-shell .psi-fields {
+    display: grid;
+
+    grid-template-columns:
+        repeat(
+            3,
+            minmax(0, 1fr)
+        );
+
+    gap: 16px;
+}
+
+
+/* ==========================================================================
+   Clean and returned scan upload areas
+   ========================================================================== */
+
+.psi-shell .psi-dropgrid {
+    display: grid;
+
+    grid-template-columns:
+        repeat(
+            2,
+            minmax(0, 1fr)
+        );
+
+    gap: 16px;
+
+    margin-top: 22px;
+}
+
+.psi-shell .psi-drop {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+
+    gap: 7px;
+
+    min-height: 160px;
+
+    padding: 22px;
+
+    border:
+        2px dashed
+        #a3b4c5;
+
+    border-radius: 3px;
+
+    background: #fbfcfd;
+
+    color: var(--psi-navy);
+
+    text-align: center;
+
+    cursor: pointer;
+
+    transition:
+        border-color 140ms ease,
+        background-color 140ms ease;
+}
+
+.psi-shell .psi-drop:hover {
+    border-color: var(--psi-blue);
+
+    background: #f2f7fb;
+}
+
+.psi-shell .psi-drop small {
+    color: var(--psi-muted);
+
+    font-size: 0.8rem;
+    font-weight: 450;
+}
+
+.psi-shell .psi-drop input[type="file"] {
+    display: block;
+
+    width: 100%;
+    max-width: 100%;
+
+    margin: 9px 0 0;
+
+    color: var(--psi-muted);
+
+    font-size: 0.8rem;
+    font-weight: 450;
+
+    cursor: pointer;
+}
+
+.psi-shell .psi-drop input[type="file"]::file-selector-button {
+    margin-right: 10px;
+    padding: 7px 11px;
+
+    border:
+        1px solid
+        #a9b3bf;
+
+    border-radius: 3px;
+
+    background: var(--psi-white);
+    color: var(--psi-navy);
+
+    font: inherit;
+    font-weight: 750;
+
+    cursor: pointer;
+}
+
+.psi-shell .psi-drop input[type="file"]::file-selector-button:hover {
+    border-color: var(--psi-blue);
+
+    background: #eef5fb;
+}
+
+.psi-shell .psi-drop span {
+    color: var(--psi-blue);
+
+    font-size: 0.76rem;
+    font-weight: 750;
+}
+
+
+/* ==========================================================================
+   Action rows
+   ========================================================================== */
+
+.psi-shell .psi-actions,
+.psi-shell .psi-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+
+    gap: 10px;
+}
+
+.psi-shell .psi-actions {
+    margin-top: 20px;
+}
+
+.psi-shell .psi-toolbar {
+    margin: 0;
+    padding: 19px 24px;
+}
+
+.psi-shell .psi-toolbar label {
+    flex: 1 1 260px;
+
+    max-width: 440px;
+}
+
+.psi-shell .psi-toolbar select {
+    min-width: 0;
+}
+
+
+/* --------------------------------------------------------------------------
+   Batch creation status
+   -------------------------------------------------------------------------- */
+
+.psi-shell #psi-upload-status {
+    color: var(--psi-muted);
+
+    font-size: 0.83rem;
+    font-weight: 600;
+}
+
+
+/* ==========================================================================
+   Batch summary
+   ========================================================================== */
+
+.psi-shell .psi-summary {
+    margin: 0;
+    padding: 0 24px 18px;
+
+    color: var(--psi-muted);
+
+    font-size: 0.86rem;
+    line-height: 1.5;
+}
+
+
+/* ==========================================================================
+   Batch table
+   ========================================================================== */
+
+.psi-shell .psi-tablewrap {
+    width: 100%;
+
+    overflow-x: auto;
+
+    border-top:
+        1px solid
+        var(--psi-line);
+}
+
+.psi-shell table {
+    width: 100%;
+    min-width: 580px;
+
+    border-collapse: collapse;
+
+    background: var(--psi-white);
+}
+
+.psi-shell th,
+.psi-shell td {
+    padding: 13px 16px;
+
+    border-bottom:
+        1px solid
+        var(--psi-line);
+
+    text-align: left;
+    vertical-align: middle;
+}
+
+.psi-shell th {
+    background: #f4f6f8;
+    color: #536174;
+
+    font-size: 0.72rem;
+    font-weight: 850;
+    letter-spacing: 0.06em;
+
+    text-transform: uppercase;
+}
+
+.psi-shell td {
+    color: var(--psi-ink);
+
+    font-size: 0.85rem;
+}
+
+.psi-shell tbody tr:hover {
+    background: #f7fafc;
+}
+
+.psi-shell tbody tr:last-child td {
+    border-bottom: 0;
+}
+
+.psi-shell td button {
+    min-height: 35px;
+
+    padding: 6px 11px;
+
+    font-size: 0.78rem;
+}
+
+
+/* ==========================================================================
+   Registration and review status badges
+   ========================================================================== */
+
+.psi-shell .psi-badge {
+    display: inline-flex;
+    align-items: center;
+
+    min-height: 24px;
+
+    padding: 4px 9px;
+
+    border:
+        1px solid
+        #d8e0e7;
+
+    border-radius: 3px;
+
+    background: #edf1f5;
+    color: #536174;
+
+    font-size: 0.69rem;
+    font-weight: 850;
+    letter-spacing: 0.04em;
+
+    white-space: nowrap;
+}
+
+.psi-shell .psi-badge.ok {
+    border-color: #b9dfc8;
+
+    background: var(--psi-green-soft);
+    color: var(--psi-green);
+}
+
+.psi-shell .psi-badge.warn {
+    border-color: #ead49c;
+
+    background: #fff7df;
+    color: #805e15;
+}
+
+.psi-shell .psi-badge.fail {
+    border-color: #e5b9b6;
+
+    background: #fff0ef;
+    color: var(--psi-red);
+}
+
+
+/* ==========================================================================
+   Page review
+   ========================================================================== */
+
+.psi-shell #psi-review {
+    scroll-margin-top: 110px;
+}
+
+
+/* --------------------------------------------------------------------------
+   Image comparison grid
+   -------------------------------------------------------------------------- */
+
+.psi-shell .psi-images {
+    display: grid;
+
+    grid-template-columns:
+        repeat(
+            2,
+            minmax(0, 1fr)
+        );
+
+    gap: 18px;
+
+    padding: 24px;
+}
+
+.psi-shell .psi-images figure {
+    min-width: 0;
+
+    margin: 0;
+
+    overflow: hidden;
+
+    border:
+        1px solid
+        var(--psi-line);
+
+    border-radius: 3px;
+
+    background: #e9ecef;
+}
+
+.psi-shell .psi-images img {
+    display: block;
+
+    width: 100%;
+    max-width: 100%;
+    max-height: 480px;
+
+    height: auto;
+
+    margin: 0 auto;
+
+    object-fit: contain;
+
+    background: var(--psi-white);
+}
+
+.psi-shell .psi-images figcaption {
+    padding: 11px 14px;
+
+    border-top:
+        1px solid
+        var(--psi-line);
+
+    background: var(--psi-white);
+    color: var(--psi-navy);
+
+    font-size: 0.8rem;
+    font-weight: 750;
+    line-height: 1.4;
+}
+
+
+/* ==========================================================================
+   Mask review form
+   ========================================================================== */
+
+.psi-shell .psi-reviewform {
+    display: grid;
+
+    gap: 14px;
+
+    padding: 22px 24px 24px;
+
+    border-top:
+        1px solid
+        var(--psi-line);
+}
+
+.psi-shell .psi-reviewform label {
+    max-width: 850px;
+}
+
+.psi-shell .psi-reviewform input[type="file"] {
+    display: block;
+
+    width: 100%;
+
+    margin-top: 8px;
+
+    color: var(--psi-muted);
+
+    font-size: 0.84rem;
+    font-weight: 450;
+}
+
+.psi-shell .psi-reviewform textarea {
+    width: 100%;
+    max-width: 850px;
+
+    margin: 7px 0 0;
+}
+
+.psi-shell .psi-reviewform .psi-actions {
+    margin-top: 5px;
+}
+
+
+/* ==========================================================================
+   Guidance and warnings
+   ========================================================================== */
+
+.psi-shell .psi-hint {
+    margin: 0;
+
+    color: #85621c;
+
+    font-size: 0.81rem;
+    line-height: 1.5;
+}
+
+.psi-shell .psi-reviewform .psi-hint {
+    max-width: 850px;
+}
+
+
+/* ==========================================================================
+   Prepare and publish
+   ========================================================================== */
+
+.psi-shell .psi-panel > .psi-actions {
+    margin: 0;
+    padding: 22px 24px 15px;
+}
+
+.psi-shell #psi-prepare,
+.psi-shell #psi-publish {
+    min-width: 185px;
+}
+
+.psi-shell .psi-mono {
+    margin: 0;
+    padding: 0 24px 15px;
+
+    overflow-wrap: anywhere;
+
+    color: var(--psi-muted);
+
+    font-family:
+        ui-monospace,
+        SFMono-Regular,
+        Consolas,
+        "Liberation Mono",
+        monospace;
+
+    font-size: 0.76rem;
+    line-height: 1.5;
+}
+
+.psi-shell .psi-panel > .psi-hint {
+    padding: 0 24px 22px;
+}
+
+
+/* ==========================================================================
+   Application messages
+   ========================================================================== */
+
+.psi-shell .psi-toast {
+    min-height: 0;
+
+    margin: 12px 0;
+    padding: 0;
+
+    color: var(--psi-blue);
+
+    font-size: 0.88rem;
+    font-weight: 650;
+    line-height: 1.5;
+}
+
+.psi-shell .psi-toast:empty {
+    display: none;
+}
+
+.psi-shell .psi-toast.error {
+    padding: 12px 15px;
+
+    border:
+        1px solid
+        #e1b8b5;
+
+    border-left:
+        4px solid
+        var(--psi-red);
+
+    background: #fff3f2;
+    color: var(--psi-red);
+}
+
+
+/* ==========================================================================
+   Page footer
+   ========================================================================== */
+
+.psi-shell .psi-footer {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+
+    gap: 8px;
+
+    margin: 28px 0 0;
+    padding: 16px 0 0;
+
+    border-top:
+        1px solid
+        var(--psi-line-dark);
+
+    background: transparent;
+    color: var(--psi-muted);
+
+    font-size: 0.72rem;
+    font-weight: 650;
+    letter-spacing: 0.04em;
+    line-height: 1.5;
+
+    text-transform: uppercase;
+}
+
+
+/* ==========================================================================
+   Accessibility
+   ========================================================================== */
+
+.psi-shell :focus-visible {
+    outline:
+        3px solid
+        rgba(23, 105, 170, 0.35);
+
+    outline-offset: 2px;
+}
+
+.psi-shell button,
+.psi-shell input,
+.psi-shell select,
+.psi-shell textarea {
+    accent-color: var(--psi-blue);
+}
+
+
+/* ==========================================================================
+   Responsive: medium screens
+   ========================================================================== */
+
+@media (max-width: 1000px) {
+
+    .psi-shell .psi-fields {
+        grid-template-columns:
+            repeat(
+                2,
+                minmax(0, 1fr)
+            );
+    }
+
+    .psi-shell .psi-fields label:last-child {
+        grid-column: 1 / -1;
+    }
+
+    .psi-shell .psi-images img {
+        max-height: 420px;
+    }
+}
+
+
+/* ==========================================================================
+   Responsive: tablet
+   ========================================================================== */
+
+@media (max-width: 760px) {
+
+    .psi-shell {
+        padding:
+            18px
+            16px
+            40px;
+    }
+
+    .psi-shell .psi-header {
+        align-items: flex-start;
+        flex-direction: column;
+
+        gap: 14px;
+
+        padding: 18px 0 22px;
+    }
+
+    .psi-shell .psi-header h1 {
+        font-size: 2.15rem;
+    }
+
+    .psi-shell .psi-tag {
+        align-self: flex-start;
+    }
+
+    .psi-shell .psi-fields {
+        grid-template-columns: 1fr;
+    }
+
+    .psi-shell .psi-fields label:last-child {
+        grid-column: auto;
+    }
+
+    .psi-shell .psi-dropgrid {
+        grid-template-columns: 1fr;
+    }
+
+    .psi-shell .psi-images {
+        grid-template-columns: 1fr;
+    }
+
+    .psi-shell .psi-images img {
+        max-height: 560px;
+    }
+
+    .psi-shell .psi-heading {
+        padding: 19px 20px;
+    }
+
+    .psi-shell #psi-upload,
+    .psi-shell .psi-images,
+    .psi-shell .psi-reviewform {
+        padding: 20px;
+    }
+
+    .psi-shell .psi-toolbar {
+        padding: 18px 20px;
+    }
+
+    .psi-shell .psi-summary {
+        padding: 0 20px 18px;
+    }
+
+    .psi-shell .psi-panel > .psi-actions {
+        padding: 20px 20px 15px;
+    }
+
+    .psi-shell .psi-mono {
+        padding-right: 20px;
+        padding-left: 20px;
+    }
+
+    .psi-shell .psi-panel > .psi-hint {
+        padding-right: 20px;
+        padding-left: 20px;
+    }
+}
+
+
+/* ==========================================================================
+   Responsive: mobile
+   ========================================================================== */
+
+@media (max-width: 520px) {
+
+    .psi-shell {
+        padding:
+            14px
+            12px
+            34px;
+    }
+
+    .psi-shell .psi-header h1 {
+        font-size: 1.9rem;
+    }
+
+    .psi-shell .psi-header p:not(.psi-kicker) {
+        font-size: 0.92rem;
+    }
+
+    .psi-shell .psi-panel {
+        margin-bottom: 15px;
+    }
+
+    .psi-shell .psi-heading {
+        padding: 17px;
+    }
+
+    .psi-shell .psi-heading h2 {
+        font-size: 1.35rem;
+    }
+
+    .psi-shell #psi-upload,
+    .psi-shell .psi-images,
+    .psi-shell .psi-reviewform {
+        padding: 17px;
+    }
+
+    .psi-shell .psi-drop {
+        min-height: 145px;
+
+        padding: 17px;
+    }
+
+    .psi-shell .psi-toolbar {
+        align-items: stretch;
+        flex-direction: column;
+
+        padding: 17px;
+    }
+
+    .psi-shell .psi-toolbar label,
+    .psi-shell .psi-toolbar button {
+        width: 100%;
+        max-width: none;
+    }
+
+    .psi-shell .psi-toolbar label {
+        flex: 0 1 auto;
+    }
+
+    .psi-shell .psi-actions {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .psi-shell .psi-actions button {
+        width: 100%;
+    }
+
+    .psi-shell .psi-panel > .psi-actions {
+        padding: 17px 17px 12px;
+    }
+
+    .psi-shell .psi-summary {
+        padding: 0 17px 17px;
+    }
+
+    .psi-shell .psi-mono {
+        padding-right: 17px;
+        padding-left: 17px;
+    }
+
+    .psi-shell .psi-panel > .psi-hint {
+        padding-right: 17px;
+        padding-left: 17px;
+    }
+
+    .psi-shell .psi-images img {
+        max-height: 440px;
+    }
+
+    .psi-shell .psi-footer {
+        gap: 5px;
+
+        font-size: 0.67rem;
+    }
+}
+
+
+/* ==========================================================================
+   Reduced motion
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+
+    .psi-shell button,
+    .psi-shell .psi-drop {
+        transition: none;
+    }
+}

@@ -1,12 +1,639 @@
 <!doctype html>
-<html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Paired Scan Ingestion | Music Annotation Control Centre</title><link rel="stylesheet" href="/static/paired-scan-ingestion/paired-scan-ingestion.css"></head>
-<body><nav aria-label="Control Centre" class="psi-suite-nav"><a href="index.html">Control Centre</a> &rsaquo; <a href="dataset_ingestion.html">Dataset ingestion</a> &rsaquo; <strong>Paired scans</strong></nav>
-<main class="psi-shell">
-<header class="psi-header"><div><p class="psi-kicker">01 / DATASET INGESTION · ALTERNATIVE EVIDENCE ROUTE</p><h1>Paired Scan Ingestion</h1><p>Import clean pages scanned before issue and the same physical pages scanned after return. Create reviewed, auditable A5_N88 evidence without modifying the current operator.</p></div><span class="psi-tag">REVIEW REQUIRED</span></header>
-<div class="psi-flow"><span>01 Upload pairs</span><b>›</b><span>02 Align</span><b>›</b><span>03 Review masks</span><b>›</b><span>04 Prepare</span><b>›</b><span>05 Publish evidence</span></div>
-<section class="psi-panel"><div class="psi-heading"><h2>New scan batch</h2><p>Use identical filename stems for the same physical page in both scan sets. The system never guesses from file order.</p></div><form id="psi-upload"><div class="psi-fields"><label>Batch name<input name="name" required maxlength="120" placeholder="Winter concert - returned parts"></label><label>Source group<input name="source_group" required maxlength="120" placeholder="Edition / score family / acquisition cohort"></label><label>Edition or source (optional)<input name="edition" maxlength="200" placeholder="Score title and publisher"></label></div><div class="psi-dropgrid"><label class="psi-drop">Clean scans <small>Before distribution</small><input id="psi-clean" type="file" name="clean" accept="image/*,.tif,.tiff" multiple required><span id="psi-clean-count">Choose clean files</span></label><label class="psi-drop">Returned scans <small>After collection</small><input id="psi-returned" type="file" name="returned" accept="image/*,.tif,.tiff" multiple required><span id="psi-returned-count">Choose returned files</span></label></div><div class="psi-actions"><button class="psi-primary" type="submit">Create batch</button><span id="psi-upload-status" role="status"></span></div></form></section>
-<section class="psi-panel"><div class="psi-heading"><h2>Batch workspace</h2><p>Select an existing batch, align new pages, and review the evidence before preparation.</p></div><div class="psi-toolbar"><label>Batch <select id="psi-batches"><option value="">Select batch</option></select></label><button id="psi-refresh" type="button">Refresh</button><button id="psi-align" type="button">Match and align pages</button></div><div id="psi-summary" class="psi-summary" aria-live="polite">No batch selected.</div><div class="psi-tablewrap"><table><thead><tr><th>Page identity</th><th>Registration</th><th>Review</th><th>Action</th></tr></thead><tbody id="psi-rows"></tbody></table></div></section>
-<section class="psi-panel" id="psi-review" hidden><div class="psi-heading"><h2>Page review <span id="psi-current-page"></span></h2><p>Difference masks are only suggestions. Inspect alignment and supply a corrected binary mask in aligned-page coordinates. White = annotation, black = background.</p></div><div class="psi-images"><figure><img id="psi-image-clean" alt="Clean scan"><figcaption>Clean reference</figcaption></figure><figure><img id="psi-image-returned" alt="Aligned returned scan"><figcaption>Aligned returned scan</figcaption></figure><figure><img id="psi-image-overlay" alt="Candidate difference overlay"><figcaption>Candidate difference overlay (not authoritative)</figcaption></figure><figure><img id="psi-image-candidate" alt="Candidate mask"><figcaption>Candidate mask (not authoritative)</figcaption></figure></div><div class="psi-reviewform"><label>Reviewed binary mask (PNG)<input id="psi-mask" type="file" accept="image/png,image/tiff,image/jpeg,.png,.tif,.tiff,.jpg,.jpeg"></label><button id="psi-mask-upload" type="button">Upload reviewed mask</button><label>Review notes<textarea id="psi-notes" rows="2" placeholder="Describe alignment checks and mask corrections"></textarea></label><div class="psi-actions"><button id="psi-approve" class="psi-primary" type="button">Approve reviewed page</button><button id="psi-reject" type="button">Return for correction</button></div><p class="psi-hint">Registration failures cannot be approved. Re-scan/re-align and start a new batch if registration is unreliable.</p></div></section>
-<section class="psi-panel"><div class="psi-heading"><h2>Prepare and publish</h2><p>Every page must pass registration and receive explicit mask review. Publication creates an immutable evidence record, not a dataset release or training run.</p></div><div class="psi-actions"><button id="psi-prepare" type="button">Prepare reviewed batch</button><button id="psi-publish" class="psi-primary" type="button" disabled>Publish evidence</button></div><p id="psi-lock" class="psi-mono"></p></section>
-<div class="psi-toast" id="psi-message" role="status" aria-live="polite"></div><footer>Music Annotation Control Centre · Separate A5_N88 paired evidence route · No automatic model promotion</footer>
-</main><script src="/static/paired-scan-ingestion/paired-scan-ingestion.js" defer></script></body></html>
+<html lang="en-GB">
+
+<head>
+    <meta charset="utf-8">
+
+    <meta
+        name="viewport"
+        content="width=device-width, initial-scale=1"
+    >
+
+    <title>
+        Paired Scan Ingestion | Music Annotation Control Centre
+    </title>
+
+    <!-- Global application styling -->
+    <link
+        rel="stylesheet"
+        href="/static/style.css"
+    >
+
+    <!-- Shared Control Centre navigation -->
+    <link
+        rel="stylesheet"
+        href="/static/control-centre/suite-nav.css"
+    >
+
+    <!-- Paired Scan Ingestion styling -->
+    <link
+        rel="stylesheet"
+        href="/static/paired-scan-ingestion/paired-scan-ingestion.css"
+    >
+</head>
+
+<body
+    data-suite-page="paired-ingestion"
+    data-release-name="Paired Scan Ingestion"
+>
+
+    <!-- ======================================================
+         Shared application header
+         ====================================================== -->
+
+    {% include 'partials/header.html' %}
+
+
+    <main class="psi-shell">
+
+        <!-- ==================================================
+             Shared workflow navigation
+             ================================================== -->
+
+        {% include 'partials/control_centre_nav.html' %}
+
+
+        <!-- ==================================================
+             Page introduction
+             ================================================== -->
+
+        <section
+            class="psi-header"
+            aria-labelledby="psi-page-title"
+        >
+            <div>
+                <p class="psi-kicker">
+                    STAGE 01 · ALTERNATIVE EVIDENCE INGESTION
+                </p>
+
+                <h1 id="psi-page-title">
+                    Paired Scan Ingestion
+                </h1>
+
+                <p>
+                    Import clean and returned music scans
+                    to create reviewed A5_N88 training evidence.
+                </p>
+            </div>
+
+            <span class="psi-tag">
+                REVIEW REQUIRED
+            </span>
+        </section>
+
+
+        <!-- ==================================================
+             New scan batch
+             ================================================== -->
+
+        <section
+            class="psi-panel"
+            aria-labelledby="psi-new-batch-title"
+        >
+            <div class="psi-heading">
+                <h2 id="psi-new-batch-title">
+                    New scan batch
+                </h2>
+
+                <p>
+                    Upload clean pages scanned before distribution
+                    and the corresponding pages scanned after
+                    collection.
+                </p>
+
+                <p>
+                    Matching pages must have identical filename
+                    stems. The application does not guess page
+                    identities from upload order.
+                </p>
+            </div>
+
+
+            <form
+                id="psi-upload"
+                enctype="multipart/form-data"
+            >
+
+                <!-- Batch details -->
+
+                <div class="psi-fields">
+
+                    <label>
+                        Batch name
+
+                        <input
+                            type="text"
+                            name="name"
+                            required
+                            maxlength="120"
+                            placeholder="Winter concert - returned parts"
+                        >
+                    </label>
+
+
+                    <label>
+                        Source group
+
+                        <input
+                            type="text"
+                            name="source_group"
+                            required
+                            maxlength="120"
+                            placeholder="Edition / score family / acquisition cohort"
+                        >
+                    </label>
+
+
+                    <label>
+                        Edition or source (optional)
+
+                        <input
+                            type="text"
+                            name="edition"
+                            maxlength="200"
+                            placeholder="Score title and publisher"
+                        >
+                    </label>
+
+                </div>
+
+
+                <!-- Scan uploads -->
+
+                <div class="psi-dropgrid">
+
+                    <label class="psi-drop">
+
+                        Clean scans
+
+                        <small>
+                            Scanned before distribution
+                        </small>
+
+                        <input
+                            id="psi-clean"
+                            type="file"
+                            name="clean"
+                            accept="image/png,image/jpeg,image/tiff,image/bmp,.png,.jpg,.jpeg,.tif,.tiff,.bmp"
+                            multiple
+                            required
+                        >
+
+                        <span id="psi-clean-count">
+                            Choose clean files
+                        </span>
+
+                    </label>
+
+
+                    <label class="psi-drop">
+
+                        Returned scans
+
+                        <small>
+                            Scanned after collection
+                        </small>
+
+                        <input
+                            id="psi-returned"
+                            type="file"
+                            name="returned"
+                            accept="image/png,image/jpeg,image/tiff,image/bmp,.png,.jpg,.jpeg,.tif,.tiff,.bmp"
+                            multiple
+                            required
+                        >
+
+                        <span id="psi-returned-count">
+                            Choose returned files
+                        </span>
+
+                    </label>
+
+                </div>
+
+
+                <!-- Create batch -->
+
+                <div class="psi-actions">
+
+                    <button
+                        class="psi-primary"
+                        type="submit"
+                    >
+                        Create batch
+                    </button>
+
+                    <span
+                        id="psi-upload-status"
+                        role="status"
+                        aria-live="polite"
+                    ></span>
+
+                </div>
+
+            </form>
+        </section>
+
+
+        <!-- ==================================================
+             Batch workspace
+             ================================================== -->
+
+        <section
+            class="psi-panel"
+            aria-labelledby="psi-workspace-title"
+        >
+
+            <div class="psi-heading">
+
+                <h2 id="psi-workspace-title">
+                    Batch workspace
+                </h2>
+
+                <p>
+                    Select a batch, align the page pairs
+                    and inspect the registration results.
+                </p>
+
+            </div>
+
+
+            <div class="psi-toolbar">
+
+                <label>
+                    Batch
+
+                    <select id="psi-batches">
+                        <option value="">
+                            Select batch
+                        </option>
+                    </select>
+                </label>
+
+
+                <button
+                    id="psi-refresh"
+                    type="button"
+                >
+                    Refresh
+                </button>
+
+
+                <button
+                    id="psi-align"
+                    type="button"
+                >
+                    Match and align pages
+                </button>
+
+            </div>
+
+
+            <div
+                id="psi-summary"
+                class="psi-summary"
+                role="status"
+                aria-live="polite"
+            >
+                No batch selected.
+            </div>
+
+
+            <!-- Page registration table -->
+
+            <div class="psi-tablewrap">
+
+                <table>
+
+                    <thead>
+                        <tr>
+                            <th scope="col">
+                                Page identity
+                            </th>
+
+                            <th scope="col">
+                                Registration
+                            </th>
+
+                            <th scope="col">
+                                Review
+                            </th>
+
+                            <th scope="col">
+                                Action
+                            </th>
+                        </tr>
+                    </thead>
+
+                    <tbody id="psi-rows">
+                    </tbody>
+
+                </table>
+
+            </div>
+
+        </section>
+
+
+        <!-- ==================================================
+             Page review
+             ================================================== -->
+
+        <section
+            class="psi-panel"
+            id="psi-review"
+            aria-labelledby="psi-review-title"
+            hidden
+        >
+
+            <div class="psi-heading">
+
+                <h2 id="psi-review-title">
+                    Page review
+
+                    <span id="psi-current-page">
+                    </span>
+                </h2>
+
+                <p>
+                    Compare the clean reference with the aligned
+                    returned scan and inspect the proposed
+                    annotation differences.
+                </p>
+
+                <p>
+                    The automatically generated difference mask
+                    is only a suggestion. A reviewed binary mask
+                    must be supplied before approval.
+                </p>
+
+            </div>
+
+
+            <!-- Page comparison images -->
+
+            <div class="psi-images">
+
+                <figure>
+
+                    <img
+                        id="psi-image-clean"
+                        alt="Clean reference page before distribution"
+                    >
+
+                    <figcaption>
+                        Clean reference
+                    </figcaption>
+
+                </figure>
+
+
+                <figure>
+
+                    <img
+                        id="psi-image-returned"
+                        alt="Returned music page aligned to the clean reference"
+                    >
+
+                    <figcaption>
+                        Aligned returned scan
+                    </figcaption>
+
+                </figure>
+
+
+                <figure>
+
+                    <img
+                        id="psi-image-overlay"
+                        alt="Candidate annotation differences overlaid on the returned page"
+                    >
+
+                    <figcaption>
+                        Candidate difference overlay
+                        (not authoritative)
+                    </figcaption>
+
+                </figure>
+
+
+                <figure>
+
+                    <img
+                        id="psi-image-candidate"
+                        alt="Automatically generated candidate annotation mask"
+                    >
+
+                    <figcaption>
+                        Candidate mask
+                        (not authoritative)
+                    </figcaption>
+
+                </figure>
+
+            </div>
+
+
+            <!-- Reviewed mask upload -->
+
+            <div class="psi-reviewform">
+
+                <label>
+                    Reviewed binary mask
+
+                    <input
+                        id="psi-mask"
+                        type="file"
+                        accept="image/png,.png"
+                    >
+                </label>
+
+
+                <p class="psi-hint">
+                    The reviewed mask must match the dimensions
+                    of the aligned clean reference.
+                    White pixels identify annotation;
+                    black pixels identify background.
+                </p>
+
+
+                <button
+                    id="psi-mask-upload"
+                    type="button"
+                >
+                    Upload reviewed mask
+                </button>
+
+
+                <!-- Review notes -->
+
+                <label>
+                    Review notes
+
+                    <textarea
+                        id="psi-notes"
+                        rows="3"
+                        placeholder="Describe alignment checks and mask corrections"
+                    ></textarea>
+                </label>
+
+
+                <!-- Review decisions -->
+
+                <div class="psi-actions">
+
+                    <button
+                        id="psi-approve"
+                        class="psi-primary"
+                        type="button"
+                    >
+                        Approve reviewed page
+                    </button>
+
+
+                    <button
+                        id="psi-reject"
+                        type="button"
+                    >
+                        Return for correction
+                    </button>
+
+                </div>
+
+
+                <p class="psi-hint">
+                    Registration failures cannot be approved.
+                    Correct the source scans and create a new
+                    batch if reliable alignment cannot be
+                    established.
+                </p>
+
+            </div>
+
+        </section>
+
+
+        <!-- ==================================================
+             Prepare and publish
+             ================================================== -->
+
+        <section
+            class="psi-panel"
+            aria-labelledby="psi-publish-title"
+        >
+
+            <div class="psi-heading">
+
+                <h2 id="psi-publish-title">
+                    Prepare and publish
+                </h2>
+
+                <p>
+                    Every page must pass registration checks
+                    and receive explicit mask approval.
+                </p>
+
+                <p>
+                    Preparation locks the reviewed evidence.
+                    Publication creates an immutable evidence
+                    record for subsequent A5_N88 dataset
+                    construction.
+                </p>
+
+            </div>
+
+
+            <div class="psi-actions">
+
+                <button
+                    id="psi-prepare"
+                    type="button"
+                >
+                    Prepare reviewed batch
+                </button>
+
+
+                <button
+                    id="psi-publish"
+                    class="psi-primary"
+                    type="button"
+                    disabled
+                >
+                    Publish evidence
+                </button>
+
+            </div>
+
+
+            <p
+                id="psi-lock"
+                class="psi-mono"
+            ></p>
+
+
+            <p class="psi-hint">
+                Publishing evidence does not create a training
+                dataset, train a model or promote a challenger.
+            </p>
+
+        </section>
+
+
+        <!-- ==================================================
+             Application messages
+             ================================================== -->
+
+        <div
+            id="psi-message"
+            class="psi-toast"
+            role="status"
+            aria-live="polite"
+        ></div>
+
+
+        <!-- ==================================================
+             Page footer
+             ================================================== -->
+
+        <footer class="psi-footer">
+
+            Music Annotation Control Centre
+
+            <span aria-hidden="true">
+                ·
+            </span>
+
+            A5_N88 paired evidence ingestion
+
+            <span aria-hidden="true">
+                ·
+            </span>
+
+            No automatic model promotion
+
+        </footer>
+
+    </main>
+
+
+    <!-- ======================================================
+         Shared application navigation
+         ====================================================== -->
+
+    <script
+        src="/static/control-centre/suite-nav.js"
+        defer
+    ></script>
+
+
+    <!-- ======================================================
+         Paired Scan Ingestion application
+         ====================================================== -->
+
+    <script
+        src="/static/paired-scan-ingestion/paired-scan-ingestion.js"
+        defer
+    ></script>
+
+</body>
+</html>

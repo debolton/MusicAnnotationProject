@@ -423,7 +423,7 @@ def model_evaluation_page(request:Request):
 app.include_router(paired_scan_router)
 @app.get('/paired-scan-ingestion',response_class=HTMLResponse)
 async def paired_scan_ingestion_page(request:Request):
-    return template.TemplateResponse('paired_scan_ingestion.html',{'request':request})
+    return templates.TemplateResponse('paired_scan_ingestion.html',{'request':request})
 
 
 
