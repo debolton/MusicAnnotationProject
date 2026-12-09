@@ -5,6 +5,16 @@ Deletion: add --execute --confirm-batch-id SAME_32_HEX
 Never touches releases. Refuses PREPARED/PUBLISHED and reviewed pages.
 """
 import argparse, boto3, json, re
+
+namespace: str = os.getenv('HF_S3_NAMESPACE','debolton').strip()
+bucket: str = (os.getenv('HF_EVIDENCE_BUCKET') or os.getenv('HF_S3_BUCKET') or 'MusicAnnotationProject-storage').strip()
+access_key: str = (os.getenv('HF_S3_ACCESS_KEY_ID') or os.getenv('AWS_ACCESS_KEY_ID') or '').strip()
+secret_key: str = (os.getenv('HF_S3_SECRET_ACCESS_KEY') or os.getenv('AWS_SECRET_ACCESS_KEY') or '').strip()
+endpoint: str = os.getenv('HF_S3_ENDPOINT_URL','').strip()
+region: str = os.getenv('HF_S3_REGION','us-east-1').strip() or 'us-east-1'
+prefix: str = os.getenv('HF_S3_PREFIX','music_annotation_evidence').strip().strip('/')
+
+
 p=argparse.ArgumentParser();p.add_argument('--bucket',required=True);p.add_argument('--batch-id',required=True)
 p.add_argument('--prefix',default='');p.add_argument('--execute',action='store_true');p.add_argument('--confirm-batch-id',default='')
 a=p.parse_args()
