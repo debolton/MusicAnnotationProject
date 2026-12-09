@@ -27,7 +27,4 @@ COPY . .
 
 EXPOSE 7860
 
-RUN python -m app.dataset_ingestion.s3_batch_cleanup \
-  --batch-id 61a7e5cefebe482aaf15bd0b4742dfd1 \
-
-# CMD ["sh", "-c", "python startup_gate.py && exec uvicorn app.main:app --host 0.0.0.0 --port 7860"]
+CMD ["sh", "-c", "python startup_gate.py && exec uvicorn app.main:app --host 0.0.0.0 --port 7860"]
