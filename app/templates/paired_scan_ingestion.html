@@ -436,7 +436,35 @@
 
             <!-- Reviewed mask upload -->
 
-            <div class="psi-reviewform">
+            
+              <!-- Registration review and in-browser mask editor -->
+              <div class="psi-reviewform" id="psi-editor-panel">
+                <h3>1. Registration decision</h3>
+                <p id="psi-registration-status" role="status"></p>
+                <label>Registration notes
+                  <textarea id="psi-registration-notes" rows="2" placeholder="Describe visual alignment checks"></textarea>
+                </label>
+                <div class="psi-actions">
+                  <button type="button" id="psi-registration-accept">Accept alignment</button>
+                  <button type="button" id="psi-registration-reject">Reject alignment</button>
+                </div>
+                <h3>2. Edit annotation mask</h3>
+                <p class="psi-hint">Paint white to add annotation; erase to remove false positives. Saving does not approve a page.</p>
+                <div class="psi-editor-tools">
+                  <label>Tool <select id="psi-tool"><option value="paint">Add annotation</option><option value="erase">Erase annotation</option></select></label>
+                  <label>Brush radius <input id="psi-brush" type="number" min="1" max="80" value="5"></label>
+                  <label>Zoom <select id="psi-zoom"><option value="1">100%</option><option value="2">200%</option><option value="4">400%</option></select></label>
+                  <label>Overlay opacity <input id="psi-opacity" type="range" min="0" max="100" value="55"></label>
+                </div>
+                <div class="psi-editor-viewport"><canvas id="psi-editor" aria-label="Editable annotation mask"></canvas></div>
+                <p id="psi-editor-status" role="status"></p>
+                <div class="psi-actions">
+                  <button type="button" id="psi-undo">Undo</button>
+                  <button type="button" id="psi-reset">Reload saved mask</button>
+                  <button type="button" id="psi-save" class="psi-primary">Save mask draft</button>
+                </div>
+              </div>
+<div class="psi-reviewform">
 
                 <label>
                     Reviewed binary mask
