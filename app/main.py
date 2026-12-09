@@ -426,10 +426,6 @@ async def paired_scan_ingestion_page(request:Request):
     return templates.TemplateResponse('paired_scan_ingestion.html',{'request':request})
 
 
-from app.paired_scan_web.web import router as experiment_router
-app.include_router(experiment_router)
-
-
 # ---------------------------------------------------------------------------
 # Routers
 # ---------------------------------------------------------------------------

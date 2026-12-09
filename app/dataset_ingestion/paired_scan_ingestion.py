@@ -148,6 +148,10 @@ def review_preview(clean: np.ndarray, aligned: np.ndarray, mask: np.ndarray):
     return cv2.addWeighted(cv2.cvtColor(aligned, cv2.COLOR_GRAY2BGR), .55, rgb, .45, 0)
 
 
+class RegistrationDecision(BaseModel):
+    accepted: bool
+    notes: str = Field(min_length=5, max_length=2000)
+
 class Review(BaseModel):
     approved: bool
     notes: str = Field(min_length=5, max_length=2000)
@@ -281,7 +285,7 @@ async def create_batch(name: Annotated[str, Form()], source_group: Annotated[str
     batch_id = uuid4().hex
     pages = {}
     for stem in sorted(sets['clean']):
-        record = {'status': 'UPLOADED', 'review': None, 'registration': None,
+        record = {'status': 'UPLOADED', 'review': None, 'registration': None, 'registration_review': None, 'mask_revision': None,
                   'files': {}, 'pair_id': None}
         for role in ('clean', 'returned'):
             filename, data = sets[role][stem]
@@ -323,7 +327,8 @@ def get_batch(batch_id: str):
     m, _ = load_manifest(batch_id)
     return {k: m[k] for k in ('batch_id', 'name', 'source_group', 'edition', 'state', 'lock_id')} | {
         'pages': [{'page': p, **{k: r[k] for k in ('status', 'registration', 'review', 'pair_id')},
-                   'candidate_version': r.get('candidate_version')}
+                   'candidate_version': r.get('candidate_version'),
+                     'registration_review': r.get('registration_review'), 'mask_revision': r.get('mask_revision')}
                   for p, r in sorted(m['pages'].items())]}
 
 
@@ -346,6 +351,7 @@ def align_batch(batch_id: str):
                     write_verified(page_path(batch_id, stem, filename), data)
                 candidate_outputs(batch_id, stem, clean, aligned, r)
                 r['registration'] = diagnostics
+                r['registration_review'] = None
                 r['status'] = ('NEEDS_REVIEW' if diagnostics['automatic_gate'] == 'PASS'
                                else 'REGISTRATION_REVIEW')
             except (ValueError, HTTPException, cv2.error) as exc:
@@ -403,15 +409,44 @@ def image(batch_id: str, page: str, kind: str):
                     headers={'Cache-Control': 'no-store'})
 
 
+def registration_accepted(r):
+    """A manual decision is tied to exact aligned and homography bytes."""
+    d = r.get('registration_review') or {}
+    if not d.get('accepted'):
+        return False
+    return bool(d.get('aligned_sha256') and d.get('homography_sha256'))
+
+@router.post('/batches/{batch_id}/pages/{page}/registration-review')
+def registration_review(batch_id: str, page: str, decision: RegistrationDecision):
+    with GUARD:
+        m, etag = load_manifest(batch_id)
+        r = page_record(m, page)
+        if m['state'] != 'DRAFT' or r['status'] not in ('REGISTRATION_REVIEW', 'NEEDS_REVIEW', 'REVIEWED'):
+            raise HTTPException(409, 'Page must be aligned in a draft batch')
+        if not r.get('registration') or r['registration'].get('automatic_gate') == 'FAIL':
+            raise HTTPException(409, 'Failed registration cannot be manually accepted')
+        aligned_hash = digest(read_obj(page_path(batch_id, page, 'returned_aligned.png')))
+        homography_hash = digest(read_obj(page_path(batch_id, page, 'homography.json')))
+        r['registration_review'] = {'accepted': decision.accepted, 'notes': decision.notes,
+                                    'reviewed_utc': utc(), 'aligned_sha256': aligned_hash,
+                                    'homography_sha256': homography_hash}
+        r['review'] = None
+        r['status'] = 'NEEDS_REVIEW' if decision.accepted else 'REGISTRATION_REVIEW'
+        save_manifest(batch_id, m, etag)
+        return {'page': page, 'status': r['status'], 'registration_review': r['registration_review']}
+
 @router.put('/batches/{batch_id}/pages/{page}/mask')
 async def upload_mask(batch_id: str, page: str, mask: UploadFile = File(...)):
     with GUARD:
         m, etag = load_manifest(batch_id)
         r = page_record(m, page)
-        if m['state'] != 'DRAFT':
-            raise HTTPException(409, 'Batch already prepared')
-        if r['status'] not in ('NEEDS_REVIEW', 'REGISTRATION_REVIEW', 'REVIEWED'):
-            raise HTTPException(409, 'Align page first')
+        if m['state'] != 'DRAFT' or r['status'] not in ('NEEDS_REVIEW', 'REGISTRATION_REVIEW', 'REVIEWED'):
+            raise HTTPException(409, 'Align page in a draft batch first')
+        if not registration_accepted(r):
+            raise HTTPException(409, 'Accept registration before saving mask')
+        if (digest(read_obj(page_path(batch_id,page,'returned_aligned.png'))) != r['registration_review']['aligned_sha256'] or
+            digest(read_obj(page_path(batch_id,page,'homography.json'))) != r['registration_review']['homography_sha256']):
+            raise HTTPException(409, 'Registration evidence changed since acceptance')
         data = await mask.read(MAX_FILE + 1)
         if len(data) > MAX_FILE:
             raise HTTPException(413, 'Mask exceeds size limit')
@@ -419,15 +454,20 @@ async def upload_mask(batch_id: str, page: str, mask: UploadFile = File(...)):
         clean = grayscale(read_obj(page_path(batch_id, page, 'clean.png')))
         if raw.shape != clean.shape:
             raise HTTPException(422, 'Mask dimensions do not match')
-        binary = np.where(raw > 127, 255, 0).astype(np.uint8)
-        encoded = png(binary)
+        # Exact binary PNG: white annotation, black background. No resizing.
+        encoded = png(np.where(raw > 127, 255, 0).astype(np.uint8))
+        revision = uuid4().hex
+        revision_path = f'mask_revisions/{revision}.png'
+        write_verified(page_path(batch_id, page, revision_path), encoded, if_none=True)
+        # Existing canonical path is retained for downstream lock/release compatibility.
         write_verified(page_path(batch_id, page, 'authoritative_mask.png'), encoded)
+        r['mask_revision'] = {'id': revision, 'path': revision_path, 'sha256': digest(encoded),
+                              'saved_utc': utc(), 'state': 'DRAFT'}
         r['review'] = None
-        r['status'] = ('NEEDS_REVIEW' if r['registration']['automatic_gate'] == 'PASS'
-                       else 'REGISTRATION_REVIEW')
+        r['status'] = 'NEEDS_REVIEW'
         save_manifest(batch_id, m, etag)
-        return {'page': page, 'mask_sha256': digest(encoded), 'status': r['status']}
-
+        return {'page': page, 'mask_sha256': digest(encoded), 'mask_revision': revision,
+                'status': r['status']}
 
 @router.post('/batches/{batch_id}/pages/{page}/review')
 def review_page(batch_id: str, page: str, decision: Review):
@@ -438,8 +478,10 @@ def review_page(batch_id: str, page: str, decision: Review):
             raise HTTPException(409, 'Batch already prepared')
         if r['status'] not in ('NEEDS_REVIEW', 'REGISTRATION_REVIEW', 'REVIEWED'):
             raise HTTPException(409, 'Align page first')
-        if decision.approved and r['registration']['automatic_gate'] != 'PASS':
-            raise HTTPException(409, 'Registration gate failed')
+        if decision.approved and not registration_accepted(r):
+            raise HTTPException(409, 'Registration not manually accepted')
+        if decision.approved and (digest(read_obj(page_path(batch_id,page,'returned_aligned.png'))) != r['registration_review']['aligned_sha256'] or digest(read_obj(page_path(batch_id,page,'homography.json'))) != r['registration_review']['homography_sha256']):
+            raise HTTPException(409, 'Accepted registration evidence changed')
         mask_hash = None
         if decision.approved:
             try:
@@ -448,9 +490,13 @@ def review_page(batch_id: str, page: str, decision: Review):
                 if exc.status_code == 404:
                     raise HTTPException(409, 'Upload reviewed authoritative mask first') from exc
                 raise
+        if decision.approved and (not r.get('mask_revision') or r['mask_revision']['sha256'] != mask_hash):
+            raise HTTPException(409, 'Current saved mask revision is missing or changed')
         r['review'] = {'approved': decision.approved, 'notes': decision.notes,
                        'reviewed_utc': utc(), 'mask_sha256': mask_hash}
         r['status'] = 'REVIEWED' if decision.approved else 'NEEDS_REVIEW'
+        if decision.approved:
+            r['mask_revision']['state'] = 'APPROVED'
         save_manifest(batch_id, m, etag)
         return {'page': page, 'status': r['status']}
 
@@ -458,7 +504,7 @@ def review_page(batch_id: str, page: str, decision: Review):
 def lock_payload(batch_id, m):
     entries = []
     for page, r in sorted(m['pages'].items()):
-        if r['status'] != 'REVIEWED' or not r['review'] or not r['review']['approved']:
+        if r['status'] != 'REVIEWED' or not r['review'] or not r['review']['approved'] or not registration_accepted(r):
             raise HTTPException(409, f'Page {page} not approved')
         files = {}
         for filename in ('clean_original.bin', 'returned_original.bin', 'clean.png',
@@ -466,7 +512,12 @@ def lock_payload(batch_id, m):
             files[filename] = digest(read_obj(page_path(batch_id, page, filename)))
         if files['authoritative_mask.png'] != r['review']['mask_sha256']:
             raise HTTPException(409, f'Mask changed after review: {page}')
+        if (files['returned_aligned.png'] != r['registration_review']['aligned_sha256'] or files['homography.json'] != r['registration_review']['homography_sha256']):
+            raise HTTPException(409, f'Registration evidence changed: {page}')
+        if not r.get('mask_revision') or r['mask_revision']['sha256'] != files['authoritative_mask.png']:
+            raise HTTPException(409, f'Mask revision mismatch: {page}')
         entries.append({'page': page, 'files': files, 'registration': r['registration'],
+                        'registration_review': r['registration_review'], 'mask_revision': r['mask_revision'],
                         'review': r['review']})
     return {'schema': 'paired-scans-v1', 'batch_id': batch_id,
             'source_group': m['source_group'], 'edition': m['edition'],

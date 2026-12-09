@@ -1175,3 +1175,8 @@
         transition: none;
     }
 }
+.psi-shell .psi-editor-tools {display:flex;flex-wrap:wrap;gap:14px;align-items:end}
+.psi-shell .psi-editor-tools label {flex:1 1 140px}
+.psi-shell .psi-editor-viewport {height:620px;overflow:auto;border:1px solid #aab4c0;background:#dfe5ea;touch-action:none}
+.psi-shell #psi-editor {display:block;max-width:none;cursor:crosshair;touch-action:none;image-rendering:auto}
+.psi-shell #psi-editor-status {font-size:.82rem;color:var(--psi-muted)}
