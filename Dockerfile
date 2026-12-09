@@ -28,8 +28,6 @@ COPY . .
 EXPOSE 7860
 
 RUN python s3_batch_cleanup.py \
-  --bucket MusicAnnotationProject-storage \
   --batch-id 61a7e5cefebe482aaf15bd0b4742dfd1 \
-  --prefix debolton
 
 # CMD ["sh", "-c", "python startup_gate.py && exec uvicorn app.main:app --host 0.0.0.0 --port 7860"]
