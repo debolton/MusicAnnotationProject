@@ -10,7 +10,6 @@ RUN apt-get update \
         build-essential \
     && rm -rf /var/lib/apt/lists/*
 
-
 WORKDIR /code
 
 RUN python -m pip uninstall -y \
@@ -24,9 +23,13 @@ COPY requirements.txt .
 
 RUN pip install --no-cache-dir -r requirements.txt 
 
-
 COPY . .
 
 EXPOSE 7860
 
-CMD ["sh", "-c", "python startup_gate.py && exec uvicorn app.main:app --host 0.0.0.0 --port 7860"]
+RUN python s3_batch_cleanup.py \
+  --bucket MusicAnnotationProject-storage \
+  --batch-id 61a7e5cefebe482aaf15bd0b4742dfd1 \
+  --prefix debolton
+
+# CMD ["sh", "-c", "python startup_gate.py && exec uvicorn app.main:app --host 0.0.0.0 --port 7860"]

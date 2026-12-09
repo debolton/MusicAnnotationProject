@@ -21,7 +21,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from . import storage as store
-from .paired_scan_registration_fix import aligned_pair
+
 
 
 router = APIRouter(prefix='/api/paired-scan-ingestion', tags=['paired-scan-ingestion'])
