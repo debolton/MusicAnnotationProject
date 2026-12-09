@@ -20,7 +20,7 @@ import argparse
 import json
 import re
 
-from app.dataset_ingestion import storage as store
+from . import storage as store
 
 
 PAIRED_PREFIX = "paired_scan_evidence/v1/batches"
