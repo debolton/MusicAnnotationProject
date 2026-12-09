@@ -427,7 +427,9 @@ async def paired_scan_ingestion_page(request:Request):
 
 from app.dataset_ingestion.paired_scan_editor import router as paired_editor_router
 app.include_router(paired_editor_router)
-
+@app.get('/paired-scan-editor',response_class=HTMLResponse)
+def paired_scan_editor_page(request:Request):
+    return templates.TemplateResponse('paired_scan_editor.html',{'request':request})
 
 
 # ---------------------------------------------------------------------------
