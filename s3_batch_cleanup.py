@@ -4,7 +4,7 @@ Usage: python s3_batch_cleanup.py --bucket NAME --batch-id 32_HEX --prefix OPTIO
 Deletion: add --execute --confirm-batch-id SAME_32_HEX
 Never touches releases. Refuses PREPARED/PUBLISHED and reviewed pages.
 """
-import argparse, boto3, json, re
+import argparse, boto3, json, re, os
 
 namespace: str = os.getenv('HF_S3_NAMESPACE','debolton').strip()
 bucket: str = (os.getenv('HF_EVIDENCE_BUCKET') or os.getenv('HF_S3_BUCKET') or 'MusicAnnotationProject-storage').strip()
