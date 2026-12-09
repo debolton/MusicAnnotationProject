@@ -425,6 +425,10 @@ app.include_router(paired_scan_router)
 async def paired_scan_ingestion_page(request:Request):
     return templates.TemplateResponse('paired_scan_ingestion.html',{'request':request})
 
+from app.dataset_ingestion.paired_scan_editor import router as paired_editor_router
+app.include_router(paired_editor_router)
+
+
 
 # ---------------------------------------------------------------------------
 # Routers
