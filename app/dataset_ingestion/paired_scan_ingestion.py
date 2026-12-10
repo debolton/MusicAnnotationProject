@@ -403,36 +403,184 @@ def get_batch(batch_id: str):
                   for p, r in sorted(m['pages'].items())]}
 
 
-@router.post('/batches/{batch_id}/align')
-def align_batch(batch_id: str):
+def _optional_object(path):
+    try:
+        return read_obj(path)
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            return None
+        raise
+
+
+def _immutable_page_object(batch_id, page, name, data):
+    path = page_path(batch_id, page, name)
+    old = _optional_object(path)
+    if old is None:
+        try:
+            write_verified(path, data, if_none=True)
+        except HTTPException as exc:
+            if exc.status_code != 409 or read_obj(path) != data:
+                raise
+    elif old != data:
+        raise HTTPException(409, f'{page}: existing {name} conflicts with computed evidence')
+    return data
+
+
+def _recover_registration(batch_id, page, clean, returned):
+    """Recover complete persisted evidence without claiming original RANSAC diagnostics.
+
+    Returns None only if no registration objects exist. Partial or conflicting
+    evidence is never silently accepted or overwritten.
+    """
+    names = ('clean.png', 'returned_aligned.png', 'homography.json')
+    raw = {name: _optional_object(page_path(batch_id, page, name)) for name in names}
+    if all(v is None for v in raw.values()):
+        return None
+    if any(v is None for v in raw.values()):
+        raise HTTPException(409, f'{page}: partial registration objects in S3; manual investigation required')
+    try:
+        saved_clean = grayscale(raw['clean.png'])
+        aligned = grayscale(raw['returned_aligned.png'])
+        H = np.asarray(json.loads(raw['homography.json']), dtype=np.float64)
+        if H.shape != (3, 3) or not np.isfinite(H).all() or abs(np.linalg.det(H)) < 1e-12:
+            raise ValueError('Invalid homography')
+        if saved_clean.shape != clean.shape or not np.array_equal(saved_clean, clean):
+            raise ValueError('Clean input does not match stored registration')
+        if aligned.shape != clean.shape:
+            raise ValueError('Aligned image dimensions differ')
+        replay = cv2.warpPerspective(returned, H, (clean.shape[1], clean.shape[0]),
+                                     flags=cv2.INTER_CUBIC, borderValue=255)
+        if not np.array_equal(replay, aligned):
+            raise ValueError('Homography does not reproduce aligned image')
+        valid = cv2.warpPerspective(np.full(returned.shape, 255, np.uint8), H,
+                                    (clean.shape[1], clean.shape[0]),
+                                    flags=cv2.INTER_NEAREST) > 0
+        agreement = _agreement(clean, aligned, valid)
+        if not all(np.isfinite(x) for x in agreement.values()):
+            raise ValueError('Invalid registration agreement')
+    except (ValueError, TypeError, KeyError, cv2.error, np.linalg.LinAlgError) as exc:
+        raise HTTPException(409, f'{page}: stored registration cannot be verified: {exc}') from exc
+    diagnostics = {
+        'automatic_gate': 'REVIEW', 'recovered_from_s3': True,
+        'registration_settings': REG, 'matches': None, 'inliers': None,
+        'inlier_percentage': None, 'valid_coverage': float(valid.mean()),
+        'agreement': agreement,
+        'reason': 'Verified stored homography by exact replay; original RANSAC diagnostics unavailable'}
+    return aligned, raw, diagnostics
+
+
+def _resume_candidate(batch_id, page, clean, aligned, record):
+    """Verify the deterministic version or create missing candidate objects."""
+    strength, mask = candidate_mask(clean, aligned)
+    settings = {'algorithm': MASK_VERSION, 'settings': AM,
+                'clean_sha256': digest(png(clean)), 'aligned_sha256': digest(png(aligned))}
+    version = digest(canonical(settings))[:16]
+    base = f'candidate_versions/{version}'
+    expected = {'candidate_mask.png': png(mask), 'strength.png': png(strength),
+                'overlay.png': png(review_preview(clean, aligned, mask))}
+    diagnostics_path = page_path(batch_id, page, f'{base}/candidate_diagnostics.json')
+    existing_diagnostics = _optional_object(diagnostics_path)
+    if existing_diagnostics is not None:
+        try:
+            diag = json.loads(existing_diagnostics)
+            if any(diag.get(k) != v for k, v in settings.items()):
+                raise ValueError('Candidate source/settings identity mismatch')
+            if diag.get('candidate_pixels') != int(np.count_nonzero(mask)):
+                raise ValueError('Candidate pixel count mismatch')
+            if diag.get('strength_nonzero_pixels') != int(np.count_nonzero(strength)):
+                raise ValueError('Candidate strength count mismatch')
+        except (ValueError, TypeError, KeyError) as exc:
+            raise HTTPException(409, f'{page}: candidate diagnostics conflict: {exc}') from exc
+    for name, data in expected.items():
+        _immutable_page_object(batch_id, page, f'{base}/{name}', data)
+    if existing_diagnostics is None:
+        diagnostics = canonical({**settings, 'candidate_pixels': int(np.count_nonzero(mask)),
+                                 'strength_nonzero_pixels': int(np.count_nonzero(strength)),
+                                 'created_utc': utc()})
+        _immutable_page_object(batch_id, page, f'{base}/candidate_diagnostics.json', diagnostics)
+    record['candidate_version'] = version
+    record['candidate_algorithm'] = MASK_VERSION
+    record['candidate_settings'] = dict(AM)
+    return version
+
+
+def _resume_batch(batch_id):
     with GUARD:
         m, etag = load_manifest(batch_id)
         if m['state'] != 'DRAFT':
-            raise HTTPException(409, 'Only draft batches may be aligned')
-        for stem, r in m['pages'].items():
+            raise HTTPException(409, 'Only draft batches may resume')
+        results = []
+        for page, r in sorted(m['pages'].items()):
             if r['status'] not in ('UPLOADED', 'REGISTRATION_FAILED'):
+                results.append({'page': page, 'action': 'preserved', 'status': r['status']})
                 continue
             try:
-                clean = grayscale(read_obj(page_path(batch_id, stem, 'clean_original.bin')))
-                returned = grayscale(read_obj(page_path(batch_id, stem, 'returned_original.bin')))
-                aligned, H, diagnostics = aligned_pair(clean, returned)
-                objects = {'clean.png': png(clean), 'returned_aligned.png': png(aligned),
-                           'homography.json': canonical(H.tolist())}
-                for filename, data in objects.items():
-                    write_verified(page_path(batch_id, stem, filename), data)
-                candidate_outputs(batch_id, stem, clean, aligned, r)
+                originals = {}
+                for role in ('clean', 'returned'):
+                    data = read_obj(page_path(batch_id, page, f'{role}_original.bin'))
+                    expected_hash = r.get('files', {}).get(role, {}).get('sha256')
+                    if not expected_hash or digest(data) != expected_hash:
+                        raise HTTPException(409, f'{page}: {role} source SHA-256 mismatch')
+                    originals[role] = data
+                clean, returned = grayscale(originals['clean']), grayscale(originals['returned'])
+                recovered = _recover_registration(batch_id, page, clean, returned)
+                if recovered is None:
+                    aligned, H, diagnostics = aligned_pair(clean, returned)
+                    objects = {'clean.png': png(clean), 'returned_aligned.png': png(aligned),
+                               'homography.json': canonical(H.tolist())}
+                    for name, data in objects.items():
+                        _immutable_page_object(batch_id, page, name, data)
+                    action = 'registered'
+                else:
+                    aligned, objects, diagnostics = recovered
+                    action = 'recovered'
+                version = _resume_candidate(batch_id, page, clean, aligned, r)
                 r['registration'] = diagnostics
-                r['registration_review'] = {'accepted': True, 'automatic': True, 'notes': 'Registration completed; human review of annotation mask required', 'reviewed_utc': utc(), 'aligned_sha256': digest(objects['returned_aligned.png']), 'homography_sha256': digest(objects['homography.json'])}
-                r['status'] = ('NEEDS_REVIEW' if diagnostics['automatic_gate'] == 'PASS'
-                               else 'REGISTRATION_REVIEW')
-            except (ValueError, HTTPException, cv2.error) as exc:
-                if isinstance(exc, HTTPException) and exc.status_code >= 500:
+                r['registration_review'] = {
+                    'accepted': True, 'automatic': True,
+                    'notes': ('Recovered registration verified by exact replay; inspect alignment and mask'
+                              if recovered else 'Registration completed; human review of annotation mask required'),
+                    'reviewed_utc': utc(),
+                    'aligned_sha256': digest(objects['returned_aligned.png']),
+                    'homography_sha256': digest(objects['homography.json'])}
+                r['review'] = None
+                r['status'] = 'REGISTRATION_REVIEW'
+                r['resume_audit'] = {'utc': utc(), 'action': action,
+                                     'candidate_version': version,
+                                     'clean_original_sha256': digest(originals['clean']),
+                                     'returned_original_sha256': digest(originals['returned']),
+                                     'aligned_sha256': digest(objects['returned_aligned.png']),
+                                     'homography_sha256': digest(objects['homography.json'])}
+                results.append({'page': page, 'action': action, 'status': r['status'],
+                                'candidate_version': version})
+            except HTTPException as exc:
+                if exc.status_code >= 500:
                     raise
+                # Keep original manifest status for evidence conflicts, allowing diagnosis.
+                if exc.status_code == 409:
+                    results.append({'page': page, 'action': 'blocked', 'status': r['status'],
+                                    'reason': str(exc.detail)})
+                else:
+                    r['status'] = 'REGISTRATION_FAILED'
+                    r['registration'] = {'automatic_gate': 'FAIL', 'error': str(exc.detail)}
+                    results.append({'page': page, 'action': 'failed', 'reason': str(exc.detail)})
+            except (ValueError, cv2.error) as exc:
                 r['status'] = 'REGISTRATION_FAILED'
                 r['registration'] = {'automatic_gate': 'FAIL', 'error': str(exc)}
+                results.append({'page': page, 'action': 'failed', 'reason': str(exc)})
             save_manifest(batch_id, m, etag)
             m, etag = load_manifest(batch_id)
-    return get_batch(batch_id)
+        return {'batch_id': batch_id, 'results': results, 'batch': get_batch(batch_id)}
+
+
+@router.post('/batches/{batch_id}/resume')
+def resume_batch(batch_id: str):
+    return _resume_batch(batch_id)
+
+
+@router.post('/batches/{batch_id}/align')
+def align_batch(batch_id: str):
+    return _resume_batch(batch_id)['batch']
 
 
 @router.post('/batches/{batch_id}/candidate/rebuild')
