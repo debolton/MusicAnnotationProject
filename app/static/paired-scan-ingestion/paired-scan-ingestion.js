@@ -40,9 +40,9 @@
       button.addEventListener('click', () => inspect(p.page).catch(e => message(e.message, true))); action.append(button); row.append(action);
       $('psi-rows').append(row);
     }
-    $('psi-prepare').disabled = b.state !== 'DRAFT' || !b.pages.every(p => p.status === 'REVIEWED');
-    $('psi-publish').disabled = b.state !== 'PREPARED';
-    $('psi-lock').textContent = b.lock_id ? `Evidence lock: ${b.lock_id}` : ''; 
+    if ($('psi-prepare')) $('psi-prepare').disabled = b.state !== 'DRAFT' || !b.pages.every(p => p.status === 'REVIEWED');
+    if ($('psi-publish')) $('psi-publish').disabled = b.state !== 'PREPARED';
+    if ($('psi-lock')) $('psi-lock').textContent = b.lock_id ? `Evidence lock: ${b.lock_id}` : ''; 
   }
   async function inspect(page) {
     state.page = page; $('psi-review').hidden = false; $('psi-current-page').textContent = `· ${page}`;
@@ -75,8 +75,8 @@
       qaCtx.putImageData(frame,0,0);$('psi-qa-position').textContent=`Tile ${qa.index+1} of ${t.cols*t.rows}`;$('psi-qa-details').textContent=`${qa.w} x ${qa.h} pixels | ${dirty?'Unsaved changes':'Saved mask loaded'}`;
     }
     async function qaImage(kind){const img=new Image();img.src=url(state.page,kind);await img.decode();return img;}
-    async function qaOpen(){if(!state.page)throw Error('Select a page');const r=state.batch.pages.find(x=>x.page===state.page);if(r.status==='REGISTRATION_FAILED'||!r.registration_review?.accepted)throw Error('Registration must succeed before editing the mask');
-      const image=await qaImage('returned');let maskImg;try{maskImg=await qaImage('reviewed');}catch(_){maskImg=await qaImage('candidate');}
+    async function qaOpen(){if(!state.page)throw Error('Select a page');const r=state.batch.pages.find(x=>x.page===state.page);if(r.status==='REGISTRATION_FAILED'||!r.registration_review?.accepted)throw Error('Registration must be accepted before editing the mask');
+      const image=await qaImage('returned');let maskImg;try{maskImg=await qaImage('reviewed');}catch(_){maskImg=await qaImage('candidate');}if(maskImg.naturalWidth!==image.naturalWidth||maskImg.naturalHeight!==image.naturalHeight)throw Error('Mask and aligned page dimensions differ');
       const c=document.createElement('canvas');c.width=image.naturalWidth;c.height=image.naturalHeight;const cx=c.getContext('2d',{willReadFrequently:true});cx.drawImage(maskImg,0,0,c.width,c.height);const data=cx.getImageData(0,0,c.width,c.height).data,mask=new Uint8Array(c.width*c.height);
       for(let i=0;i<mask.length;i++)mask[i]=data[i*4]>127?255:0;
       qa={image,mask,w:c.width,h:c.height,index:0};qaUndo=[];qaRedo=[];dirty=false;$('psi-qa-page').textContent=state.page;$('psi-qa').hidden=false;qaStatus('Ready');qaRender();
