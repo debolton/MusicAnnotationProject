@@ -26,6 +26,8 @@
     if (!$('psi-batches').value) { state.batch = null; $('psi-rows').replaceChildren(); return; }
     state.batch = await api(`/batches/${$('psi-batches').value}`);
     const b = state.batch;
+    const resumeButton = $('psi-resume');
+    if (resumeButton) resumeButton.hidden = !(b.state === 'DRAFT' && b.pages.some(p => ['UPLOADED','REGISTRATION_FAILED'].includes(p.status)));
     $('psi-summary').textContent = `${b.name} · ${b.source_group} · ${b.pages.length} page(s) · ${b.state} · ${b.pages.filter(p => p.status === 'REVIEWED').length} reviewed`;
     $('psi-rows').replaceChildren();
     for (const p of b.pages) {
@@ -161,6 +163,14 @@ $('psi-clean').addEventListener('change', e => $('psi-clean-count').textContent 
     const data = new FormData(e.target); const result = await api('/batches/process', {method: 'POST', body: data});
     message(`Batch processed: ${result.pages.length} matched pages. Review each page.`); await listBatches(result.batch_id);
   }); });
+  $('psi-resume').addEventListener('click', e => busy(e.target, async () => {
+    if (!state.batch) throw Error('Select a batch');
+    const result = await api(`/batches/${state.batch.batch_id}/resume`, {method: 'POST'});
+    const counts = {};
+    for (const r of result.results) counts[r.action] = (counts[r.action] || 0) + 1;
+    await loadBatch();
+    message('Resume: ' + Object.entries(counts).map(([k,v]) => `${v} ${k.replaceAll('_',' ')}`).join(', '), Boolean(counts.blocked || counts.failed));
+  }));
   $('psi-refresh').addEventListener('click', e => busy(e.target, () => listBatches()));
   $('psi-batches').addEventListener('change', () => loadBatch().catch(e => message(e.message, true)));
   $('psi-approve').addEventListener('click', e => busy(e.target, () => review(true)));
