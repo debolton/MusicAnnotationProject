@@ -1,44 +1,22 @@
-<!doctype html>
+<!DOCTYPE html>
+
 <html lang="en-GB">
-
 <head>
-    <meta charset="utf-8">
-
-    <meta
-        name="viewport"
-        content="width=device-width, initial-scale=1"
-    >
-
-    <title>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1" name="viewport"/>
+<title>
         Paired Scan Ingestion | Music Annotation Control Centre
     </title>
-    <link rel="icon" type="image/x-icon" href="/static/icons/favicon.ico">
-
-    <!-- Global application styling -->
-    <link
-        rel="stylesheet"
-        href="/static/style.css"
-    >
-
-    <!-- Shared Control Centre navigation -->
-    <link
-        rel="stylesheet"
-        href="/static/control-centre/suite-nav.css"
-    >
-
-    <!-- Paired Scan Ingestion styling -->
-    <link
-        rel="stylesheet"
-        href="/static/paired-scan-ingestion/paired-scan-ingestion.css"
-    >
+<link href="/static/icons/favicon.ico" rel="icon" type="image/x-icon"/>
+<!-- Global application styling -->
+<link href="/static/style.css" rel="stylesheet"/>
+<!-- Shared Control Centre navigation -->
+<link href="/static/control-centre/suite-nav.css" rel="stylesheet"/>
+<!-- Paired Scan Ingestion styling -->
+<link href="/static/paired-scan-ingestion/paired-scan-ingestion.css" rel="stylesheet"/>
 </head>
-
-<body
-    data-suite-page="paired-ingestion"
-    data-release-name="Paired Scan Ingestion"
->
-
-    <!-- ======================================================
+<body data-release-name="Paired Scan Ingestion" data-suite-page="paired-ingestion">
+<!-- ======================================================
          Shared application header
          ====================================================== -->
 
@@ -46,8 +24,7 @@
 
 
     <main class="psi-shell">
-
-        <!-- ==================================================
+<!-- ==================================================
              Shared workflow navigation
              ================================================== -->
 
@@ -57,562 +34,276 @@
         <!-- ==================================================
              Page introduction
              ================================================== -->
-
-        <section
-            class="psi-header"
-            aria-labelledby="psi-page-title"
-        >
-            <div>
-                <p class="psi-kicker">
+<section aria-labelledby="psi-page-title" class="psi-header">
+<div>
+<p class="psi-kicker">
                     STAGE 01 · ALTERNATIVE EVIDENCE INGESTION
                 </p>
-
-                <h1 id="psi-page-title">
+<h1 id="psi-page-title">
                     Paired Scan Ingestion
                 </h1>
-
-                <p>
+<p>
                     Import clean and returned music scans
                     to create reviewed A5_N88 training evidence.
                 </p>
-            </div>
-
-            <span class="psi-tag">
+</div>
+<span class="psi-tag">
                 REVIEW REQUIRED
             </span>
-        </section>
-
-
-        <!-- ==================================================
+</section>
+<!-- ==================================================
              New scan batch
              ================================================== -->
-
-        <section
-            class="psi-panel"
-            aria-labelledby="psi-new-batch-title"
-        >
-            <div class="psi-heading">
-                <h2 id="psi-new-batch-title">
-                    New scan batch
-                </h2>
-
-                <p>
+<section aria-labelledby="psi-new-batch-title" class="psi-panel">
+<div class="psi-heading">
+<h2 id="psi-new-batch-title">1. Import &amp; Process</h2>
+<p>
                     Upload clean pages scanned before distribution
                     and the corresponding pages scanned after
                     collection.
                 </p>
-
-                <p>
+<p>
                     Matching pages must have identical filename
                     stems. The application does not guess page
                     identities from upload order.
                 </p>
-            </div>
-
-
-            <form
-                id="psi-upload"
-                enctype="multipart/form-data"
-            >
-
-                <!-- Batch details -->
-
-                <div class="psi-fields">
-
-                    <label>
+</div>
+<form enctype="multipart/form-data" id="psi-upload">
+<!-- Batch details -->
+<div class="psi-fields">
+<label>
                         Batch name
 
-                        <input
-                            type="text"
-                            name="name"
-                            required
-                            maxlength="120"
-                            placeholder="Winter concert - returned parts"
-                        >
-                    </label>
-
-
-                    <label>
+                        <input maxlength="120" name="name" placeholder="Winter concert - returned parts" required="" type="text"/>
+</label>
+<label>
                         Source group
 
-                        <input
-                            type="text"
-                            name="source_group"
-                            required
-                            maxlength="120"
-                            placeholder="Edition / score family / acquisition cohort"
-                        >
-                    </label>
-
-
-                    <label>
+                        <input maxlength="120" name="source_group" placeholder="Edition / score family / acquisition cohort" required="" type="text"/>
+</label>
+<label>
                         Edition or source (optional)
 
-                        <input
-                            type="text"
-                            name="edition"
-                            maxlength="200"
-                            placeholder="Score title and publisher"
-                        >
-                    </label>
-
-                </div>
-
-
-                <!-- Scan uploads -->
-
-                <div class="psi-dropgrid">
-
-                    <label class="psi-drop">
+                        <input maxlength="200" name="edition" placeholder="Score title and publisher" type="text"/>
+</label>
+</div>
+<!-- Scan uploads -->
+<div class="psi-dropgrid">
+<label class="psi-drop">
 
                         Clean scans
 
                         <small>
                             Scanned before distribution
                         </small>
-
-                        <input
-                            id="psi-clean"
-                            type="file"
-                            name="clean"
-                            accept="image/png,image/jpeg,image/tiff,image/bmp,.png,.jpg,.jpeg,.tif,.tiff,.bmp"
-                            multiple
-                            required
-                        >
-
-                        <span id="psi-clean-count">
+<input accept="image/png,image/jpeg,image/tiff,image/bmp,.png,.jpg,.jpeg,.tif,.tiff,.bmp" id="psi-clean" multiple="" name="clean" required="" type="file"/>
+<span id="psi-clean-count">
                             Choose clean files
                         </span>
-
-                    </label>
-
-
-                    <label class="psi-drop">
+</label>
+<label class="psi-drop">
 
                         Returned scans
 
                         <small>
                             Scanned after collection
                         </small>
-
-                        <input
-                            id="psi-returned"
-                            type="file"
-                            name="returned"
-                            accept="image/png,image/jpeg,image/tiff,image/bmp,.png,.jpg,.jpeg,.tif,.tiff,.bmp"
-                            multiple
-                            required
-                        >
-
-                        <span id="psi-returned-count">
+<input accept="image/png,image/jpeg,image/tiff,image/bmp,.png,.jpg,.jpeg,.tif,.tiff,.bmp" id="psi-returned" multiple="" name="returned" required="" type="file"/>
+<span id="psi-returned-count">
                             Choose returned files
                         </span>
-
-                    </label>
-
-                </div>
-
-
-                <!-- Create batch -->
-
-                <div class="psi-actions">
-
-                    <button
-                        class="psi-primary"
-                        type="submit"
-                    >
-                        Create batch
-                    </button>
-
-                    <span
-                        id="psi-upload-status"
-                        role="status"
-                        aria-live="polite"
-                    ></span>
-
-                </div>
-
-            </form>
-        </section>
-
-
-        <!-- ==================================================
+</label>
+</div>
+ Import &amp; Process 
+<div class="psi-actions">
+<button class="psi-primary" type="submit">Import &amp; Process</button>
+<span aria-live="polite" id="psi-upload-status" role="status"></span>
+</div>
+</form>
+</section>
+<!-- ==================================================
              Batch workspace
              ================================================== -->
-
-        <section
-            class="psi-panel"
-            aria-labelledby="psi-workspace-title"
-        >
-
-            <div class="psi-heading">
-
-                <h2 id="psi-workspace-title">
-                    Batch workspace
-                </h2>
-
-                <p>
-                    Select a batch, align the page pairs
+<section aria-labelledby="psi-workspace-title" class="psi-panel">
+<div class="psi-heading">
+<h2 id="psi-workspace-title">2. Review Pages</h2>
+<p>
+                    Select a batch
                     and inspect the registration results.
                 </p>
-
-            </div>
-
-
-            <div class="psi-toolbar">
-
-                <label>
+</div>
+<div class="psi-toolbar">
+<label>
                     Batch
 
                     <select id="psi-batches">
-                        <option value="">
+<option value="">
                             Select batch
                         </option>
-                    </select>
-                </label>
-
-
-                <button
-                    id="psi-refresh"
-                    type="button"
-                >
+</select>
+</label>
+<button id="psi-refresh" type="button">
                     Refresh
                 </button>
 
-
-                <button
-                    id="psi-align"
-                    type="button"
-                >
-                    Match and align pages
-                </button>
-
-            </div>
-
-
-            <div
-                id="psi-summary"
-                class="psi-summary"
-                role="status"
-                aria-live="polite"
-            >
+</div>
+<div aria-live="polite" class="psi-summary" id="psi-summary" role="status">
                 No batch selected.
             </div>
-
-
-            <!-- Page registration table -->
-
-            <div class="psi-tablewrap">
-
-                <table>
-
-                    <thead>
-                        <tr>
-                            <th scope="col">
+<!-- Page registration table -->
+<div class="psi-tablewrap">
+<table>
+<thead>
+<tr>
+<th scope="col">
                                 Page identity
                             </th>
-
-                            <th scope="col">
+<th scope="col">
                                 Registration
                             </th>
-
-                            <th scope="col">
+<th scope="col">
                                 Review
                             </th>
-
-                            <th scope="col">
+<th scope="col">
                                 Action
                             </th>
-                        </tr>
-                    </thead>
-
-                    <tbody id="psi-rows">
-                    </tbody>
-
-                </table>
-
-            </div>
-
-        </section>
-
-
-        <!-- ==================================================
+</tr>
+</thead>
+<tbody id="psi-rows">
+</tbody>
+</table>
+</div>
+</section>
+<!-- ==================================================
              Page review
              ================================================== -->
-
-        <section
-            class="psi-panel"
-            id="psi-review"
-            aria-labelledby="psi-review-title"
-            hidden
-        >
-
-            <div class="psi-heading">
-
-                <h2 id="psi-review-title">
-                    Page review
-
-                    <span id="psi-current-page">
-                    </span>
-                </h2>
-
-                <p>
+<section aria-labelledby="psi-review-title" class="psi-panel" hidden="" id="psi-review">
+<div class="psi-heading">
+<h2 id="psi-review-title">3. Approve Page <span id="psi-current-page">
+</span>
+</h2>
+<p>
                     Compare the clean reference with the aligned
                     returned scan and inspect the proposed
                     annotation differences.
                 </p>
-
-                <p>
+<p>
                     The automatically generated difference mask
                     is only a suggestion. A reviewed binary mask
                     must be supplied before approval.
                 </p>
-
-            </div>
-
-
-            <!-- Page comparison images -->
-
-            <div class="psi-images">
-
-                <figure>
-
-                    <img
-                        id="psi-image-clean"
-                        alt="Clean reference page before distribution"
-                    >
-
-                    <figcaption>
+</div>
+<!-- Page comparison images -->
+<div class="psi-images">
+<figure>
+<img alt="Clean reference page before distribution" id="psi-image-clean"/>
+<figcaption>
                         Clean reference
                     </figcaption>
-
-                </figure>
-
-
-                <figure>
-
-                    <img
-                        id="psi-image-returned"
-                        alt="Returned music page aligned to the clean reference"
-                    >
-
-                    <figcaption>
+</figure>
+<figure>
+<img alt="Returned music page aligned to the clean reference" id="psi-image-returned"/>
+<figcaption>
                         Aligned returned scan
                     </figcaption>
-
-                </figure>
-
-
-                <figure>
-
-                    <img
-                        id="psi-image-overlay"
-                        alt="Candidate annotation differences overlaid on the returned page"
-                    >
-
-                    <figcaption>
+</figure>
+<figure>
+<img alt="Candidate annotation differences overlaid on the returned page" id="psi-image-overlay"/>
+<figcaption>
                         Candidate difference overlay
                         (not authoritative)
                     </figcaption>
-
-                </figure>
-
-
-                <figure>
-
-                    <img
-                        id="psi-image-candidate"
-                        alt="Automatically generated candidate annotation mask"
-                    >
-
-                    <figcaption>
+</figure>
+<figure>
+<img alt="Automatically generated candidate annotation mask" id="psi-image-candidate"/>
+<figcaption>
                         Candidate mask
                         (not authoritative)
                     </figcaption>
+</figure>
+</div>
+<!-- Reviewed mask upload -->
+<!-- Registration review and in-browser mask editor -->
+<div class="psi-reviewform" id="psi-editor-panel">
 
-                </figure>
+<p id="psi-registration-status" role="status"></p><button hidden="" id="psi-retry" type="button">Retry Alignment</button>
+<label>Registration notes
+                  
+</label>
+<div class="psi-actions">
 
-            </div>
 
-
-            <!-- Reviewed mask upload -->
-
-            
-              <!-- Registration review and in-browser mask editor -->
-              <div class="psi-reviewform" id="psi-editor-panel">
-                <h3>1. Registration decision</h3>
-                <p id="psi-registration-status" role="status"></p>
-                <label>Registration notes
-                  <textarea id="psi-registration-notes" rows="2" placeholder="Describe visual alignment checks"></textarea>
-                </label>
-                <div class="psi-actions">
-                  <button type="button" id="psi-registration-accept">Accept alignment</button>
-                  <button type="button" id="psi-registration-reject">Reject alignment</button>
-                </div>
-                <h3>2. Mask review</h3>
-                <p class="psi-hint">Use the full-screen tile QA-style workspace to correct the mask. Changes are saved separately from approval.</p>
-                <button type="button" id="psi-open-qa" class="psi-primary">Open full-screen mask QA</button>
-              </div>
+</div>
+<h3>2. Mask review</h3>
+<p class="psi-hint">Use the full-screen tile QA-style workspace to correct the mask. Changes are saved separately from approval.</p>
+<button class="psi-primary" id="psi-open-qa" type="button">Open full-screen mask QA</button>
+</div>
 <div class="psi-reviewform">
-
-                <label>
+<label>
                     Reviewed binary mask
 
-                    <input
-                        id="psi-mask"
-                        type="file"
-                        accept="image/png,.png"
-                    >
-                </label>
-
-
-                <p class="psi-hint">
+                    
+</label>
+<p class="psi-hint">
                     The reviewed mask must match the dimensions
                     of the aligned clean reference.
                     White pixels identify annotation;
                     black pixels identify background.
                 </p>
 
-
-                <button
-                    id="psi-mask-upload"
-                    type="button"
-                >
-                    Upload reviewed mask
-                </button>
-
-
-                <!-- Review notes -->
-
-                <label>
+<!-- Review notes -->
+<label>
                     Review notes
 
-                    <textarea
-                        id="psi-notes"
-                        rows="3"
-                        placeholder="Describe alignment checks and mask corrections"
-                    ></textarea>
-                </label>
-
-
-                <!-- Review decisions -->
-
-                <div class="psi-actions">
-
-                    <button
-                        id="psi-approve"
-                        class="psi-primary"
-                        type="button"
-                    >
+                    <textarea id="psi-notes" placeholder="Describe alignment checks and mask corrections" rows="3"></textarea>
+</label>
+<!-- Review decisions -->
+<div class="psi-actions">
+<button class="psi-primary" id="psi-approve" type="button">
                         Approve reviewed page
                     </button>
 
-
-                    <button
-                        id="psi-reject"
-                        type="button"
-                    >
-                        Return for correction
-                    </button>
-
-                </div>
-
-
-                <p class="psi-hint">
+</div>
+<p class="psi-hint">
                     Registration failures cannot be approved.
                     Correct the source scans and create a new
                     batch if reliable alignment cannot be
                     established.
                 </p>
-
-            </div>
-
-        </section>
-
-
-        <!-- ==================================================
+</div>
+</section>
+<!-- ==================================================
              Prepare and publish
              ================================================== -->
-
-        <section
-            class="psi-panel"
-            aria-labelledby="psi-publish-title"
-        >
-
-            <div class="psi-heading">
-
-                <h2 id="psi-publish-title">
-                    Prepare and publish
-                </h2>
-
-                <p>
-                    Every page must have accepted registration
+<section aria-labelledby="psi-publish-title" class="psi-panel">
+<div class="psi-heading">
+<h2 id="psi-publish-title">4. Finish Batch</h2>
+<p>
+                    Every page must have successful registration
                     and receive explicit mask approval.
                 </p>
-
-                <p>
+<p>
                     Preparation locks the reviewed evidence.
                     Publication creates an immutable evidence
                     record for subsequent A5_N88 dataset
                     construction.
                 </p>
-
-            </div>
-
-
-            <div class="psi-actions">
-
-                <button
-                    id="psi-prepare"
-                    type="button"
-                >
-                    Prepare reviewed batch
-                </button>
-
-
-                <button
-                    id="psi-publish"
-                    class="psi-primary"
-                    type="button"
-                    disabled
-                >
-                    Publish evidence
-                </button>
-
-            </div>
-
-
-            <p
-                id="psi-lock"
-                class="psi-mono"
-            ></p>
-
-
-            <p class="psi-hint">
+</div>
+<div class="psi-actions"><button class="psi-primary" disabled="" id="psi-finish" type="button">Finish Batch</button></div>
+<p class="psi-mono" id="psi-lock"></p>
+<p class="psi-hint">
                 Publishing evidence does not create a training
                 dataset, train a model or promote a challenger.
             </p>
-
-        </section>
-
-
-        <!-- ==================================================
+</section>
+<!-- ==================================================
              Application messages
              ================================================== -->
-
-        <div
-            id="psi-message"
-            class="psi-toast"
-            role="status"
-            aria-live="polite"
-        ></div>
-
-
-        <!-- ==================================================
+<div aria-live="polite" class="psi-toast" id="psi-message" role="status"></div>
+<!-- ==================================================
              Page footer
              ================================================== -->
-
-        <footer class="psi-footer">
+<footer class="psi-footer">
 
             Music Annotation Control Centre
 
@@ -629,42 +320,27 @@
             No automatic model promotion
 
         </footer>
-
-    </main>
-
-
-    <!-- ======================================================
+</main>
+<!-- ======================================================
          Shared application navigation
          ====================================================== -->
-
-    <script
-        src="/static/control-centre/suite-nav.js"
-        defer
-    ></script>
-
-
-    <!-- ======================================================
+<script defer="" src="/static/control-centre/suite-nav.js"></script>
+<!-- ======================================================
          Paired Scan Ingestion application
          ====================================================== -->
-
-    <script
-        src="/static/paired-scan-ingestion/paired-scan-ingestion.js"
-        defer
-    ></script>
-
-
-<section id="psi-qa" class="psi-qa" hidden aria-label="Mask QA workspace">
- <header class="psi-qa-header"><strong>Paired Scan | Mask QA</strong><span id="psi-qa-page"></span><span id="psi-qa-state" role="status"></span><button type="button" id="psi-qa-close">Close</button></header>
- <div class="psi-qa-toolbar">
-  <label>Tool <select id="psi-qa-tool"><option value="paint">Add mask</option><option value="erase">Erase mask</option><option value="pan">Pan</option></select></label>
-  <label>Brush <input id="psi-qa-brush" type="range" min="1" max="80" value="8"></label>
-  <label>Opacity <input id="psi-qa-alpha" type="range" min="0" max="100" value="50"></label>
-  <label>Zoom <select id="psi-qa-zoom"><option value="0.5">50%</option><option value="1" selected>100%</option><option value="2">200%</option><option value="4">400%</option><option value="8">800%</option></select></label>
-  <label>Tile size <select id="psi-qa-tile"><option value="256">256</option><option value="512" selected>512</option><option value="1024">1024</option></select></label>
-  <button type="button" id="psi-qa-prev">Previous tile</button><button type="button" id="psi-qa-next">Next tile</button><span id="psi-qa-position"></span>
-  <button type="button" id="psi-qa-undo">Undo</button><button type="button" id="psi-qa-redo">Redo</button><button type="button" id="psi-qa-reset">Reload saved</button><button type="button" id="psi-qa-save" class="psi-primary">Save reviewed mask</button>
- </div>
- <div class="psi-qa-body"><div class="psi-qa-stage"><canvas id="psi-qa-canvas" aria-label="Tile mask editor"></canvas></div><aside class="psi-qa-side"><h3>Review controls</h3><p>Red: annotation mask. Use add or erase; pan with the Pan tool. Tile navigation preserves edits.</p><p id="psi-qa-details"></p><p>Ctrl+Z: undo. Ctrl+Y: redo. Changes are not authoritative until saved.</p></aside></div>
+<script defer="" src="/static/paired-scan-ingestion/paired-scan-ingestion.js"></script>
+<section aria-label="Mask QA workspace" class="psi-qa" hidden="" id="psi-qa">
+<header class="psi-qa-header"><strong>Paired Scan | Mask QA</strong><span id="psi-qa-page"></span><span id="psi-qa-state" role="status"></span><button id="psi-qa-close" type="button">Close</button></header>
+<div class="psi-qa-toolbar">
+<label>Tool <select id="psi-qa-tool"><option value="paint">Add mask</option><option value="erase">Erase mask</option><option value="pan">Pan</option></select></label>
+<label>Brush <input id="psi-qa-brush" max="80" min="1" type="range" value="8"/></label>
+<label>Opacity <input id="psi-qa-alpha" max="100" min="0" type="range" value="50"/></label>
+<label>Zoom <select id="psi-qa-zoom"><option value="0.5">50%</option><option selected="" value="1">100%</option><option value="2">200%</option><option value="4">400%</option><option value="8">800%</option></select></label>
+<label>Tile size <select id="psi-qa-tile"><option value="256">256</option><option selected="" value="512">512</option><option value="1024">1024</option></select></label>
+<button id="psi-qa-prev" type="button">Previous tile</button><button id="psi-qa-next" type="button">Next tile</button><span id="psi-qa-position"></span>
+<button id="psi-qa-undo" type="button">Undo</button><button id="psi-qa-redo" type="button">Redo</button><button id="psi-qa-reset" type="button">Reload saved</button><button class="psi-primary" id="psi-qa-save" type="button">Save reviewed mask</button>
+</div>
+<div class="psi-qa-body"><div class="psi-qa-stage"><canvas aria-label="Tile mask editor" id="psi-qa-canvas"></canvas></div><aside class="psi-qa-side"><h3>Review controls</h3><p>Red: annotation mask. Use add or erase; pan with the Pan tool. Tile navigation preserves edits.</p><p id="psi-qa-details"></p><p>Ctrl+Z: undo. Ctrl+Y: redo. Changes are not authoritative until saved.</p></aside></div>
 </section>
 </body>
 </html>

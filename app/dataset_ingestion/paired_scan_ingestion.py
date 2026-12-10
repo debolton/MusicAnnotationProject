@@ -422,7 +422,7 @@ def align_batch(batch_id: str):
                     write_verified(page_path(batch_id, stem, filename), data)
                 candidate_outputs(batch_id, stem, clean, aligned, r)
                 r['registration'] = diagnostics
-                r['registration_review'] = None
+                r['registration_review'] = {'accepted': True, 'automatic': True, 'notes': 'Registration completed; human review of annotation mask required', 'reviewed_utc': utc(), 'aligned_sha256': digest(objects['returned_aligned.png']), 'homography_sha256': digest(objects['homography.json'])}
                 r['status'] = ('NEEDS_REVIEW' if diagnostics['automatic_gate'] == 'PASS'
                                else 'REGISTRATION_REVIEW')
             except (ValueError, HTTPException, cv2.error) as exc:
@@ -514,7 +514,7 @@ async def upload_mask(batch_id: str, page: str, mask: UploadFile = File(...)):
         if m['state'] != 'DRAFT' or r['status'] not in ('NEEDS_REVIEW', 'REGISTRATION_REVIEW', 'REVIEWED'):
             raise HTTPException(409, 'Align page in a draft batch first')
         if not registration_accepted(r):
-            raise HTTPException(409, 'Accept registration before saving mask')
+            raise HTTPException(409, 'Registration must succeed before saving mask')
         if (digest(read_obj(page_path(batch_id,page,'returned_aligned.png'))) != r['registration_review']['aligned_sha256'] or
             digest(read_obj(page_path(batch_id,page,'homography.json'))) != r['registration_review']['homography_sha256']):
             raise HTTPException(409, 'Registration evidence changed since acceptance')
@@ -550,7 +550,7 @@ def review_page(batch_id: str, page: str, decision: Review):
         if r['status'] not in ('NEEDS_REVIEW', 'REGISTRATION_REVIEW', 'REVIEWED'):
             raise HTTPException(409, 'Align page first')
         if decision.approved and not registration_accepted(r):
-            raise HTTPException(409, 'Registration not manually accepted')
+            raise HTTPException(409, 'Registration failed or evidence unavailable')
         if decision.approved and (digest(read_obj(page_path(batch_id,page,'returned_aligned.png'))) != r['registration_review']['aligned_sha256'] or digest(read_obj(page_path(batch_id,page,'homography.json'))) != r['registration_review']['homography_sha256']):
             raise HTTPException(409, 'Accepted registration evidence changed')
         mask_hash = None
@@ -681,3 +681,37 @@ def publish_batch(batch_id: str, request: Publish):
                 'object_prefix': release, 'pages': len(payload['pages']),
                 'dataset_release': False}
 
+
+
+# Simplified workflow orchestration. Existing S3 objects and release contracts are retained.
+@router.post('/batches/process')
+async def import_and_process(name: Annotated[str, Form()], source_group: Annotated[str, Form()],
+                             clean: Annotated[list[UploadFile], File()],
+                             returned: Annotated[list[UploadFile], File()],
+                             edition: Annotated[str, Form()] = ''):
+    created = await create_batch(name, source_group, clean, returned, edition)
+    return align_batch(created['batch_id'])
+
+@router.post('/batches/{batch_id}/pages/{page}/retry-alignment')
+def retry_alignment(batch_id: str, page: str):
+    with GUARD:
+        m, etag = load_manifest(batch_id)
+        r = page_record(m, page)
+        if m['state'] != 'DRAFT' or r['status'] != 'REGISTRATION_FAILED':
+            raise HTTPException(409, 'Retry is available only for failed registration in a draft batch')
+    return align_batch(batch_id)
+
+@router.post('/batches/{batch_id}/finish')
+def finish_batch(batch_id: str):
+    with GUARD:
+        m, _ = load_manifest(batch_id)
+        if m['state'] == 'PUBLISHED':
+            raise HTTPException(409, 'Batch already published')
+        if m['state'] == 'DRAFT':
+            prepared = prepare_batch(batch_id, Prepare(expected_pages=list(m['pages'])))
+            lock_id = prepared['lock_id']
+        elif m['state'] == 'PREPARED':
+            lock_id = m['lock_id']
+        else:
+            raise HTTPException(409, 'Invalid batch state')
+        return publish_batch(batch_id, Publish(lock_id=lock_id))
