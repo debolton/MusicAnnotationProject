@@ -62,42 +62,95 @@
     await api(`/batches/${state.batch.batch_id}/pages/${encodeURIComponent(state.page)}/review`, json('POST', {approved, notes: reviewNotes}));
     message(`${state.page}: ${approved ? 'approved' : 'returned for correction'}`); await loadBatch();
   }
-    let dirty = false;
-    const qaCanvas=$('psi-qa-canvas'), qaCtx=qaCanvas.getContext('2d');
-    let qa=null, qaUndo=[], qaRedo=[], qaDrawing=false, qaLast=null;
-    const qaStatus=t=>{$('psi-qa-state').textContent=t;};
-    function qaSnapshot(){if(!qa)return;qaUndo.push(qa.mask.slice());if(qaUndo.length>30)qaUndo.shift();qaRedo=[];}
-    function qaTile(){const size=Number($('psi-qa-tile').value),cols=Math.ceil(qa.w/size),rows=Math.ceil(qa.h/size);qa.index=Math.min(Math.max(qa.index,0),cols*rows-1);return {size,cols,rows,x:(qa.index%cols)*size,y:Math.floor(qa.index/cols)*size};}
-    function qaRender(){if(!qa)return;const t=qaTile(),w=Math.min(t.size,qa.w-t.x),h=Math.min(t.size,qa.h-t.y),scale=Number($('psi-qa-zoom').value),alpha=Number($('psi-qa-alpha').value)/100;
-      qaCanvas.width=w;qaCanvas.height=h;qaCanvas.style.width=`${w*scale}px`;qaCanvas.style.height=`${h*scale}px`;
-      qaCtx.drawImage(qa.image,t.x,t.y,w,h,0,0,w,h);const frame=qaCtx.getImageData(0,0,w,h);
-      for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=(t.y+y)*qa.w+t.x+x;if(!qa.mask[i])continue;const k=(y*w+x)*4;frame.data[k]=Math.round(frame.data[k]*(1-alpha)+235*alpha);frame.data[k+1]=Math.round(frame.data[k+1]*(1-alpha)+42*alpha);frame.data[k+2]=Math.round(frame.data[k+2]*(1-alpha)+55*alpha);}
-      qaCtx.putImageData(frame,0,0);$('psi-qa-position').textContent=`Tile ${qa.index+1} of ${t.cols*t.rows}`;$('psi-qa-details').textContent=`${qa.w} x ${qa.h} pixels | ${dirty?'Unsaved changes':'Saved mask loaded'}`;
+    // Whole-page QA editor. Mask coordinates always refer to source-image pixels.
+    let dirty=false, qa=null, qaUndo=[], qaRedo=[], qaDrawing=false, qaLast=null, qaPanning=false, qaPanStart=null;
+    const qaCanvas=$('psi-qa-canvas'), qaCtx=qaCanvas.getContext('2d',{willReadFrequently:true});
+    const qaStage=qaCanvas.parentElement;
+    qaStage.classList.add('psi-qa-whole-stage');
+    const cursor=document.createElement('div');cursor.className='psi-qa-brush-cursor';cursor.hidden=true;
+    qaStage.append(cursor);
+    const qaStatus=text=>{$('psi-qa-state').textContent=text;};
+    // Legacy tile controls remain in HTML but are removed from the visible workflow.
+    for(const id of ['psi-qa-prev','psi-qa-next','psi-qa-tile','psi-qa-position']){
+      const el=$(id);if(el){const wrapper=el.closest('label');(wrapper||el).hidden=true;}
+    }
+    const zoomControl=$('psi-qa-zoom');if(zoomControl){zoomControl.hidden=true;const label=zoomControl.closest('label');if(label)label.hidden=true;}
+    const zoomTools=document.createElement('span');zoomTools.className='psi-qa-zoomtools';
+    zoomTools.innerHTML='<button type="button" id="psi-qa-zoomout">−</button><span id="psi-qa-zoomread" aria-live="polite">Fit</span><button type="button" id="psi-qa-zoomin">+</button><button type="button" id="psi-qa-fit">Fit page</button>';
+    const qaToolbar=$('psi-qa-tool')?.closest('.psi-qa-toolbar') || $('psi-qa-save')?.parentElement;
+    if(qaToolbar)qaToolbar.append(zoomTools);else qaStage.parentElement.insertBefore(zoomTools,qaStage);
+    function qaSnapshot(){if(!qa)return;qaUndo.push(qa.mask.slice());if(qaUndo.length>25)qaUndo.shift();qaRedo=[];}
+    function qaFit(){if(!qa)return;const width=Math.max(100,qaStage.clientWidth-32),height=Math.max(100,qaStage.clientHeight-32);qaSetZoom(Math.min(width/qa.w,height/qa.h,1),null);qaStage.scrollTop=0;qaStage.scrollLeft=0;}
+    function qaSetZoom(value,anchor){if(!qa)return;const old=qa.scale;const next=Math.max(.08,Math.min(8,value));
+      let imageX=0,imageY=0;
+      if(anchor){const rect=qaCanvas.getBoundingClientRect();imageX=(anchor.x-rect.left)/old;imageY=(anchor.y-rect.top)/old;}
+      qa.scale=next;qaCanvas.style.width=`${qa.w*next}px`;qaCanvas.style.height=`${qa.h*next}px`;
+      $('psi-qa-zoomread').textContent=`${Math.round(next*100)}%`;
+      if(anchor){const rect=qaCanvas.getBoundingClientRect();qaStage.scrollLeft+=rect.left+imageX*next-anchor.x;qaStage.scrollTop+=rect.top+imageY*next-anchor.y;}
+      qaCursorUpdate();
+    }
+    function qaRender(){if(!qa)return;
+      qaCtx.clearRect(0,0,qa.w,qa.h);qaCtx.drawImage(qa.image,0,0);
+      const pixels=qaCtx.getImageData(0,0,qa.w,qa.h),a=Number($('psi-qa-alpha').value)/100;
+      for(let i=0;i<qa.mask.length;i++)if(qa.mask[i]){const k=i*4;pixels.data[k]=Math.round(pixels.data[k]*(1-a)+235*a);pixels.data[k+1]=Math.round(pixels.data[k+1]*(1-a)+42*a);pixels.data[k+2]=Math.round(pixels.data[k+2]*(1-a)+55*a);}
+      qaCtx.putImageData(pixels,0,0);
+      $('psi-qa-details').textContent=`${qa.w} × ${qa.h} original pixels · ${dirty?'Unsaved changes':'Saved mask loaded'}`;
     }
     async function qaImage(kind){const img=new Image();img.src=url(state.page,kind);await img.decode();return img;}
-    async function qaOpen(){if(!state.page)throw Error('Select a page');const r=state.batch.pages.find(x=>x.page===state.page);if(r.status==='REGISTRATION_FAILED'||!r.registration_review?.accepted)throw Error('Registration must be accepted before editing the mask');
-      const image=await qaImage('returned');let maskImg;try{maskImg=await qaImage('reviewed');}catch(_){maskImg=await qaImage('candidate');}if(maskImg.naturalWidth!==image.naturalWidth||maskImg.naturalHeight!==image.naturalHeight)throw Error('Mask and aligned page dimensions differ');
-      const c=document.createElement('canvas');c.width=image.naturalWidth;c.height=image.naturalHeight;const cx=c.getContext('2d',{willReadFrequently:true});cx.drawImage(maskImg,0,0,c.width,c.height);const data=cx.getImageData(0,0,c.width,c.height).data,mask=new Uint8Array(c.width*c.height);
+    async function qaOpen(){if(!state.page)throw Error('Select a page');const r=state.batch.pages.find(x=>x.page===state.page);
+      if(!r||r.status==='REGISTRATION_FAILED'||!r.registration_review?.accepted)throw Error('Registration must succeed before editing the mask');
+      const image=await qaImage('returned');let maskImg;try{maskImg=await qaImage('reviewed');}catch(_){maskImg=await qaImage('candidate');}
+      if(maskImg.naturalWidth!==image.naturalWidth||maskImg.naturalHeight!==image.naturalHeight)throw Error('Mask and aligned page dimensions differ');
+      const c=document.createElement('canvas');c.width=image.naturalWidth;c.height=image.naturalHeight;const cx=c.getContext('2d',{willReadFrequently:true});cx.drawImage(maskImg,0,0,c.width,c.height);
+      const data=cx.getImageData(0,0,c.width,c.height).data,mask=new Uint8Array(c.width*c.height);
       for(let i=0;i<mask.length;i++)mask[i]=data[i*4]>127?255:0;
-      qa={image,mask,w:c.width,h:c.height,index:0};qaUndo=[];qaRedo=[];dirty=false;$('psi-qa-page').textContent=state.page;$('psi-qa').hidden=false;qaStatus('Ready');qaRender();
+      qa={image,mask,w:c.width,h:c.height,scale:1};qaUndo=[];qaRedo=[];dirty=false;
+      qaCanvas.width=qa.w;qaCanvas.height=qa.h;$('psi-qa-page').textContent=state.page;$('psi-qa').hidden=false;
+      qaStatus('Ready');qaRender();requestAnimationFrame(qaFit);
     }
-    function qaPoint(e){const rect=qaCanvas.getBoundingClientRect(),t=qaTile();return {x:Math.floor((e.clientX-rect.left)*qaCanvas.width/rect.width)+t.x,y:Math.floor((e.clientY-rect.top)*qaCanvas.height/rect.height)+t.y};}
-    function qaStroke(a,b){if(!qa)return;const radius=Number($('psi-qa-brush').value),paint=$('psi-qa-tool').value==='paint'?255:0,dx=b.x-a.x,dy=b.y-a.y,steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)));
-      for(let s=0;s<=steps;s++){const x=Math.round(a.x+dx*s/steps),y=Math.round(a.y+dy*s/steps);for(let yy=Math.max(0,y-radius);yy<=Math.min(qa.h-1,y+radius);yy++)for(let xx=Math.max(0,x-radius);xx<=Math.min(qa.w-1,x+radius);xx++)if((xx-x)**2+(yy-y)**2<=radius**2)qa.mask[yy*qa.w+xx]=paint;}
-      dirty=true;qaRender();qaStatus('Unsaved edits');
+    function qaPoint(e){const rect=qaCanvas.getBoundingClientRect();return {x:(e.clientX-rect.left)/qa.scale,y:(e.clientY-rect.top)/qa.scale};}
+    function qaBrushDiameter(){return Math.max(1,Number($('psi-qa-brush').value)||8);}
+    function qaCursorUpdate(e){if(e)qaLastHover={x:e.clientX,y:e.clientY};if(!qa||!qaLastHover||$('psi-qa-tool').value==='pan'){cursor.hidden=true;return;}
+      const rect=qaCanvas.getBoundingClientRect(),x=qaLastHover.x,y=qaLastHover.y;
+      if(x<rect.left||x>rect.right||y<rect.top||y>rect.bottom){cursor.hidden=true;return;}
+      const d=qaBrushDiameter()*qa.scale;cursor.hidden=false;cursor.classList.toggle('erase',$('psi-qa-tool').value==='erase');
+      cursor.style.width=`${d}px`;cursor.style.height=`${d}px`;
+      cursor.style.left=`${x}px`;cursor.style.top=`${y}px`;
     }
-    qaCanvas.addEventListener('pointerdown',e=>{if(!qa||$('psi-qa-tool').value==='pan')return;qaSnapshot();qaDrawing=true;qaLast=qaPoint(e);qaCanvas.setPointerCapture(e.pointerId);qaStroke(qaLast,qaLast);});
-    qaCanvas.addEventListener('pointermove',e=>{if(!qaDrawing)return;const next=qaPoint(e);qaStroke(qaLast,next);qaLast=next;});
-    for(const ev of ['pointerup','pointercancel'])qaCanvas.addEventListener(ev,()=>{qaDrawing=false;qaLast=null;});
+    let qaLastHover=null;
+    let qaRenderPending=false;function qaScheduleRender(){if(qaRenderPending)return;qaRenderPending=true;requestAnimationFrame(()=>{qaRenderPending=false;if(qa)qaRender();});}
+    function qaStroke(a,b){if(!qa)return;const radius=qaBrushDiameter()/2,paint=$('psi-qa-tool').value==='erase'?0:255;
+      const dx=b.x-a.x,dy=b.y-a.y,steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)/(Math.max(1,radius/2))));
+      for(let s=0;s<=steps;s++){const x=a.x+dx*s/steps,y=a.y+dy*s/steps;
+        for(let yy=Math.max(0,Math.floor(y-radius));yy<=Math.min(qa.h-1,Math.ceil(y+radius));yy++)
+          for(let xx=Math.max(0,Math.floor(x-radius));xx<=Math.min(qa.w-1,Math.ceil(x+radius));xx++)
+            if((xx+.5-x)**2+(yy+.5-y)**2<=radius**2)qa.mask[yy*qa.w+xx]=paint;
+      }
+      dirty=true;qaScheduleRender();qaStatus('Unsaved edits');
+    }
+    qaCanvas.addEventListener('auxclick',e=>{if(e.button===1)e.preventDefault();});
+    qaCanvas.addEventListener('pointerdown',e=>{if(!qa)return;qaCanvas.setPointerCapture(e.pointerId);
+      if($('psi-qa-tool').value==='pan'||e.button===1){qaPanning=true;qaPanStart={x:e.clientX,y:e.clientY,left:qaStage.scrollLeft,top:qaStage.scrollTop};e.preventDefault();return;}
+      if(e.button!==0)return;qaSnapshot();qaDrawing=true;qaLast=qaPoint(e);qaStroke(qaLast,qaLast);e.preventDefault();});
+    qaCanvas.addEventListener('pointermove',e=>{qaCursorUpdate(e);if(qaPanning&&qaPanStart){qaStage.scrollLeft=qaPanStart.left+qaPanStart.x-e.clientX;qaStage.scrollTop=qaPanStart.top+qaPanStart.y-e.clientY;return;}
+      if(!qaDrawing)return;const next=qaPoint(e);qaStroke(qaLast,next);qaLast=next;});
+    for(const ev of ['pointerup','pointercancel','lostpointercapture'])qaCanvas.addEventListener(ev,()=>{qaDrawing=false;qaPanning=false;qaLast=null;qaPanStart=null;});
+    qaCanvas.addEventListener('pointerleave',()=>{cursor.hidden=true;});
+    qaCanvas.addEventListener('wheel',e=>{if(!qa)return;e.preventDefault();qaSetZoom(qa.scale*(e.deltaY<0?1.15:1/1.15),{x:e.clientX,y:e.clientY});},{passive:false});
+    $('psi-qa-zoomin').addEventListener('click',()=>qaSetZoom(qa.scale*1.25,null));
+    $('psi-qa-zoomout').addEventListener('click',()=>qaSetZoom(qa.scale/1.25,null));
+    $('psi-qa-fit').addEventListener('click',qaFit);
+    $('psi-qa-brush').addEventListener('input',()=>qaCursorUpdate());
+    $('psi-qa-tool').addEventListener('change',()=>{qaCanvas.style.cursor=$('psi-qa-tool').value==='pan'?'grab':'none';qaCursorUpdate();});
+    $('psi-qa-alpha').addEventListener('input',qaRender);
     $('psi-open-qa').addEventListener('click',e=>busy(e.target,qaOpen));
-    $('psi-qa-close').addEventListener('click',()=>{if(dirty&&!confirm('Discard unsaved edits?'))return;$('psi-qa').hidden=true;qa=null;dirty=false;});
-    $('psi-qa-prev').addEventListener('click',()=>{if(qa){qa.index--;qaRender();}});$('psi-qa-next').addEventListener('click',()=>{if(qa){qa.index++;qaRender();}});
-    for(const id of ['psi-qa-alpha','psi-qa-zoom','psi-qa-tile'])$(id).addEventListener('change',qaRender);
+    $('psi-qa-close').addEventListener('click',()=>{if(dirty&&!confirm('Discard unsaved edits?'))return;$('psi-qa').hidden=true;qa=null;dirty=false;cursor.hidden=true;});
     $('psi-qa-undo').addEventListener('click',()=>{if(qa&&qaUndo.length){qaRedo.push(qa.mask.slice());qa.mask=qaUndo.pop();dirty=true;qaRender();}});
     $('psi-qa-redo').addEventListener('click',()=>{if(qa&&qaRedo.length){qaUndo.push(qa.mask.slice());qa.mask=qaRedo.pop();dirty=true;qaRender();}});
     $('psi-qa-reset').addEventListener('click',e=>busy(e.target,qaOpen));
     document.addEventListener('keydown',e=>{if($('psi-qa').hidden||!e.ctrlKey)return;if(e.key.toLowerCase()==='z'){e.preventDefault();$('psi-qa-undo').click();}if(e.key.toLowerCase()==='y'){e.preventDefault();$('psi-qa-redo').click();}});
-    async function qaSave(){if(!qa)throw Error('Open mask editor first');const c=document.createElement('canvas');c.width=qa.w;c.height=qa.h;const cx=c.getContext('2d'),pixels=cx.createImageData(qa.w,qa.h);for(let i=0;i<qa.mask.length;i++){const k=i*4;pixels.data[k]=pixels.data[k+1]=pixels.data[k+2]=qa.mask[i];pixels.data[k+3]=255;}cx.putImageData(pixels,0,0);
+    async function qaSave(){if(!qa)throw Error('Open mask editor first');const c=document.createElement('canvas');c.width=qa.w;c.height=qa.h;
+      const cx=c.getContext('2d'),pixels=cx.createImageData(qa.w,qa.h);for(let i=0;i<qa.mask.length;i++){const k=i*4;pixels.data[k]=pixels.data[k+1]=pixels.data[k+2]=qa.mask[i];pixels.data[k+3]=255;}cx.putImageData(pixels,0,0);
       const blob=await new Promise(resolve=>c.toBlob(resolve,'image/png'));if(!blob)throw Error('PNG encoding failed');const form=new FormData();form.append('mask',blob,'reviewed-mask.png');
       await api(`/batches/${state.batch.batch_id}/pages/${encodeURIComponent(state.page)}/mask`,{method:'PUT',body:form});dirty=false;qaUndo=[];qaRedo=[];qaStatus('Saved to batch manifest');qaRender();await loadBatch();
     }

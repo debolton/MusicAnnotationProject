@@ -1188,3 +1188,17 @@
 .psi-shell .psi-panel[hidden],.psi-shell [hidden]{display:none!important}
 .psi-shell #psi-finish{min-width:180px}
 .psi-shell .psi-badge.warn{font-weight:700}
+
+/* Whole-page QA: no tiles; original-pixel brush footprint. */
+.psi-qa .psi-qa-whole-stage{position:relative;display:block;overflow:auto;min-width:0;min-height:0;flex:1;overscroll-behavior:contain;scrollbar-gutter:stable;background:#101923;padding:16px}
+.psi-qa .psi-qa-whole-stage canvas{display:block;max-width:none;max-height:none;cursor:none;touch-action:none;image-rendering:auto}
+.psi-qa .psi-qa-brush-cursor{position:fixed;z-index:5;pointer-events:none;transform:translate(-50%,-50%);box-sizing:border-box;border:1.5px solid #fff;background:rgba(230,44,55,.28);box-shadow:0 0 0 1px #b9212b;border-radius:50%}
+.psi-qa .psi-qa-brush-cursor.erase{background:rgba(45,155,255,.28);box-shadow:0 0 0 1px #1687e0}
+.psi-qa .psi-qa-brush-cursor[hidden]{display:none!important}
+.psi-qa .psi-qa-zoomtools{display:inline-flex;align-items:center;gap:8px}
+.psi-qa .psi-qa-zoomtools span{min-width:48px;text-align:center;font-variant-numeric:tabular-nums}
+.psi-qa [hidden]{display:none!important}
+
+.psi-qa #psi-qa-prev,.psi-qa #psi-qa-next,.psi-qa #psi-qa-tile,.psi-qa #psi-qa-position,.psi-qa #psi-qa-zoom{display:none!important}
+
+.psi-qa .psi-qa-whole-stage{align-items:initial!important;justify-content:initial!important}.psi-qa .psi-qa-whole-stage canvas{flex:none!important;object-fit:fill!important}
