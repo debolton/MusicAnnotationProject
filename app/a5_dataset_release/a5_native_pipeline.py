@@ -2,7 +2,8 @@
 Read-only S3; verified evidence ZIP; optional externally produced A1/YOLO artefacts
 must be separately verified before declaring the full dataset ready.
 """
-import hashlib,io,json,re,zipfile,csv
+import hashlib,io,json,re,zipfile,csv,os,tempfile,shutil
+from pathlib import Path
 from pathlib import PurePosixPath
 import cv2,numpy as np
 from fastapi import APIRouter,HTTPException
@@ -141,3 +142,92 @@ def prepare(req:Build):
   z.writestr('COMMIT.json',json.dumps(commit,indent=2))
   z.writestr('README.txt','Verified paired-scan evidence. A1 route, frozen YOLO probabilities and Notebook 87 label construction must be supplied separately and checked against A5_N88 before training.\n')
  return Response(b.getvalue(),media_type='application/zip',headers={'Content-Disposition':'attachment; filename="a5_verified_ingestor_evidence.zip"','Cache-Control':'no-store'})
+
+
+# N87 evidence generation is a separate, explicitly authorised development stage.
+# The existing /prepare endpoint is unchanged. Never promote from this endpoint.
+class N87Build(BaseModel):
+ lock_id:str
+ pages:list[str]
+
+@router.get('/n87-config')
+def n87_config():
+ names=['A5_N87_YOLO_CHECKPOINT','A5_N87_V89_OPERATOR','A5_N87_PRINT_BUNDLE',
+        'A5_N87_REMOVE_BUNDLE','A5_N87_CONTRACT_JSON','A5_N87_DEVELOPMENT_ROSTER_JSON']
+ return {'configured':{name:bool(os.getenv(name)) for name in names},
+         'status':'N87_GENERATOR_ONLY_NOT_TRAINING_READY'}
+
+@router.post('/prepare-n87')
+def prepare_n87(req:N87Build):
+ from .a5_n87_replacement import generate,sha256_file
+ names=['A5_N87_YOLO_CHECKPOINT','A5_N87_V89_OPERATOR','A5_N87_PRINT_BUNDLE',
+        'A5_N87_REMOVE_BUNDLE','A5_N87_CONTRACT_JSON','A5_N87_DEVELOPMENT_ROSTER_JSON']
+ env={k:os.getenv(k,'') for k in names}
+ if any(not v for v in env.values()):
+  raise HTTPException(503,'Frozen N87 assets and explicit development roster must be configured on the HF server')
+ # Authoritative development roles must be supplied separately. The ingestor's
+ # paired_scan_evidence role is NOT a development/training assignment.
+ roster=json.loads(Path(env['A5_N87_DEVELOPMENT_ROSTER_JSON']).read_text())
+ if not isinstance(roster,list):raise HTTPException(422,'Development roster must be a list')
+ allowed={}
+ for item in roster:
+  if item.get('page') in allowed:raise HTTPException(422,'Duplicate development roster page')
+  allowed[item['page']]=item
+ if not req.pages or len(set(req.pages))!=len(req.pages):raise HTTPException(422,'Empty/duplicate page selection')
+ s3,bucket=connection();commit=committed(s3,bucket,req.lock_id)
+ available=list_pages(s3,bucket,req.lock_id)
+ if len(available)!=commit['pages'] or not set(req.pages).issubset(available):raise HTTPException(409,'Release/selection incomplete')
+ if any(page not in allowed for page in req.pages):raise HTTPException(409,'Pages not explicitly assigned to development roster')
+ with tempfile.TemporaryDirectory(prefix='a5_n87_') as tmp:
+  root=Path(tmp);local=[]
+  for page in sorted(req.pages):
+   m=metadata(s3,bucket,req.lock_id,page);assignment=allowed[page]
+   if assignment.get('role')!='PAIRED_HITL_DEVELOPMENT' or assignment.get('review_approved') is not True:
+    raise HTTPException(409,f'{page}: not approved for development')
+   if assignment.get('source_group')!=m.get('source_group'):
+    raise HTTPException(409,f'{page}: source group mismatch')
+   # REVIEW is not equivalent to PASS; require an explicit independent review
+   # attestation that names this exact release and page.
+   if (assignment.get('lock_id')!=req.lock_id or
+       assignment.get('registration_status')!='REVIEWED' or
+       assignment.get('registration_review_approved') is not True):
+    raise HTTPException(409,f'{page}: no release-bound registration review attestation')
+   if m.get('review',{}).get('approved') is not True or m.get('review',{}).get('mask_sha256')!=m.get('files',{}).get('authoritative_mask.png'):
+    raise HTTPException(409,f'{page}: human mask approval invalid')
+   base=release_prefix(req.lock_id)+'pages/'+page+'/'
+   paths={}
+   for filename in REQUIRED:
+    expected=m['files'].get(filename)
+    if not isinstance(expected,str) or not HEX.fullmatch(expected):raise HTTPException(409,f'{page}: missing pinned {filename}')
+    raw=read(s3,bucket,base+filename)
+    if hashlib.sha256(raw).hexdigest()!=expected:raise HTTPException(409,f'{page}: SHA256 mismatch {filename}')
+    dest=root/(page+'_'+filename);dest.write_bytes(raw);paths[filename]=dest
+   obs=image(paths['returned_aligned.png'].read_bytes(),'returned_aligned.png')
+   mask=image(paths['authoritative_mask.png'].read_bytes(),'authoritative_mask.png')
+   clean=image(paths['clean.png'].read_bytes(),'clean.png')
+   if obs.shape!=mask.shape or obs.shape!=clean.shape or not np.isin(mask,[0,255]).all():
+    raise HTTPException(409,f'{page}: shape/mask integrity failure')
+   # Clean reference deliberately not supplied to the inference generator.
+   local.append({'page':page,'observed':str(paths['returned_aligned.png']),
+                 'reviewed_mask':str(paths['authoritative_mask.png']),
+                 'reviewed_mask_sha256':m['files']['authoritative_mask.png'],
+                 'source_group':m['source_group'],'role':'PAIRED_HITL_DEVELOPMENT',
+                 'review_approved':True})
+  roster_path=root/'verified_development_roster.json';roster_path.write_text(json.dumps(local,indent=2))
+  out=root/'generated'
+  try:
+   result=generate(roster_path,env['A5_N87_YOLO_CHECKPOINT'],env['A5_N87_V89_OPERATOR'],
+                   env['A5_N87_PRINT_BUNDLE'],env['A5_N87_REMOVE_BUNDLE'],
+                   env['A5_N87_CONTRACT_JSON'],out,device=os.getenv('A5_N87_DEVICE','cpu'))
+  except Exception as e:
+   raise HTTPException(422,f'N87 evidence generation blocked: {type(e).__name__}: {e}')
+  if result.get('dataset_release') is not False or result.get('model_training') is not False:
+   raise HTTPException(500,'Generator violated non-release contract')
+  archive=io.BytesIO()
+  with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as z:
+   for f in sorted(out.rglob('*')):
+    if f.is_file():z.write(f,'n87_evidence/'+str(f.relative_to(out)))
+   z.writestr('source_identity.json',json.dumps({'lock_id':req.lock_id,'source_commit':commit,
+        'status':'N87_GENERATOR_EVIDENCE_ONLY_NOT_TRAINING_READY','training_authorised':False},indent=2))
+  return Response(archive.getvalue(),media_type='application/zip',headers={
+       'Content-Disposition':'attachment; filename="a5_n87_generated_evidence.zip"','Cache-Control':'no-store'})
