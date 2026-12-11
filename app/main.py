@@ -425,8 +425,9 @@ app.include_router(paired_scan_router)
 async def paired_scan_ingestion_page(request:Request):
     return templates.TemplateResponse('paired_scan_ingestion.html',{'request':request})
 
-from app.dataset_ingestion.paired_scan_yolo_benchmark import router as paired_scan_benchmark_router
-app.include_router(paired_scan_benchmark_router)
+# Step 7 (UNUSUAL) - A5_N88 dataset creation (CONSIDER HOW THIS ATTACHES AS DIFFERENT TO OTHER PAGES)
+from app.a5_dataset_release.a5_dataset_mount import mount_a5_dataset
+mount_a5_dataset(app)
 
 
 # ---------------------------------------------------------------------------
