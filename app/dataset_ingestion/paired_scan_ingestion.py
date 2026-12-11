@@ -206,7 +206,7 @@ def candidate_mask(clean: np.ndarray, aligned: np.ndarray):
     """YOLO draft on the aligned annotated scan. Clean is NOT a detector input."""
     if clean.shape != aligned.shape:
         raise ValueError('Registered pair dimensions differ')
-    from . import yolo
+    from .. import yolo
     conf = yolo.confidence_map(aligned, yolo_model())
     if conf.shape != aligned.shape or not np.isfinite(conf).all():
         raise RuntimeError('YOLO confidence output invalid')
