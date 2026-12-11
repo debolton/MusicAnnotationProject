@@ -11,6 +11,7 @@ import numpy as np
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field
+from app.dataset_ingestion import storage as store
 
 router=APIRouter(prefix='/api/a5-dataset',tags=['A5_N88 evidence releases'])
 PAGE=re.compile(r'^[A-Za-z0-9_-]{1,100}$')
@@ -20,12 +21,15 @@ ROLES={'DEVELOPMENT_TRAIN','DEVELOPMENT_OOF','DEVELOPMENT_AUDIT','INDEPENDENT_HO
 MAX_BYTES=30_000_000
 
 def config():
-    bucket=os.getenv('A5_RELEASE_BUCKET','MusicAnnotationProject-storage').strip()
-    prefix=os.getenv('A5_ROSTER_PREFIX','music_annotation_evidence/paired_scan_evidence/v1/releases').strip('/')+'/'
-    if not bucket:raise HTTPException(503,'A5_RELEASE_BUCKET is not configured')
-    return bucket,prefix
+    bucket = store.settings.bucket
+    prefix = (
+        'music_annotation_evidence/'
+        'paired_scan_evidence/v1/releases/'
+    )
+    return bucket, prefix
 
-def client():return boto3.client('s3',endpoint_url=os.getenv('A5_S3_ENDPOINT_URL') or None)
+def client():
+    return store.client()
 
 def get_bytes(s3,bucket,key):
     try:
