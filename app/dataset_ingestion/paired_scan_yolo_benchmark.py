@@ -22,7 +22,7 @@ import numpy as np
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from . import paired_scan_ingestion as psi
-from . import yolo as existing_yolo
+from .. import yolo as existing_yolo
 
 router = APIRouter(prefix='/api/paired-scan-ingestion', tags=['paired-scan-benchmark'])
 _LOCK = threading.RLock()
