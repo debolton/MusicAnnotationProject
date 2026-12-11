@@ -20,8 +20,8 @@ ROLES={'DEVELOPMENT_TRAIN','DEVELOPMENT_OOF','DEVELOPMENT_AUDIT','INDEPENDENT_HO
 MAX_BYTES=30_000_000
 
 def config():
-    bucket=os.getenv('A5_RELEASE_BUCKET','').strip()
-    prefix=os.getenv('A5_ROSTER_PREFIX','a5-evidence-rosters/').strip('/')+'/'
+    bucket=os.getenv('A5_RELEASE_BUCKET','MusicAnnotationProject-storage').strip()
+    prefix=os.getenv('A5_ROSTER_PREFIX','music_annotation_evidence/paired_scan_evidence/v1/releases').strip('/')+'/'
     if not bucket:raise HTTPException(503,'A5_RELEASE_BUCKET is not configured')
     return bucket,prefix
 
