@@ -425,7 +425,7 @@ app.include_router(paired_scan_router)
 async def paired_scan_ingestion_page(request:Request):
     return templates.TemplateResponse('paired_scan_ingestion.html',{'request':request})
 
-from .paired_scan_yolo_benchmark import router as paired_scan_benchmark_router
+from app.dataset_ingestion.paired_scan_yolo_benchmark import router as paired_scan_benchmark_router
 app.include_router(paired_scan_benchmark_router)
 
 
