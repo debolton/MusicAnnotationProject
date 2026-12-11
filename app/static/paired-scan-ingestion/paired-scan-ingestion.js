@@ -42,9 +42,16 @@
       button.addEventListener('click', () => inspect(p.page).catch(e => message(e.message, true))); action.append(button); row.append(action);
       $('psi-rows').append(row);
     }
-    if ($('psi-prepare')) $('psi-prepare').disabled = b.state !== 'DRAFT' || !b.pages.every(p => p.status === 'REVIEWED');
-    if ($('psi-publish')) $('psi-publish').disabled = b.state !== 'PREPARED';
-    if ($('psi-lock')) $('psi-lock').textContent = b.lock_id ? `Evidence lock: ${b.lock_id}` : ''; 
+    const finishButton = $('psi-finish');
+
+    if (finishButton) {
+      const allReviewed =
+        b.pages.length > 0 &&
+        b.pages.every(p => p.status === 'REVIEWED');
+
+      finishButton.disabled =
+        b.state !== 'DRAFT' || !allReviewed;
+    }
   }
   async function inspect(page) {
     state.page = page; $('psi-review').hidden = false; $('psi-current-page').textContent = `· ${page}`;
@@ -174,5 +181,48 @@ $('psi-clean').addEventListener('change', e => $('psi-clean-count').textContent 
   $('psi-refresh').addEventListener('click', e => busy(e.target, () => listBatches()));
   $('psi-batches').addEventListener('change', () => loadBatch().catch(e => message(e.message, true)));
   $('psi-approve').addEventListener('click', e => busy(e.target, () => review(true)));
+  $('psi-finish').addEventListener('click', e =>
+    busy(e.target, async () => {
+
+      if (!state.batch) {
+        throw new Error('Select a batch first');
+      }
+
+      const batch = state.batch;
+
+      if (
+        batch.pages.length === 0 ||
+        !batch.pages.every(p => p.status === 'REVIEWED')
+      ) {
+        throw new Error(
+          'All pages must be reviewed before finishing.'
+        );
+      }
+
+      if (!confirm(
+        'Finish this batch and publish the reviewed evidence?'
+      )) {
+        return;
+      }
+
+      const result = await api(
+        `/batches/${batch.batch_id}/finish`,
+        {method: 'POST'}
+      );
+
+      if (result.state !== 'PUBLISHED') {
+        throw new Error(
+          'The backend did not confirm publication.'
+        );
+      }
+
+      message(
+        `Batch published successfully: ${result.pages} pages.`
+      );
+
+      await listBatches(batch.batch_id);
+
+    })
+  );  
   listBatches().catch(e => message(e.message, true));
 })();
