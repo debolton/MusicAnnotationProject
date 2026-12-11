@@ -1,7 +1,6 @@
-"""S3-native paired scan ingestion with versioned Notebook-01-style candidate masks.
+"""S3-native paired scan ingestion with versioned YOLO draft annotation masks.
 
-Candidate settings are provisional until the original project_config.json auto_mask
-values are supplied. Never treats generated masks as authoritative.
+YOLO drafts are provisional. Only human-approved masks become authoritative.
 """
 from __future__ import annotations
 import hashlib
@@ -109,14 +108,27 @@ REG = {'max_feature_dimension': 1800, 'sift_features': 6000,
        'minimum_inlier_percentage': 55.0}
 
 # Provisional settings. Override with the three original Notebook 01 config values.
-AM = {'background_blur_sigma': float(os.getenv('PAIR_SCAN_MASK_BLUR_SIGMA', '35')),
-      'threshold': int(os.getenv('PAIR_SCAN_MASK_THRESHOLD', '20')),
-      'minimum_component_area': int(os.getenv('PAIR_SCAN_MASK_MIN_AREA', '8'))}
-MASK_VERSION = 'notebook01-local-ink-v1-provisional'
-if not (AM['background_blur_sigma'] > 0 and 1 <= AM['threshold'] <= 255 and
-        1 <= AM['minimum_component_area'] <= 100000):
-    raise RuntimeError('Invalid paired-scan candidate mask settings')
+YOLO_MODEL_PATH = Path(os.getenv('PAIRED_SCAN_YOLO_MODEL', str(Path(__file__).resolve().parents[2] / 'frozen/yolo_detector/best.pt')))
+YOLO_CONF = float(os.getenv('PAIRED_SCAN_YOLO_CONF', '0.20'))
+if not 0 < YOLO_CONF < 1:
+    raise RuntimeError('Invalid YOLO draft confidence threshold')
+MASK_VERSION = 'frozen-yolo-tiled-v1'
+AM = {'confidence_threshold': YOLO_CONF, 'tile': 640, 'stride': 320}
+_yolo_model = None
 
+def yolo_model():
+    global _yolo_model
+    if not YOLO_MODEL_PATH.is_file():
+        raise RuntimeError(f'Frozen YOLO checkpoint not found: {YOLO_MODEL_PATH}')
+    if _yolo_model is None:
+        from ultralytics import YOLO
+        _yolo_model = YOLO(str(YOLO_MODEL_PATH))
+    return _yolo_model
+
+def model_identity():
+    if not YOLO_MODEL_PATH.is_file():
+        raise RuntimeError(f'Frozen YOLO checkpoint not found: {YOLO_MODEL_PATH}')
+    return digest(YOLO_MODEL_PATH.read_bytes())
 
 def utc():
     return datetime.now(timezone.utc).isoformat()
@@ -191,27 +203,18 @@ def _agreement(clean, aligned, valid):
 
 
 def candidate_mask(clean: np.ndarray, aligned: np.ndarray):
-    """Notebook 01 local-ink comparison, preserving uint8 saturated subtraction.
-
-    Returns (strength, candidate), never an authoritative annotation mask.
-    """
+    """YOLO draft on the aligned annotated scan. Clean is NOT a detector input."""
     if clean.shape != aligned.shape:
-        raise ValueError('Candidate inputs must have identical dimensions')
-    cb = cv2.GaussianBlur(clean, (0, 0), AM['background_blur_sigma'])
-    ab = cv2.GaussianBlur(aligned, (0, 0), AM['background_blur_sigma'])
-    strength = cv2.subtract(cv2.subtract(ab, aligned), cv2.subtract(cb, clean))
-    strength = cv2.GaussianBlur(strength, (3, 3), 0)
-    _, mask = cv2.threshold(strength, AM['threshold'], 255, cv2.THRESH_BINARY)
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE,
-                            cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
-    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
-    cleaned = np.zeros_like(mask)
-    for i in range(1, n):
-        if stats[i, cv2.CC_STAT_AREA] >= AM['minimum_component_area']:
-            cleaned[labels == i] = 255
-    return strength, cleaned
-
+        raise ValueError('Registered pair dimensions differ')
+    from . import yolo
+    conf = yolo.confidence_map(aligned, yolo_model())
+    if conf.shape != aligned.shape or not np.isfinite(conf).all():
+        raise RuntimeError('YOLO confidence output invalid')
+    if not np.logical_and(conf >= 0, conf <= 1).all():
+        raise RuntimeError('YOLO confidence outside [0,1]')
+    mask = np.where(conf >= YOLO_CONF, 255, 0).astype(np.uint8)
+    strength = np.rint(np.clip(conf,0,1)*255).astype(np.uint8)
+    return strength, mask
 
 def review_preview(clean: np.ndarray, aligned: np.ndarray, mask: np.ndarray):
     rgb = cv2.cvtColor(aligned, cv2.COLOR_GRAY2BGR)
@@ -299,7 +302,7 @@ def page_record(m, page):
 def candidate_outputs(batch_id, page, clean, aligned, record):
     """Write versioned candidates; do not touch authoritative mask or approvals."""
     strength, mask = candidate_mask(clean, aligned)
-    settings = {'algorithm': MASK_VERSION, 'settings': AM,
+    settings = {'algorithm': MASK_VERSION, 'settings': AM, 'model_sha256': model_identity(),
                 'clean_sha256': digest(png(clean)), 'aligned_sha256': digest(png(aligned))}
     version = digest(canonical(settings))[:16]
     base = f'candidate_versions/{version}'
@@ -472,7 +475,7 @@ def _recover_registration(batch_id, page, clean, returned):
 def _resume_candidate(batch_id, page, clean, aligned, record):
     """Verify the deterministic version or create missing candidate objects."""
     strength, mask = candidate_mask(clean, aligned)
-    settings = {'algorithm': MASK_VERSION, 'settings': AM,
+    settings = {'algorithm': MASK_VERSION, 'settings': AM, 'model_sha256': model_identity(),
                 'clean_sha256': digest(png(clean)), 'aligned_sha256': digest(png(aligned))}
     version = digest(canonical(settings))[:16]
     base = f'candidate_versions/{version}'
