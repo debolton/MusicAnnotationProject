@@ -429,6 +429,10 @@ async def paired_scan_ingestion_page(request:Request):
 from app.a5_dataset_release.a5_native_mount import mount_a5_native
 mount_a5_native(app)
 
+# Step 7A - N88 dataset creation (step 7 only goes as far as N87)
+from app.a5_dataset_release.a5_n88_box5_router import router as n88_router
+app.include_router(n88_router)
+
 
 # ---------------------------------------------------------------------------
 # Routers
