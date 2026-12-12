@@ -1,7 +1,7 @@
 """Fail-closed N87 to N88 integration. No truth is synthesised."""
 from pathlib import Path
 import argparse, hashlib, json
-import n88_dataset_builder
+from . import n88_dataset_builder
 
 REQUIRED = ('prediction_lock.json','notebook87_verdict.json','tables/paired_hitl_ambiguous_truth.parquet')
 
