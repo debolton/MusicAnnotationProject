@@ -162,8 +162,6 @@ def generate(roster_json, checkpoint, operator_path, print_bundle,
             evidence = a1_evidence(observed, seed, conf, page, module, operator)
             target = out / page
             target.mkdir()
-            np.save(target / 'p_annotation_float32.npy', conf)
-            np.save(target / 'p_annotation_n87_float16.npy', conf.astype(np.float16))
             if not cv2.imwrite(str(target / 'A1_BASELINE.png'), evidence['a1']):
                 raise RuntimeError(f'{page}: unable to save A1 baseline')
             np.savez_compressed(
