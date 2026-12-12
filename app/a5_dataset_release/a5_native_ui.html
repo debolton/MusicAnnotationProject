@@ -1,68 +1,595 @@
 <!doctype html>
 <html lang="en">
-    <head>
-        <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width,initial-scale=1">
-        <title>A5 N88 paired evidence</title>
-        <style>
-            body{font:16px system-ui;background:#f2f5fa;color:#18304c;margin:0}main{max-width:960px;margin:auto;padding:24px}section{background:white;border:1px solid #d2dce9;border-radius:12px;padding:20px;margin:16px 0}select,button{font:inherit;padding:10px;border-radius:7px;border:1px solid #92a8c6}select{width:100%}button{cursor:pointer;background:#1556a0;color:white}button:disabled{opacity:.45}table{width:100%;border-collapse:collapse}td,th{padding:10px;border-bottom:1px solid #e5eaf0;text-align:left}th{background:#f5f8fc}.warn{background:#fff3d6;padding:12px;border-left:4px solid #bd8415}.scroll{overflow:auto}#status{font-weight:650}small{color:#53657a}
-        </style>
-    </head>
-    
-    <body>
-        <main>
-            <h1>A5_N88 · Native paired-scan evidence</h1>
-            <p class="warn">Reads the existing ingestor COMMIT and page metadata. Verified paired evidence is not yet an A5 training-ready release. A1/YOLO evidence generation remains separate.</p>
-            
-            <section>
-                <h2>1. Published ingestor release</h2>
-                <select id="release" aria-label="Published release"></select>
-                <button id="refresh" type="button">Refresh</button>
-                <p id="commit"></p>
-            </section>
-            
-            <section>
-                <h2>2. Pages and audit status</h2>
-                <div class="scroll"><table><thead><tr><th>Include</th><th>Page</th><th>Group</th><th>Review</th><th>Registration</th><th>Training</th></tr></thead><tbody id="pages"></tbody></table></div><small>Selections export evidence only. Pending dataset-builder audit is retained.</small></section><section><h2>3. Prepare verified evidence</h2><button id="build" type="button" disabled>Download verified paired evidence</button><p id="status" role="status" aria-live="polite"></p></section><section><h2>4. Generate N87 A1 / YOLO evidence</h2><p>Uses the same selected release and pages. Requires frozen model bundles, a release-bound registration review and an explicit development roster. Does not authorise training.</p><button id="n87build" type="button" disabled>Generate N87 evidence ZIP</button><p id="n87status" role="status" aria-live="polite">Select a release.</p></section></main><script>(()=>{const $=x=>document.getElementById(x);let lock='';async function api(url,opt){const r=await fetch(url,opt);if(!r.ok){let d;try{d=await r.json()}catch{}throw Error(d?.detail||`HTTP ${r.status}`)}return r}async function load(){try{const d=await(await api('/api/a5-native/releases')).json();$('release').replaceChildren(new Option('Choose a release',''));for(const r of d.releases)$('release').add(new Option(r.lock_id.slice(0,16)+'...',r.lock_id));$('status').textContent=`${d.releases.length} committed releases found.`}catch(e){$('status').textContent=e.message}}async function inspect(){lock=$('release').value;$('build').disabled=true;$('n87build').disabled=true;$('pages').replaceChildren();if(!lock)return;try{const d=await(await api('/api/a5-native/inspect?lock_id='+encodeURIComponent(lock))).json();$('commit').textContent=`${d.commit.pages} pages; dataset_release=${d.commit.dataset_release}; model_training=${d.commit.model_training}`;for(const p of d.pages){const tr=document.createElement('tr'),td=document.createElement('td'),cb=document.createElement('input');cb.type='checkbox';cb.dataset.page=p.page;cb.checked=!!p.approved;cb.disabled=!p.approved;cb.addEventListener('change',()=>{$('build').disabled=!document.querySelector('input[data-page]:checked');$('n87build').disabled=$('build').disabled});td.append(cb);tr.append(td);for(const v of [p.page,p.source_group,p.approved?'Approved':'No',p.registration_gate,p.eligibility]){const c=document.createElement('td');c.textContent=v??'Unknown';tr.append(c)}$('pages').append(tr)}$('build').disabled=!document.querySelector('input[data-page]:checked');$('n87build').disabled=$('build').disabled;$('status').textContent='Select reviewed pages to verify their S3 hashes.'}catch(e){$('status').textContent=e.message}}async function build(){const pages=[...document.querySelectorAll('input[data-page]:checked')].map(x=>x.dataset.page);$('build').disabled=true;$('status').textContent='Verifying image hashes...';try{const r=await api('/api/a5-native/prepare',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lock_id:lock,pages})});const url=URL.createObjectURL(await r.blob()),a=document.createElement('a');a.href=url;a.download='a5_verified_ingestor_evidence.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);$('status').textContent='Evidence verified and downloaded. A1/YOLO/Notebook 87 inputs remain pending.'}catch(e){$('status').textContent='Blocked: '+e.message}finally{$('build').disabled=false}}$('release').addEventListener('change',inspect);$('refresh').addEventListener('click',load);$('build').addEventListener('click',build);$('n87build').addEventListener('click',async()=>{const pages=[...document.querySelectorAll('input[data-page]:checked')].map(x=>x.dataset.page);$('n87build').disabled=true;$('n87status').textContent='Generating frozen N87 evidence...';try{const r=await api('/api/a5-native/prepare-n87',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lock_id:lock,pages})});const u=URL.createObjectURL(await r.blob()),a=document.createElement('a');a.href=u;a.download='a5_n87_generated_evidence.zip';a.click();setTimeout(()=>URL.revokeObjectURL(u),30000);$('n87status').textContent='N87 evidence downloaded. N88 dataset audit still required.'}catch(e){$('n87status').textContent='Blocked: '+e.message}finally{$('n87build').disabled=!document.querySelector('input[data-page]:checked')}});load()})();
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A5_N88 Dataset Builder</title>
 
+<style>
+:root {
+  font-family: system-ui, sans-serif;
+  color: #20344d;
+  background: #eef3f9;
+}
+body { margin: 0; }
+main {
+  max-width: 1000px;
+  margin: auto;
+  padding: 20px;
+}
+section {
+  background: white;
+  border: 1px solid #cbd7e5;
+  border-radius: 12px;
+  padding: 20px;
+  margin: 16px 0;
+}
+h1 { margin-bottom: 4px; }
+h2 { margin-top: 0; }
+p { line-height: 1.5; }
+.notice {
+  background: #fff2d8;
+  border-left: 4px solid #bb850d;
+  padding: 12px;
+  border-radius: 5px;
+}
+select, button {
+  font: inherit;
+  padding: 10px;
+  border-radius: 7px;
+  border: 1px solid #839bb9;
+}
+select {
+  width: 100%;
+  max-width: 100%;
+}
+button {
+  background: #1858a5;
+  color: white;
+  cursor: pointer;
+  margin: 8px 8px 8px 0;
+}
+button:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+th, td {
+  border-bottom: 1px solid #e4eaf1;
+  padding: 9px;
+  text-align: left;
+}
+th { background: #f4f7fb; }
+.scroll { overflow: auto; }
+.status {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+small { color: #52637a; }
+button:focus-visible,
+select:focus-visible,
+input:focus-visible {
+  outline: 3px solid #ed9d25;
+}
+</style>
+</head>
 
+<body>
+<main id="workspace">
 
-        </script>
+<h1>A5_N88 Dataset Builder</h1>
 
-        <section id="a5-n88-box5" class="card" aria-labelledby="a5-n88-title" style="margin-top:20px;padding:20px;border:1px solid #a9b9cc;border-radius:12px">
-            <h2 id="a5-n88-title">5. Generate N88 evidence ZIP</h2>
-            <p>Build the 12-channel A5_N88 development dataset from a completed, locked Notebook 87 run. No command line required.</p>
-            <label for="a5-n88-run">Completed N87 run</label>
-            <select id="a5-n88-run" style="display:block;max-width:100%;margin:8px 0 12px"><option value="">Checking available runs...</option></select>
-            <button type="button" id="a5-n88-refresh">Refresh runs</button>
-            <button type="button" id="a5-n88-build" disabled>Generate N88 evidence ZIP</button>
-            <p id="a5-n88-status" role="status" aria-live="polite">Only authoritative post-lock runs can be used. The current A1-only ZIP is not sufficient.</p>
-        </section>
-        
-        <script>
-            (function(){
-                const root=document.getElementById('a5-n88-box5');
-                if(root.dataset.initialised)return;root.dataset.initialised='1';
-                const select=root.querySelector('#a5-n88-run'),build=root.querySelector('#a5-n88-build'),status=root.querySelector('#a5-n88-status');
-                const refresh=root.querySelector('#a5-n88-refresh');
-                async function load(){
-                    build.disabled=true;select.replaceChildren(new Option('Loading...',''));status.textContent='Checking completed N87 runs...';
-                    try{const r=await fetch('/api/a5-native/n88-runs',{cache:'no-store'});const j=await r.json();if(!r.ok)throw Error(j.detail||r.statusText);
-                        select.replaceChildren(new Option('Select a completed N87 run',''));
-                        for(const name of (j.runs||[]))select.add(new Option(name,name));
-                        status.textContent=j.runs&&j.runs.length?'Select a run and generate the ZIP.':(j.reason||'No completed N87 run found. Prediction lock and post-lock truth are required.');
-                    }catch(e){select.replaceChildren(new Option('Unavailable',''));status.textContent='N88 service unavailable: '+e.message;}
-                }
-                select.addEventListener('change',()=>{build.disabled=!select.value;});refresh.addEventListener('click',load);
-                build.addEventListener('click',async()=>{
-                    if(!select.value)return;build.disabled=true;status.textContent='Building N88 dataset...';
-                    try{const r=await fetch('/api/a5-native/build-n88',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({run_id:select.value})});
-                        if(!r.ok){let text=await r.text();try{text=JSON.parse(text).detail||text;}catch(_){}throw Error(text);}
-                        const blob=await r.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='a5_n88_evidence.zip';root.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);status.textContent='N88 evidence ZIP generated and downloaded.';
-                    }catch(e){status.textContent='N88 build blocked: '+e.message;}finally{build.disabled=!select.value;}
-                });load();
-            })();
-        </script>
+<p>
+Build N87 and N88 evidence directly from published
+paired-scan releases.
+All processing and storage are handled by Hugging Face
+and S3.
+</p>
 
-    </body>
+<p class="notice">
+<strong>Build-only mode.</strong>
+Doyen currently provides sufficient evidence to test
+dataset construction, but not to complete CNN training.
+Training remains blocked until the required labels,
+source groups and validation checks are available.
+</p>
+
+<section>
+<h2>1. Select published paired-scan release</h2>
+
+<label for="release">Committed release</label>
+<select id="release">
+  <option value="">Loading releases...</option>
+</select>
+
+<button type="button" id="refresh">
+  Refresh releases
+</button>
+
+<p id="release-status" class="status" role="status"></p>
+</section>
+
+<section>
+<h2>2. Select approved pages</h2>
+
+<div class="scroll">
+<table>
+<thead>
+<tr>
+  <th>Include</th>
+  <th>Page</th>
+  <th>Source group</th>
+  <th>Review</th>
+  <th>Registration</th>
+  <th>Training eligibility</th>
+</tr>
+</thead>
+<tbody id="pages"></tbody>
+</table>
+</div>
+
+<p>
+<small>
+Only human-approved pages are selectable.
+Existing registration and training-eligibility
+statuses remain unchanged.
+</small>
+</p>
+</section>
+
+<section>
+<h2>3. Generate and save N87 evidence</h2>
+
+<p>
+Runs the installed YOLO detector and frozen V8.9 operator
+against the selected pages.
+Generated evidence is saved directly to S3.
+</p>
+
+<button type="button" id="generate" disabled>
+  Generate and save N87
+</button>
+
+<p id="n87-status" class="status" role="status"
+   aria-live="polite">
+Select approved pages first.
+</p>
+</section>
+
+<section>
+<h2>4. Build N88 observable channels</h2>
+
+<label for="n87">Saved N87 evidence release</label>
+
+<select id="n87">
+  <option value="">Loading saved N87 releases...</option>
+</select>
+
+<button type="button" id="n87-refresh">
+  Refresh saved N87 releases
+</button>
+
+<button type="button" id="build" disabled>
+  Build and save N88
+</button>
+
+<p id="n88-status" class="status" role="status"
+   aria-live="polite">
+No manual upload required.
+</p>
+</section>
+
+<section>
+<h2>5. Saved N88 dataset builds</h2>
+
+<button type="button" id="dataset-refresh">
+  Refresh builds
+</button>
+
+<div class="scroll">
+<table>
+<thead>
+<tr>
+  <th>Dataset ID</th>
+  <th>Pages</th>
+  <th>Build status</th>
+  <th>Training readiness</th>
+</tr>
+</thead>
+<tbody id="datasets"></tbody>
+</table>
+</div>
+
+<p id="dataset-status" class="status"
+   role="status" aria-live="polite"></p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  const BASE = '/api/a5-native/';
+  const $ = id => document.getElementById(id);
+
+  let lock = '';
+  let busy = false;
+
+  const selected = () =>
+    Array.from(
+      document.querySelectorAll('input[data-page]:checked')
+    ).map(x => x.dataset.page);
+
+  function message(id, text) {
+    $(id).textContent = text;
+  }
+
+  async function api(path, options = {}) {
+    const response = await fetch(BASE + path, {
+      cache: 'no-store',
+      ...options
+    });
+
+    if (!response.ok) {
+      let detail;
+
+      try {
+        const data = await response.json();
+        detail = data.detail || JSON.stringify(data);
+      } catch {
+        detail = `HTTP ${response.status}`;
+      }
+
+      throw new Error(
+        typeof detail === 'string'
+          ? detail
+          : JSON.stringify(detail)
+      );
+    }
+
+    return response.json();
+  }
+
+  function post(body) {
+    return {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(body)
+    };
+  }
+
+  function enableButtons() {
+    $('generate').disabled =
+      busy || !lock || selected().length === 0;
+
+    $('build').disabled =
+      busy || !$('n87').value;
+  }
+
+  function populateSelect(select, items, placeholder, mapper) {
+    select.replaceChildren(new Option(placeholder, ''));
+
+    for (const item of items) {
+      const [label, value] = mapper(item);
+      select.add(new Option(label, value));
+    }
+  }
+
+  async function loadReleases() {
+    message('release-status', 'Checking published releases...');
+
+    try {
+      const data = await api('releases');
+
+      populateSelect(
+        $('release'),
+        data.releases || [],
+        'Select a release',
+        r => [
+          r.lock_id.slice(0, 20) + '...',
+          r.lock_id
+        ]
+      );
+
+      lock = '';
+      $('pages').replaceChildren();
+
+      message(
+        'release-status',
+        `${data.releases.length} committed release(s) available.`
+      );
+
+      enableButtons();
+
+    } catch (error) {
+      message(
+        'release-status',
+        'Cannot load releases: ' + error.message
+      );
+    }
+  }
+
+  async function inspectRelease() {
+    lock = $('release').value;
+
+    $('pages').replaceChildren();
+    enableButtons();
+
+    if (!lock) return;
+
+    message(
+      'release-status',
+      'Reading release metadata...'
+    );
+
+    try {
+      const data = await api(
+        'inspect?lock_id=' + encodeURIComponent(lock)
+      );
+
+      for (const page of data.pages) {
+        const row = document.createElement('tr');
+
+        const checkboxCell = document.createElement('td');
+        const checkbox = document.createElement('input');
+
+        checkbox.type = 'checkbox';
+        checkbox.dataset.page = page.page;
+        checkbox.checked = Boolean(page.approved);
+        checkbox.disabled = !page.approved;
+        checkbox.setAttribute(
+          'aria-label',
+          `Include ${page.page}`
+        );
+
+        checkbox.addEventListener(
+          'change',
+          enableButtons
+        );
+
+        checkboxCell.append(checkbox);
+        row.append(checkboxCell);
+
+        const values = [
+          page.page,
+          page.source_group,
+          page.approved ? 'Approved' : 'Not approved',
+          page.registration_gate,
+          page.eligibility
+        ];
+
+        for (const value of values) {
+          const cell = document.createElement('td');
+          cell.textContent = value ?? 'Unknown';
+          row.append(cell);
+        }
+
+        $('pages').append(row);
+      }
+
+      message(
+        'release-status',
+        `${data.pages.length} page(s) inspected. ` +
+        `${data.pages.filter(p => p.approved).length} approved.`
+      );
+
+      enableButtons();
+
+    } catch (error) {
+      message(
+        'release-status',
+        'Inspection blocked: ' + error.message
+      );
+    }
+  }
+
+  async function loadN87Releases(preferred = '') {
+    try {
+      const data = await api('n87-releases');
+      const releases = data.releases || [];
+
+      populateSelect(
+        $('n87'),
+        releases,
+        'Select saved N87 evidence',
+        id => [id.slice(0, 20) + '...', id]
+      );
+
+      if (preferred && releases.includes(preferred)) {
+        $('n87').value = preferred;
+      }
+
+      message(
+        'n88-status',
+        releases.length
+          ? `${releases.length} saved N87 release(s) available.`
+          : 'No saved N87 evidence yet. Generate it above.'
+      );
+
+      enableButtons();
+
+    } catch (error) {
+      message(
+        'n88-status',
+        'N87 evidence lookup unavailable: ' + error.message
+      );
+    }
+  }
+
+  async function loadDatasets() {
+    try {
+      const data = await api('n88-datasets');
+
+      $('datasets').replaceChildren();
+
+      for (const dataset of data.datasets) {
+        const row = document.createElement('tr');
+
+        const values = [
+          dataset.dataset_id.slice(0, 20) + '...',
+          dataset.pages,
+          dataset.status,
+          dataset.training_ready
+            ? 'Eligible'
+            : 'Blocked: more evidence required'
+        ];
+
+        for (const value of values) {
+          const cell = document.createElement('td');
+          cell.textContent = String(value);
+          row.append(cell);
+        }
+
+        $('datasets').append(row);
+      }
+
+      message(
+        'dataset-status',
+        `${data.datasets.length} saved build(s).`
+      );
+
+    } catch (error) {
+      message(
+        'dataset-status',
+        'Build lookup unavailable: ' + error.message
+      );
+    }
+  }
+
+  async function generateN87() {
+    const pages = selected();
+
+    if (!lock || !pages.length) return;
+
+    busy = true;
+    enableButtons();
+
+    message(
+      'n87-status',
+      'Generating N87 evidence and saving to S3...'
+    );
+
+    try {
+      const result = await api(
+        'publish-n87',
+        post({
+          lock_id: lock,
+          pages
+        })
+      );
+
+      message(
+        'n87-status',
+        `N87 saved successfully. ` +
+        `${result.pages} page(s). ` +
+        `Release: ${result.release_id}. ` +
+        `Training remains blocked.`
+      );
+
+      await loadN87Releases(result.release_id);
+
+    } catch (error) {
+      message(
+        'n87-status',
+        'N87 generation blocked: ' + error.message
+      );
+
+    } finally {
+      busy = false;
+      enableButtons();
+    }
+  }
+
+  async function buildN88() {
+    const releaseId = $('n87').value;
+
+    if (!releaseId) return;
+
+    busy = true;
+    enableButtons();
+
+    message(
+      'n88-status',
+      'Building N88 channels and saving to S3...'
+    );
+
+    try {
+      const result = await api(
+        'build-n88-from-s3',
+        post({
+          release_id: releaseId
+        })
+      );
+
+      message(
+        'n88-status',
+        `N88 build saved. ` +
+        `${result.pages} page(s), ` +
+        `${result.channel_count} channels. ` +
+        `Dataset: ${result.dataset_id}. ` +
+        `Status: ${result.status}.`
+      );
+
+      await loadDatasets();
+
+    } catch (error) {
+      message(
+        'n88-status',
+        'N88 build blocked: ' + error.message
+      );
+
+    } finally {
+      busy = false;
+      enableButtons();
+    }
+  }
+
+  $('release').addEventListener(
+    'change',
+    inspectRelease
+  );
+
+  $('n87').addEventListener(
+    'change',
+    enableButtons
+  );
+
+  $('refresh').addEventListener(
+    'click',
+    loadReleases
+  );
+
+  $('n87-refresh').addEventListener(
+    'click',
+    () => loadN87Releases()
+  );
+
+  $('dataset-refresh').addEventListener(
+    'click',
+    loadDatasets
+  );
+
+  $('generate').addEventListener(
+    'click',
+    generateN87
+  );
+
+  $('build').addEventListener(
+    'click',
+    buildN88
+  );
+
+  loadReleases();
+  loadN87Releases();
+  loadDatasets();
+
+})();
+</script>
+</body>
 </html>
