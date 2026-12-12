@@ -432,6 +432,8 @@ mount_a5_native(app)
 # Step 7A - N88 dataset creation (step 7 only goes as far as N87)
 from app.a5_dataset_release.a5_n88_box5_router import router as n88_router
 app.include_router(n88_router)
+from app.a5_dataset_release.a5_selfserve_routes import router as selfserve_router
+app.include_router(selfserve_router)
 
 
 # ---------------------------------------------------------------------------
