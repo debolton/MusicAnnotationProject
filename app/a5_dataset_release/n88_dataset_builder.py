@@ -1,5 +1,7 @@
 """Notebook 88 A5 dataset builder. Development only; requires Notebook 87 post-lock truth.
-Usage: python n88_dataset_builder.py --project-root /content/drive/MyDrive/MusicAnnotationProject
+
+Lossless per-page NPZ channel caches replace uncompressed per-channel NPY files.
+Both old and new caches can be read by patches().
 """
 from __future__ import annotations
 import argparse, hashlib, json, shutil
@@ -27,6 +29,43 @@ def sha(path):
     with open(path,'rb') as f:
         for block in iter(lambda:f.read(1048576),b''):h.update(block)
     return h.hexdigest()
+def array_digest(a):
+    a=np.ascontiguousarray(a)
+    h=hashlib.sha256()
+    h.update(str(a.dtype).encode('ascii'))
+    h.update(str(tuple(a.shape)).encode('ascii'))
+    h.update(a.tobytes())
+    return h.hexdigest()
+def save_channel_cache(target, arrays):
+    """Save one lossless compressed archive and verify exact dtype/shape/values."""
+    target=Path(target)
+    target.mkdir(parents=True,exist_ok=False)
+    require(set(arrays)==set(DTYPES), 'Unexpected/missing channel cache fields')
+    archive=target/'observable_channels.npz'
+    np.savez_compressed(archive,**arrays)
+    records={}
+    with np.load(archive,allow_pickle=False) as z:
+        require(set(z.files)==set(arrays),'Compressed archive key mismatch')
+        for name,a in arrays.items():
+            actual=z[name]
+            require(actual.shape==a.shape and actual.dtype==a.dtype and
+                    np.array_equal(actual,a,equal_nan=True),
+                    f'Lossless roundtrip failed: {name}')
+            records[name]={'semantic_sha256':array_digest(a),'dtype':str(a.dtype),
+                           'shape':list(a.shape)}
+    records['_archive']={'sha256':sha(archive),'bytes':archive.stat().st_size,
+                         'format':'npz-deflate-lossless-v1'}
+    return records
+
+def load_channel_cache(cache_root,page):
+    folder=Path(cache_root)/page
+    archive=folder/'observable_channels.npz'
+    if archive.exists():
+        with np.load(archive,allow_pickle=False) as z:
+            require(set(CHANNELS)<=set(z.files),f'{page}: missing compressed channels')
+            return {k:z[k] for k in CHANNELS}
+    return {k:np.load(folder/(k+'.npy'),mmap_mode='r') for k in CHANNELS}
+
 def gray(path):
     a=cv2.imread(str(path),cv2.IMREAD_GRAYSCALE)
     require(a is not None, f'Unreadable image: {path}')
@@ -96,8 +135,8 @@ def reflected_indices(centres,length):
     return np.where(indices<length,indices,period-indices)
 
 def patches(cache_root,page,ys,xs):
-    """Exact N88 Cell 6 float32 normalisation; returns N x 12 x 33 x 33."""
-    arrays={k:np.load(cache_root/page/(k+'.npy'),mmap_mode='r') for k in CHANNELS}
+    """N88 Cell 6 float32 normalisation; returns N x 12 x 33 x 33."""
+    arrays=load_channel_cache(cache_root,page)
     h,w=arrays['observed'].shape
     yi=reflected_indices(ys,h);xi=reflected_indices(xs,w)
     out=np.empty((len(ys),len(CHANNELS),33,33),np.float32)
@@ -159,7 +198,7 @@ def main(root,source,out):
         stable.loc[te,'fold']=fold
         for g in test_groups:require(g not in group_fold,'Repeated group');group_fold[g]=fold
         splits.append({'fold':fold,'train_groups':len(train_groups),'test_groups':len(test_groups),'test_pages':stable.iloc[te].page.nunique(),'test_rows':len(te),'test_source_groups':'|'.join(sorted(test_groups)),'overlap_groups':0})
-    for g in eligible.source_group.unique():group_fold.setdefault(g,1) # N88 uncertain-only groups
+    for g in eligible.source_group.unique():group_fold.setdefault(g,1)
     eligible['fold']=eligible.source_group.map(group_fold).astype(np.int16)
     stable['fold']=stable.fold.astype(np.int16)
     require((stable.fold>0).all(),'Unassigned fold')
@@ -174,13 +213,10 @@ def main(root,source,out):
         page_dir=source/'pages'/page
         require(page_dir.is_dir(),f'Missing N87 page {page}')
         arrays=build_channels(page_dir,q)
-        target=cache/page;target.mkdir()
-        records={}
-        for name,a in arrays.items():
-            p=target/(name+'.npy');np.save(p,a,allow_pickle=False)
-            records[name]={'sha256':sha(p),'dtype':str(a.dtype),'shape':list(a.shape)}
+        target=cache/page
+        records=save_channel_cache(target,arrays)
         fingerprint={name:sha(page_dir/name) for name in ('observed.png','reviewed_seed.png','ambiguous.png','A1_BASELINE.png','arrays.npz')}
-        record={'status':'COMPLETE','page':page,'shape':list(arrays['observed'].shape),'ordered_tensor_channels':list(CHANNELS),'fingerprint':fingerprint,'channels':records,'cache_version':'N88_CELL4_MEMORY_SAFE_V4_AUTHORITY'}
+        record={'status':'COMPLETE','page':page,'shape':list(arrays['observed'].shape),'ordered_tensor_channels':list(CHANNELS),'fingerprint':fingerprint,'channels':records,'cache_version':'N88_CELL4_COMPRESSED_LOSSLESS_V5'}
         (target/'cache_manifest.json').write_text(json.dumps(record,indent=2))
         audit.append({'page':page,'source_group':q.source_group.iloc[0],'eligible':len(q),'print':int((q.label==0).sum()),'annotation':int((q.label==1).sum()),'uncertain':int((q.label==2).sum()),'p_print_available_centres':int(arrays['p_print_available'][q.y.to_numpy(int),q.x.to_numpy(int)].sum()),'cache_manifest_sha256':sha(target/'cache_manifest.json')})
     stable.to_parquet(out/'tables'/'stable_training_sample.parquet',index=False)
@@ -188,7 +224,7 @@ def main(root,source,out):
     pd.DataFrame(splits).to_csv(out/'audit'/'source_group_split_audit.csv',index=False)
     pd.DataFrame(audit).to_csv(out/'audit'/'input_and_label_audit.csv',index=False)
     pd.DataFrame([{'source_group':g,'fold':f} for g,f in sorted(group_fold.items())]).to_csv(out/'inputs'/'fold_map.csv',index=False)
-    schema={'patch':33,'channels':list(CHANNELS),'dtype':'float32','padding':'reflect','normalisation':{'observed':'divide_255','local_normalised':'divide_255','mask_depth':'clip(distanceTransform(reviewed_seed)/16,0,1)','other':'native_float32'},'labels':LABELS,'supervised_labels':[0,1],'excluded_from_loss':[2]}
+    schema={'patch':33,'channels':list(CHANNELS),'dtype':'float32','padding':'reflect','normalisation':{'observed':'divide_255','local_normalised':'divide_255','mask_depth':'clip(distanceTransform(reviewed_seed)/16,0,1)','other':'native_float32'},'labels':LABELS,'supervised_labels':[0,1],'excluded_from_loss':[2],'cache_format':'npz-deflate-lossless-v1'}
     (out/'inputs'/'channel_schema.json').write_text(json.dumps(schema,indent=2))
     identity={'source_n87':str(source),'n87_prediction_lock_sha256':sha(source/'prediction_lock.json'),'n87_truth_sha256':sha(source/'tables'/'paired_hitl_ambiguous_truth.parquet'),'review_manifest_sha256':sha(review),'channel_schema_sha256':sha(out/'inputs'/'channel_schema.json'),'eligible_sha256':sha(out/'tables'/'eligible_pixel_manifest.parquet'),'stable_sha256':sha(out/'tables'/'stable_training_sample.parquet'),'fold_map_sha256':sha(out/'inputs'/'fold_map.csv'),'pages':len(audit),'eligible':len(eligible),'stable':len(stable),'seed':SEED,'development_only':True,'no_model_training':True}
     (out/'dataset_manifest.json').write_text(json.dumps(identity,indent=2))
