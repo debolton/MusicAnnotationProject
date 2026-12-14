@@ -7,6 +7,9 @@ from sklearn.isotonic import IsotonicRegression
 from . import pprint_cohorts as cohort
 from .pprint_trainer import CHANNELS,padded,train_fold,predict,save_model
 
+DATASETS = cohort.DATASETS
+RUNS = cohort.RUNS
+
 def write(s3,bucket,prefix,name,data):
  if not isinstance(data,bytes):data=cohort.canonical(data)
  s3.put_object(Bucket=bucket,Key=prefix+name,Body=data,IfNoneMatch='*')
