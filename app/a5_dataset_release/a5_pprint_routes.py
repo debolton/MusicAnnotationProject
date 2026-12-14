@@ -1,5 +1,7 @@
-"""Additive V8.9 p_print dataset endpoints. No model training or promotion."""
-import json, tempfile, uuid, os
+"""S3-backed V8.9 p_print evidence builder; same source approval gate as N87."""
+import json
+import os
+import tempfile
 from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -9,6 +11,7 @@ from . import v89_p_print_dataset_builder as builder
 
 router = APIRouter(prefix='/api/a5-native', tags=['V8.9 p_print dataset'])
 PREFIX = 'music_annotation_evidence/v89_p_print/datasets/'
+
 class Pages(BaseModel):
     lock_id: str
     pages: list[str]
@@ -30,30 +33,42 @@ def build_pprint_from_s3(req: Pages):
     if not operator or not Path(operator).is_file():
         raise HTTPException(503, 'Frozen V8.9 operator source unavailable')
     with tempfile.TemporaryDirectory(prefix='v89_pprint_') as tmp:
-        root = Path(tmp); pages_dir = root / 'pages'; pages_dir.mkdir()
+        root = Path(tmp)
+        pages_dir = root / 'pages'
+        pages_dir.mkdir()
         for page in sorted(req.pages):
             m = native.metadata(s3, bucket, req.lock_id, page)
+            # Exactly the N87 evidence-preparation approval checks.
+            # Does not require training_eligibility=ELIGIBLE or automatic_gate=PASS.
             native.approved(m, page)
-            if m.get('training_eligibility') != 'ELIGIBLE' or m.get('registration', {}).get('automatic_gate') != 'PASS':
-                raise HTTPException(409, f'{page}: training/registration gate not PASS')
             role = str(m.get('role') or m.get('data_role') or '').lower()
             if any(x in role for x in ('independent', 'holdout', 'test')):
                 raise HTTPException(409, f'{page}: independent/test data excluded')
             files = native.verified_files(s3, bucket, req.lock_id, page, m)
-            dest = pages_dir / page; dest.mkdir()
-            for src, name in [('returned_aligned.png','observed.png'),
-                              ('authoritative_mask.png','reviewed_seed.png'),('clean.png','clean.png')]:
-                (dest/name).write_bytes(files[src])
-            (dest/'metadata.json').write_text(json.dumps({'source_group':m['source_group'],'role':'development'}))
-        output = root/'output'
+            dest = pages_dir / page
+            dest.mkdir()
+            for src, name in [('returned_aligned.png', 'observed.png'),
+                              ('authoritative_mask.png', 'reviewed_seed.png'),
+                              ('clean.png', 'clean.png')]:
+                (dest / name).write_bytes(files[src])
+            (dest / 'metadata.json').write_text(json.dumps({
+                'source_group': m['source_group'],
+                'role': 'development',
+                'source_lock': req.lock_id,
+                'registration_gate': m.get('registration', {}).get('automatic_gate'),
+                'training_eligibility_at_build': m.get('training_eligibility'),
+            }))
+        output = root / 'output'
         try:
             result = builder.build(pages_dir, output, operator)
             if result.get('training_authorised') is not False:
                 raise RuntimeError('Unexpected training authorisation')
-            identity = selfserve.sha((req.lock_id + json.dumps(req.pages,sort_keys=True) + result['observable_lock_sha256']).encode())
+            identity = selfserve.sha((req.lock_id + json.dumps(sorted(req.pages)) +
+                                      result['observable_lock_sha256']).encode())
             selfserve.publish(s3, bucket, PREFIX + identity + '/', output)
             return {'dataset_id': identity, 'pages': result['candidate_pages'],
-                    'eligible': result['eligible'], 'status': result['status'], 'training_ready': False}
+                    'eligible': result['eligible'], 'status': result['status'],
+                    'training_ready': False}
         except HTTPException:
             raise
         except Exception as exc:
