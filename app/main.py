@@ -441,6 +441,11 @@ app.include_router(pprint_validation_router)
 from app.a5_dataset_release.a5_pprint_v82_equivalence import router as v82_equivalence_router
 app.include_router(v82_equivalence_router)
 
+# Step 8 - p_print trainer
+from app.pprint_training.pprint_training_mount import mount_pprint_training
+mount_pprint_training(app)
+
+
 
 # ---------------------------------------------------------------------------
 # Routers
