@@ -13,6 +13,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pandas as pd
+import sys
 
 CHANNELS=('obs','norm','mask','depth','horizontal','vertical','compact','preserve','remove','ambiguous','edge')
 SEED=42
@@ -38,7 +39,7 @@ def image(path):
 def frozen_module(path):
     spec=importlib.util.spec_from_file_location('v89_pprint_frozen_geometry',str(path))
     require(spec is not None and spec.loader is not None,'Invalid frozen operator source')
-    m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+    m=importlib.util.module_from_spec(spec);sys.modules[spec.name] = m;spec.loader.exec_module(m)
     for f in ('prepare_mask','telea_reconstruct','geometry_t80'):
         require(callable(getattr(m,f,None)),f'Frozen operator lacks {f}')
     return m
