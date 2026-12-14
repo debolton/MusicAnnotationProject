@@ -91,10 +91,17 @@ def compare(s3,bucket,request):
     src=native.metadata(s3,bucket,lock,page)
     native.approved(src,page)
     files=native.verified_files(s3,bucket,lock,page,src)
-    # Original source identity is checked against the observable lock.
-    if (hashlib.sha256(files['returned_aligned.png']).hexdigest()!=record.get('observed_sha256')
-            or hashlib.sha256(files['authoritative_mask.png']).hexdigest()!=record.get('reviewed_mask_sha256')):
-        raise ValueError('Selected paired-scan source differs from locked dataset inputs')
+    # Distinguish encoded PNG identity from decoded pixel identity.
+    # A re-encoded PNG may differ byte-for-byte without changing pixels.
+    file_checks={}
+    for name,source_name,record_name in (
+        ('observed','returned_aligned.png','observed_sha256'),
+        ('reviewed_mask','authoritative_mask.png','reviewed_mask_sha256')):
+        actual=hashlib.sha256(files[source_name]).hexdigest()
+        expected=record.get(record_name)
+        file_checks[name]={'original_file_sha256':actual,
+                           'locked_builder_file_sha256':expected,
+                           'file_hash_equal':bool(expected and actual==expected)}
     obs=decode(files['returned_aligned.png'])
     seed=decode(files['authoritative_mask.png'])
     if obs.shape!=seed.shape:raise ValueError('Observed/seed mismatch')
@@ -102,6 +109,36 @@ def compare(s3,bucket,request):
     raw=get(s3,bucket,dbase+archive)
     with np.load(io.BytesIO(raw),allow_pickle=False) as z:
         saved={k:z[k] for k in CHANNELS}
+    pixel_checks={}
+    # 'obs' is the decoded aligned image, while 'mask' is the prepared
+    # dilation-2 mask. Never compare an undilated seed to a prepared mask.
+    prepared=cv2.dilate((seed>0).astype(np.uint8),
+        cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(5,5)))
+    for name,original,stored in (
+        ('observed',obs,saved['obs']),
+        ('prepared_mask',prepared,saved['mask'])):
+        equal_shape=original.shape==stored.shape
+        equal_dtype=original.dtype==stored.dtype
+        count=int(np.count_nonzero(original!=stored)) if equal_shape else None
+        pixel_checks[name]={'shape_equal':bool(equal_shape),
+                            'dtype_equal':bool(equal_dtype),
+                            'pixel_equal':bool(equal_shape and equal_dtype and count==0),
+                            'mismatched_pixels':count,
+                            'original_semantic_sha256':integrity.array_digest(original),
+                            'stored_semantic_sha256':integrity.array_digest(stored)}
+    pixel_identity=all(v['pixel_equal'] for v in pixel_checks.values())
+    if not pixel_identity:
+        # Do not compare channels from different source pixels. Return an
+        # explicit diagnostic, rather than treating it as a model failure.
+        return {'schema':'v82-independent-page-equivalence-v2',
+                'dataset_id':dataset_id,'source_lock_id':lock,'page':page,
+                'file_identity':file_checks,'pixel_identity':pixel_checks,
+                'file_hash_mismatch_only':False,
+                'first_failed_stage':'source_pixel_identity',
+                'numerical_equivalence':'BLOCKED_SOURCE_PIXELS_DIFFER',
+                'labels':'NOT_TESTED','patches':'NOT_TESTED','stages':[],
+                'training_authorised':False,
+                'created_utc':datetime.now(timezone.utc).isoformat()}
     ref,eligible=canonical(obs,seed)
     stages=[];first=None
     for name in CHANNELS:
@@ -148,8 +185,10 @@ def compare(s3,bucket,request):
         patch_status='PASS' if patch_ok else 'FAIL'
         stages.append({'stage':'patches','exact':patch_ok,'centres_tested':len(picks)})
         if not patch_ok and first is None:first='patches'
-    return {'schema':'v82-independent-page-equivalence-v1','dataset_id':dataset_id,
+    return {'schema':'v82-independent-page-equivalence-v2','dataset_id':dataset_id,
             'source_lock_id':lock,'page':page,'first_failed_stage':first,
+            'file_identity':file_checks,'pixel_identity':pixel_checks,
+            'file_hash_mismatch_only':bool(pixel_identity and not all(v['file_hash_equal'] for v in file_checks.values())),
             'numerical_equivalence':'PASS' if first is None and labels_status=='PASS' and patch_status=='PASS' else 'FAIL',
             'labels':labels_status,'patches':patch_status,'stages':stages,
             'training_authorised':False,'created_utc':datetime.now(timezone.utc).isoformat()}
