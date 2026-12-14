@@ -1,86 +1,161 @@
-"""S3-backed, source-group OOF trainer; no independent cohort promotion."""
-import io,json,uuid,platform,sys,hashlib
+"""Unified p_print service: inspect, smoke, cohort and OOF training.
+Same existing S3 bucket; frozen V8.9 remains untouched.
+"""
+import hashlib, io, json, uuid
+from datetime import datetime, timezone
 from functools import lru_cache
-import boto3,cv2,joblib,numpy as np,pandas as pd,torch
-from sklearn.model_selection import LeaveOneGroupOut,GroupKFold
+import numpy as np
+import pandas as pd
+import torch
+from sklearn.model_selection import LeaveOneGroupOut
 from sklearn.isotonic import IsotonicRegression
 from . import pprint_cohorts as cohort
-from .pprint_trainer import CHANNELS,padded,train_fold,predict,save_model
+from .pprint_trainer import CHANNELS, TopologyCNN, patches, smoke, train_fold, predict, save_model, padded
 
-DATASETS = cohort.DATASETS
-RUNS = cohort.RUNS
+DATASETS=cohort.DATASETS
+RUNS=cohort.RUNS
+COHORTS=cohort.COHORTS
 
-def write(s3,bucket,prefix,name,data):
- if not isinstance(data,bytes):data=cohort.canonical(data)
- s3.put_object(Bucket=bucket,Key=prefix+name,Body=data,IfNoneMatch='*')
- return cohort.sha(data)
-def csv_bytes(df):return df.to_csv(index=False).encode()
-def parquet_bytes(df):
- b=io.BytesIO();df.to_parquet(b,index=False);return b.getvalue()
-def run(bucket,cohort_id,epochs=12,batch=512,s3=None,run_id=None):
- s3=s3 or boto3.client('s3');definition,releases,stable,eligible=cohort.load(s3,bucket,cohort_id)
- if not torch.cuda.is_available():raise RuntimeError('CUDA GPU required for full trainer')
- if not 1<=epochs<=100 or not 8<=batch<=2048:raise ValueError('Invalid training controls')
- run_id=run_id or uuid.uuid4().hex;prefix=cohort.RUNS+run_id+'/'
- write(s3,bucket,prefix,'run_started.json',{'cohort_id':cohort_id,'status':'DEVELOPMENT_RUNNING','epochs':epochs,'batch':batch})
- release_by_id={r['dataset_id']:r for r in releases}
- @lru_cache(maxsize=2)
- def provider(dataset,page):
-  r=release_by_id[dataset];name=f'observable_channel_cache/{page}/observable_channels.npz'
-  raw=cohort.get(s3,bucket,cohort.DATASETS+dataset+'/'+name,r['files'][name]);z=np.load(io.BytesIO(raw),allow_pickle=False)
-  if set(z.files)!=set(CHANNELS):raise ValueError('Exact channel schema mismatch '+page)
-  arrays={k:z[k] for k in CHANNELS};shapes={v.shape for v in arrays.values()}
-  if len(shapes)!=1 or len(next(iter(shapes)))!=2:raise ValueError('Channel shapes mismatch')
-  return padded(arrays)
- stable=stable.sort_values(['source_group','dataset_id','page','y','x']).reset_index(drop=True)
- eligible=eligible.sort_values(['source_group','dataset_id','page','y','x']).reset_index(drop=True)
- groups=stable.source_group.astype(str);n=groups.nunique();splitter=LeaveOneGroupOut() if n<=10 else GroupKFold(n_splits=10)
- stable['fold']=0;eligible['fold']=0;folds=[]
- for f,(tr,te) in enumerate(splitter.split(stable,stable.label,groups),1):
-  test=set(groups.iloc[te]);train=set(groups.iloc[tr]);assert not test&train
-  stable.loc[te,'fold']=f;eligible.loc[eligible.source_group.isin(test),'fold']=f
-  folds.append({'fold':f,'train_groups':sorted(train),'test_groups':sorted(test),'train_samples':len(tr),'test_samples':len(te)})
- if (eligible.fold==0).any():raise RuntimeError('Incomplete OOF fold map')
- write(s3,bucket,prefix,'fold_map.csv',csv_bytes(stable[['dataset_id','page','source_group','fold']].drop_duplicates()))
- raw_stable=np.full(len(stable),np.nan);raw_all=np.full(len(eligible),np.nan);model_inventory=[]
- for f in sorted(stable.fold.unique()):
-  tr=stable[stable.fold!=f].copy();te=stable[stable.fold==f].copy();ae=eligible[eligible.fold==f].copy()
-  model,history=train_fold(tr,provider,'cuda',epochs,batch)
-  raw_stable[te.index]=predict(model,te,provider,'cuda',batch)
-  raw_all[ae.index]=predict(model,ae,provider,'cuda',batch)
-  data=save_model(model);model_hash=write(s3,bucket,prefix,f'models/fold{f}.pt',data)
-  write(s3,bucket,prefix,f'tables/fold{f}_history.csv',csv_bytes(pd.DataFrame(history)))
-  model_inventory.append({'fold':int(f),'model_sha256':model_hash,'train_groups':folds[f-1]['train_groups'],'test_groups':folds[f-1]['test_groups']})
-  del model;torch.cuda.empty_cache()
- if not np.isfinite(raw_stable).all() or not np.isfinite(raw_all).all():raise RuntimeError('OOF raw scores incomplete')
- # Cross-fitting calibrators uses only raw OOF predictions of other source-group folds.
- p_all=np.full(len(eligible),np.nan);cal_inventory=[]
- for f in sorted(stable.fold.unique()):
-  tr=stable.fold!=f;te=eligible.fold==f
-  if stable.loc[tr,'label'].nunique()<2:raise ValueError('Calibration training fold lacks a class')
-  iso=IsotonicRegression(out_of_bounds='clip').fit(raw_stable[tr],stable.loc[tr,'label'])
-  p_all[te]=iso.predict(raw_all[te]);buf=io.BytesIO();joblib.dump(iso,buf)
-  h=write(s3,bucket,prefix,f'calibrators/fold{f}.joblib',buf.getvalue());cal_inventory.append({'fold':int(f),'sha256':h})
- if not np.isfinite(p_all).all():raise RuntimeError('OOF calibration incomplete')
- eligible['raw_print']=raw_all;eligible['p_print']=p_all
- p=p_all;q=1-p;dec=np.full(len(p),'UNCERTAIN',object);dec[q>=.995]='ANNOTATION';dec[(p>=.995)&((p-q)>=.990)]='PRINT'
- eligible['decision_pre_run_rule']=dec;eligible['decision']=dec.copy()
- for (ds,page),g in eligible.groupby(['dataset_id','page']):
-  arr=provider(ds,page);shape=(arr['obs'].shape[0]-32,arr['obs'].shape[1]-32)
-  pm=np.zeros(shape,np.uint8);idx=g.index[g.decision=='PRINT'];pm[eligible.loc[idx,'y'].to_numpy(int),eligible.loc[idx,'x'].to_numpy(int)]=1
-  _,lab,stats,_=cv2.connectedComponentsWithStats(pm,8);ys=eligible.loc[idx,'y'].to_numpy(int);xs=eligible.loc[idx,'x'].to_numpy(int)
-  drop=stats[lab[ys,xs],cv2.CC_STAT_AREA]<2
-  eligible.loc[idx[drop],'decision']='UNCERTAIN'
- write(s3,bucket,prefix,'tables/stable_sample_manifest.parquet',parquet_bytes(stable))
- pred_hash=write(s3,bucket,prefix,'tables/all_eligible_oof_predictions.parquet',parquet_bytes(eligible))
- page=eligible.groupby(['dataset_id','page','source_group'],as_index=False).agg(eligible=('label','size'),selected=('decision',lambda v:int((v=='PRINT').sum())),true_print=('label',lambda v:0))
- page=page.drop(columns='true_print')
- rows=[]
- for (ds,pag,sg),g in eligible.groupby(['dataset_id','page','source_group']):
-  selected=g.decision=='PRINT';tp=int((selected&(g.label==1)).sum());fp=int((selected&(g.label==0)).sum());unknown=int((selected&(g.label==2)).sum())
-  rows.append({'dataset_id':ds,'page':pag,'source_group':sg,'eligible':len(g),'selected':int(selected.sum()),'true_print':tp,'false_annotation':fp,'truth_uncertain_print':unknown,'utility_before_catastrophe':tp-5*fp})
- page=pd.DataFrame(rows);group=page.groupby('source_group',as_index=False)[['eligible','selected','true_print','false_annotation','truth_uncertain_print','utility_before_catastrophe']].sum()
- write(s3,bucket,prefix,'tables/results_by_page.csv',csv_bytes(page));write(s3,bucket,prefix,'tables/results_by_source_group.csv',csv_bytes(group))
- summary={'status':'DEVELOPMENT_ONLY_NOT_PROMOTED','cohort_id':cohort_id,'run_id':run_id,'folds':folds,'models':model_inventory,'calibrators':cal_inventory,'predictions_sha256':pred_hash,'eligible':len(eligible),'selected':int((eligible.decision=='PRINT').sum()),'true_print':int(page.true_print.sum()),'false_annotation':int(page.false_annotation.sum()),'truth_uncertain_print':int(page.truth_uncertain_print.sum()),'utility_before_catastrophe':int(page.utility_before_catastrophe.sum()),'catastrophic_gate':'NOT_ASSESSED','independent_validation':'NOT_RUN','promotion_authorised':False,'software':{'python':sys.version,'torch':torch.__version__,'numpy':np.__version__,'opencv':cv2.__version__},'dataset_ids':[r['dataset_id'] for r in releases]}
- write(s3,bucket,prefix,'development_summary.json',summary)
- return summary
+def sha(data):return hashlib.sha256(data).hexdigest()
+def read(s3,bucket,key,expected=None):return cohort.get(s3,bucket,key,expected)
+def dataset_info(s3,bucket,dataset_id):
+    r=cohort.committed(s3,bucket,dataset_id)
+    return DATASETS+dataset_id+'/',r['files'],r['manifest'],None,r['stable']
+def inspect(s3,bucket,dataset_id):
+    prefix,files,manifest,lock,stable=dataset_info(s3,bucket,dataset_id)
+    classes=sorted(int(x) for x in stable.label.unique());groups=stable.source_group.nunique()
+    return {'dataset_id':dataset_id,'pages':int(stable.page.nunique()),'source_groups':int(groups),
+            'stable_samples':len(stable),'classes':classes,'smoke_test_allowed':classes==[0,1],
+            'oof_data_prerequisites_met':groups>=3 and classes==[0,1],
+            'oof_training_allowed':False,'oof_status':'COHORT_REQUIRED',
+            'training_authorised':False}
+
+def smoke_run(s3,bucket,dataset_id):
+    prefix,files,manifest,lock,stable=dataset_info(s3,bucket,dataset_id)
+    selected=None;page=None
+    for candidate,q in stable.groupby('page',sort=True):
+        if set(q.label.unique())=={0,1}:
+            page=candidate;selected=pd.concat([g.head(16) for _,g in q.groupby('label',sort=True)],ignore_index=True);break
+    if selected is None:raise ValueError('No page contains both supervised classes')
+    name=f'observable_channel_cache/{page}/observable_channels.npz'
+    raw=read(s3,bucket,prefix+name,files[name])
+    with np.load(io.BytesIO(raw),allow_pickle=False) as z:
+        if set(z.files)!=set(CHANNELS):raise ValueError('Channel schema mismatch')
+        arrays={k:z[k] for k in CHANNELS}
+    checkpoint,diag=smoke(arrays,selected)
+    run_id=sha((dataset_id+uuid.uuid4().hex).encode());base=RUNS+run_id+'/'
+    record={'schema':'pprint-technical-smoke-v1','dataset_id':dataset_id,'run_id':run_id,
+            'page':page,'created_utc':datetime.now(timezone.utc).isoformat(),
+            'checkpoint_sha256':sha(checkpoint),'diagnostics':diag,'status':'SMOKE_TEST_ONLY',
+            'oof_training':False,'calibration_performed':False,'training_authorised':False,
+            'model_promotion_authorised':False}
+    artifacts={'models/smoke_checkpoint.pt':checkpoint,'training_manifest.json':json.dumps(record,indent=2).encode()}
+    for name,data in artifacts.items():s3.put_object(Bucket=bucket,Key=base+name,Body=data)
+    s3.put_object(Bucket=bucket,Key=base+'COMMIT.json',Body=json.dumps({'schema':'pprint-smoke-commit-v1','files':{k:sha(v) for k,v in artifacts.items()},'training_authorised':False}).encode())
+    return record
+
+def runs(s3,bucket):
+    ids=[];token=None
+    while True:
+        kw={'Bucket':bucket,'Prefix':RUNS,'MaxKeys':1000}
+        if token:kw['ContinuationToken']=token
+        r=s3.list_objects_v2(**kw)
+        for obj in r.get('Contents',[]):
+            key=obj['Key']
+            if key.endswith('/COMMIT.json'):
+                identity=key[len(RUNS):-len('/COMMIT.json')]
+                if len(identity)==64 and all(c in '0123456789abcdef' for c in identity):ids.append(identity)
+        if not r.get('IsTruncated'):break
+        token=r.get('NextContinuationToken')
+        if not token:raise RuntimeError('Incomplete S3 listing')
+    return sorted(set(ids))
+
+def create_cohort(s3,bucket,dataset_ids):return cohort.create(s3,bucket,dataset_ids)
+
+def inspect_cohort(s3,bucket,cohort_id):
+    definition,releases,stable,eligible=cohort.load(s3,bucket,cohort_id)
+    return {'cohort_id':cohort_id,'dataset_ids':[r['dataset_id'] for r in releases],
+            'pages':definition['pages'],'source_groups':definition['source_groups'],
+            'stable_samples':len(stable),'eligible_pixels':len(eligible),
+            'trainable':stable.source_group.nunique()>=3 and set(stable.label.unique())=={0,1},
+            'training_authorised':False}
+
+def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cancel=None,job_id=None):
+    from .pprint_jobs import TrainingCancelled
+    def check_cancel():
+        if should_cancel and should_cancel():raise TrainingCancelled('User requested cancellation')
+    def report(**fields):
+        if progress:progress(**fields)
+    check_cancel()
+    if not torch.cuda.is_available():raise RuntimeError('Full OOF training requires a CUDA GPU')
+    if not 1<=epochs<=12 or not 16<=batch<=512:raise ValueError('Unapproved training settings')
+    definition,releases,stable,eligible=cohort.load(s3,bucket,cohort_id)
+    stable=stable.sort_values(['source_group','dataset_id','page','y','x']).reset_index(drop=True)
+    eligible=eligible.sort_values(['source_group','dataset_id','page','y','x']).reset_index(drop=True)
+    if stable.source_group.nunique()<3:raise ValueError('Three independent groups required')
+    lookup={r['dataset_id']:r for r in releases}
+    @lru_cache(maxsize=2)
+    def provider(ds,page):
+        name=f'observable_channel_cache/{page}/observable_channels.npz';r=lookup[ds]
+        raw=read(s3,bucket,DATASETS+ds+'/'+name,r['files'][name])
+        with np.load(io.BytesIO(raw),allow_pickle=False) as z:
+            if set(z.files)!=set(CHANNELS):raise ValueError('Channel schema mismatch')
+            arrays={k:z[k] for k in CHANNELS}
+        return padded(arrays)
+    foldmap={g:i+1 for i,g in enumerate(sorted(stable.source_group.unique()))}
+    stable['fold']=stable.source_group.map(foldmap)
+    eligible['fold']=eligible.source_group.map(foldmap)
+    raw_stable=np.full(len(stable),np.nan);raw_eligible=np.full(len(eligible),np.nan)
+    run_id=sha((cohort_id+uuid.uuid4().hex).encode());prefix=RUNS+run_id+'/'
+    inventory={}
+    def put(name,data):
+        if not isinstance(data,bytes):data=json.dumps(data,indent=2).encode()
+        s3.put_object(Bucket=bucket,Key=prefix+name,Body=data)
+        inventory[name]=sha(data)
+    put('run_started.json',{'cohort_id':cohort_id,'status':'RUNNING_DEVELOPMENT','training_authorised':False})
+    total_folds=len(foldmap)
+    for fold in sorted(stable.fold.unique()):
+        check_cancel()
+        report(stage='training',fold=int(fold),folds_total=total_folds,epoch=0,epochs_total=epochs,progress_percent=int(75*(fold-1)/total_folds))
+        tr=stable[stable.fold!=fold];te=stable[stable.fold==fold];allheld=eligible[eligible.fold==fold]
+        if set(tr.label.unique())!={0,1}:raise ValueError('Training fold lacks class')
+        def on_epoch(epoch,loss):
+            check_cancel()
+            report(stage='training',fold=int(fold),epoch=int(epoch),latest_loss=float(loss),progress_percent=int(75*((fold-1)+epoch/epochs)/total_folds))
+        model,history=train_fold(tr,provider,'cuda',epochs,batch,on_epoch=on_epoch)
+        check_cancel()
+        report(stage='scoring_heldout',fold=int(fold),epoch=epochs)
+        raw_stable[te.index]=predict(model,te,provider,'cuda',batch)
+        check_cancel()
+        raw_eligible[allheld.index]=predict(model,allheld,provider,'cuda',batch)
+        put(f'models/fold{fold}.pt',save_model(model))
+        put(f'history/fold{fold}.csv',pd.DataFrame(history).to_csv(index=False).encode())
+        del model;torch.cuda.empty_cache()
+    if not np.isfinite(raw_stable).all() or not np.isfinite(raw_eligible).all():raise RuntimeError('Incomplete OOF scores')
+    check_cancel()
+    report(stage='calibrating',progress_percent=80)
+    calibrated=np.full(len(eligible),np.nan)
+    import joblib
+    for fold in sorted(stable.fold.unique()):
+        check_cancel()
+        tr=stable.fold!=fold;te=eligible.fold==fold
+        iso=IsotonicRegression(out_of_bounds='clip').fit(raw_stable[tr],stable.loc[tr,'label'])
+        calibrated[te]=iso.predict(raw_eligible[te]);b=io.BytesIO();joblib.dump(iso,b)
+        put(f'calibrators/fold{fold}.joblib',b.getvalue())
+    if not np.isfinite(calibrated).all():raise RuntimeError('Incomplete calibration')
+    check_cancel()
+    report(stage='publishing',progress_percent=95)
+    eligible['raw_print']=raw_eligible;eligible['p_print']=calibrated
+    # Diagnostic probabilities only: no unsafe claim of registered policy equivalence.
+    eligible['decision']='UNCERTAIN'
+    eligible.loc[calibrated>=.995,'decision']='PRINT_CANDIDATE'
+    buffer=io.BytesIO();eligible.to_parquet(buffer,index=False);put('tables/oof_predictions.parquet',buffer.getvalue())
+    summary={'schema':'pprint-oof-development-v1','run_id':run_id,'cohort_id':cohort_id,
+             'folds':len(foldmap),'eligible':len(eligible),'status':'DEVELOPMENT_OOF_SCORED',
+             'policy_replay':'NOT_VALIDATED','catastrophic_safety':'NOT_TESTED',
+             'independent_validation':'NOT_TESTED','training_authorised':False,
+             'model_promotion_authorised':False}
+    put('development_summary.json',summary)
+    check_cancel()
+    s3.put_object(Bucket=bucket,Key=prefix+'COMMIT.json',Body=json.dumps({'schema':'pprint-development-run-v1','files':inventory,'training_authorised':False}).encode())
+    return summary

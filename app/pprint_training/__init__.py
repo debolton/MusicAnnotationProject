@@ -1,1 +1,1 @@
-"""Standalone p_print trainer."""
+"""p_print challenger trainer."""
