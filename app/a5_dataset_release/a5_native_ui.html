@@ -208,6 +208,18 @@ No manual upload required.
 </section>
 
 <section aria-labelledby="pprint-heading"><h2 id="pprint-heading">6. Build V8.9 p_print dataset</h2><p>Use the selected approved paired-scan pages. Clean truth is used only after observable evidence is locked. Development-only; no training.</p><button type="button" id="pprint-build" disabled>Build and save p_print</button><p id="pprint-status" class="status" role="status" aria-live="polite">Select approved pages first.</p><button type="button" id="pprint-refresh">Refresh p_print builds</button><div class="scroll"><table><thead><tr><th>Dataset ID</th><th>Pages</th><th>Eligible pixels</th><th>Status</th></tr></thead><tbody id="pprint-datasets"></tbody></table></div></section>
+
+<section id="pprint-validation" aria-labelledby="pprint-validation-title" style="background:#fff;border:1px solid #cbd7e5;border-radius:12px;padding:20px;margin:16px 0">
+  <h2 id="pprint-validation-title">7. Validate saved V8.9 p_print dataset</h2>
+  <p>Read-only integrity and schema audit of a saved S3 dataset. No raw files are downloaded to your browser. This does not establish numerical equivalence to V8.2F.</p>
+  <label for="pprint-validation-dataset">Saved p_print dataset</label>
+  <select id="pprint-validation-dataset" style="width:100%;padding:10px"><option value="">Loading saved datasets...</option></select>
+  <button type="button" id="pprint-validation-refresh">Refresh datasets</button>
+  <button type="button" id="pprint-validation-run" disabled>Validate selected dataset</button>
+  <p id="pprint-validation-status" role="status" aria-live="polite">Select a dataset.</p>
+  <pre id="pprint-validation-report" style="white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f7fb;padding:12px;max-height:360px;overflow:auto" aria-label="Validation report"></pre>
+</section>
+
 </main>
 
 <script>
@@ -618,7 +630,41 @@ No manual upload required.
   loadN87Releases();
   loadDatasets();
 
+
+  const root=document.getElementById('pprint-validation');
+  if(!root||root.dataset.ready)return;root.dataset.ready='1';
+  const sel=root.querySelector('#pprint-validation-dataset');
+  const status=root.querySelector('#pprint-validation-status');
+  const output=root.querySelector('#pprint-validation-report');
+  const run=root.querySelector('#pprint-validation-run');
+  async function api(path,options={}){
+    const r=await fetch('/api/a5-native/'+path,{cache:'no-store',...options});
+    if(!r.ok){let d;try{d=await r.json()}catch{}throw Error(d?.detail||'HTTP '+r.status)}
+    return r.json();
+  }
+  async function refresh(){
+    run.disabled=true;sel.replaceChildren(new Option('Loading...',''));
+    try{
+      const d=await api('pprint-datasets');sel.replaceChildren(new Option('Choose a saved dataset',''));
+      for(const x of (d.datasets||[]))sel.add(new Option(x.dataset_id+' ('+x.pages+' pages)',x.dataset_id));
+      status.textContent=(d.datasets||[]).length+' saved dataset(s) available.';
+    }catch(e){status.textContent='Dataset lookup failed: '+e.message;}
+  }
+  sel.addEventListener('change',()=>{run.disabled=!sel.value});
+  root.querySelector('#pprint-validation-refresh').addEventListener('click',refresh);
+  run.addEventListener('click',async()=>{
+    if(!sel.value)return;run.disabled=true;output.textContent='';status.textContent='Auditing S3 objects and arrays...';
+    try{
+      const r=await api('validate-pprint',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dataset_id:sel.value})});
+      status.textContent='Integrity: '+r.integrity_verdict+'. V8.2F numerical equivalence: '+r.v82f_numerical_equivalence+'. Report saved to S3.';
+      output.textContent=JSON.stringify({dataset_id:r.dataset_id,integrity_verdict:r.integrity_verdict,checks:r.checks,failures:r.failures,pages:r.pages,report_s3_key:r.report_s3_key},null,2);
+    }catch(e){status.textContent='Validation blocked: '+e.message}
+    finally{run.disabled=!sel.value}
+  });refresh();
+
 })();
+
+
 </script>
 </body>
 </html>

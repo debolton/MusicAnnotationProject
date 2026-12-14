@@ -436,6 +436,8 @@ from app.a5_dataset_release.a5_selfserve_routes import router as selfserve_route
 app.include_router(selfserve_router)
 from app.a5_dataset_release.a5_pprint_routes import router as pprint_router
 app.include_router(pprint_router)
+from app.a5_dataset_release.a5_pprint_validation import router as pprint_validation_router
+app.include_router(pprint_validation_router)
 
 
 # ---------------------------------------------------------------------------
