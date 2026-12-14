@@ -438,7 +438,7 @@ from app.a5_dataset_release.a5_pprint_routes import router as pprint_router
 app.include_router(pprint_router)
 from app.a5_dataset_release.a5_pprint_validation import router as pprint_validation_router
 app.include_router(pprint_validation_router)
-from .a5_pprint_v82_equivalence import router as v82_equivalence_router
+from app.a5_dataset_release.a5_pprint_v82_equivalence import router as v82_equivalence_router
 app.include_router(v82_equivalence_router)
 
 
