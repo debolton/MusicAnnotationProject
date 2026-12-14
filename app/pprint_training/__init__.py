@@ -1,1 +1,1 @@
-"""Dedicated p_print training application package."""
+"""Standalone p_print trainer."""
