@@ -220,6 +220,16 @@ No manual upload required.
   <pre id="pprint-validation-report" style="white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f7fb;padding:12px;max-height:360px;overflow:auto" aria-label="Validation report"></pre>
 </section>
 
+<section id="v82-equivalence" style="background:white;border:1px solid #cbd7e5;border-radius:12px;padding:20px;margin:16px 0" aria-labelledby="v82-equivalence-title">
+<h2 id="v82-equivalence-title">7B. Independent V8.2F numerical equivalence</h2>
+<p>Replay one page against the original S3 paired scans and Notebook 28 rules. Reports the first mismatch across 11 channels, eligible coordinates, labels and 33 x 33 patches. Does not train or promote.</p>
+<label for="v82-dataset">p_print dataset</label><select id="v82-dataset" style="width:100%;padding:8px"><option value="">Loading...</option></select>
+<label for="v82-source">Original paired-scan release</label><select id="v82-source" style="width:100%;padding:8px"><option value="">Loading...</option></select>
+<label for="v82-page">Page</label><select id="v82-page" style="width:100%;padding:8px"><option value="">Choose release first</option></select>
+<button type="button" id="v82-refresh">Refresh</button><button type="button" id="v82-run" disabled>Run V8.2F equivalence audit</button>
+<p id="v82-status" role="status" aria-live="polite"></p><pre id="v82-report" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:380px;overflow:auto;background:#f4f7fb;padding:12px"></pre>
+</section>
+
 </main>
 
 <script>
@@ -631,36 +641,16 @@ No manual upload required.
   loadDatasets();
 
 
-  const root=document.getElementById('pprint-validation');
-  if(!root||root.dataset.ready)return;root.dataset.ready='1';
-  const sel=root.querySelector('#pprint-validation-dataset');
-  const status=root.querySelector('#pprint-validation-status');
-  const output=root.querySelector('#pprint-validation-report');
-  const run=root.querySelector('#pprint-validation-run');
-  async function api(path,options={}){
-    const r=await fetch('/api/a5-native/'+path,{cache:'no-store',...options});
-    if(!r.ok){let d;try{d=await r.json()}catch{}throw Error(d?.detail||'HTTP '+r.status)}
-    return r.json();
-  }
-  async function refresh(){
-    run.disabled=true;sel.replaceChildren(new Option('Loading...',''));
-    try{
-      const d=await api('pprint-datasets');sel.replaceChildren(new Option('Choose a saved dataset',''));
-      for(const x of (d.datasets||[]))sel.add(new Option(x.dataset_id+' ('+x.pages+' pages)',x.dataset_id));
-      status.textContent=(d.datasets||[]).length+' saved dataset(s) available.';
-    }catch(e){status.textContent='Dataset lookup failed: '+e.message;}
-  }
-  sel.addEventListener('change',()=>{run.disabled=!sel.value});
-  root.querySelector('#pprint-validation-refresh').addEventListener('click',refresh);
-  run.addEventListener('click',async()=>{
-    if(!sel.value)return;run.disabled=true;output.textContent='';status.textContent='Auditing S3 objects and arrays...';
-    try{
-      const r=await api('validate-pprint',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dataset_id:sel.value})});
-      status.textContent='Integrity: '+r.integrity_verdict+'. V8.2F numerical equivalence: '+r.v82f_numerical_equivalence+'. Report saved to S3.';
-      output.textContent=JSON.stringify({dataset_id:r.dataset_id,integrity_verdict:r.integrity_verdict,checks:r.checks,failures:r.failures,pages:r.pages,report_s3_key:r.report_s3_key},null,2);
-    }catch(e){status.textContent='Validation blocked: '+e.message}
-    finally{run.disabled=!sel.value}
-  });refresh();
+  const root=document.getElementById('v82-equivalence');if(!root||root.dataset.init)return;root.dataset.init='1';
+  const el=id=>root.querySelector('#'+id),ds=el('v82-dataset'),sr=el('v82-source'),pg=el('v82-page'),run=el('v82-run'),status=el('v82-status');
+  async function api(path,opt={}){const r=await fetch('/api/a5-native/'+path,{cache:'no-store',...opt});if(!r.ok){let d;try{d=await r.json()}catch{}throw Error(d?.detail||'HTTP '+r.status)}return r.json()}
+  function fill(sel,values,placeholder,mapper){sel.replaceChildren(new Option(placeholder,''));for(const v of values){const [name,id]=mapper(v);sel.add(new Option(name,id))}}
+  function enable(){run.disabled=!(ds.value&&sr.value&&pg.value)}
+  async function pages(){fill(pg,[],'Loading pages...',x=>[x,x]);if(!sr.value)return;try{const d=await api('inspect?lock_id='+encodeURIComponent(sr.value));fill(pg,d.pages||[],'Select page',p=>[p.page,p.page]);enable()}catch(e){status.textContent='Page lookup: '+e.message}}
+  async function refresh(){run.disabled=true;status.textContent='Loading saved datasets and releases...';try{const [d,r]=await Promise.all([api('pprint-datasets'),api('releases')]);fill(ds,d.datasets||[],'Select dataset',x=>[x.dataset_id,x.dataset_id]);fill(sr,r.releases||[],'Select paired-scan release',x=>[x.lock_id,x.lock_id]);fill(pg,[],'Select release first',x=>[x,x]);status.textContent='Select the dataset, original release and page.'}catch(e){status.textContent='Lookup failed: '+e.message}}
+  sr.addEventListener('change',pages);ds.addEventListener('change',enable);pg.addEventListener('change',enable);el('v82-refresh').addEventListener('click',refresh);
+  run.addEventListener('click',async()=>{run.disabled=true;status.textContent='Running independent replay against S3...';el('v82-report').textContent='';try{const d=await api('validate-pprint-v82',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dataset_id:ds.value,source_lock_id:sr.value,page:pg.value})});status.textContent='Numerical equivalence: '+d.numerical_equivalence+'. First failed stage: '+(d.first_failed_stage||'none')+'. Training remains blocked.';el('v82-report').textContent=JSON.stringify(d,null,2)}catch(e){status.textContent='Replay blocked: '+e.message}finally{enable()}});refresh();
+
 
 })();
 
