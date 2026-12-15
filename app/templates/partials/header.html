@@ -50,108 +50,62 @@
                 hidden
             >
 
-                <a
-                    href="/"
-                    data-suite-link="home"
-                >
+                <a href="/" data-suite-link="home">
                     <span>00</span>
-
                     <b>Restoration tool</b>
-
-                    <small>
-                        Process and review annotated music
-                    </small>
+                    <small>Process and review annotated music</small>
                 </a>
 
-                <a
-                    href="/dataset-ingestion"
-                    data-suite-link="ingestion"
-                >
-                    <span>01</span>
+                <hr>
 
+                <a href="/dataset-ingestion" data-suite-link="ingestion">
+                    <span>1A</span>
                     <b>Dataset ingestion</b>
-
-                    <small>
-                        Import authoritative page/mask evidence
-                    </small>
+                    <small>Import authoritative page/mask evidence</small>
                 </a>
 
-                <a
-                    href="/paired-scan-ingestion"
-                    data-suite-link="paired-ingestion"
-                >
-                    <span>01B</span>
-
-                    <b>Paired scan ingestion</b>
-
-                    <small>
-                        Import clean and returned music scans for A5_N88
-                    </small>
-                </a>
-
-                <a
-                    href="/training-library"
-                    data-suite-link="review"
-                >
-                    <span>02</span>
-
+                <a href="/training-library" data-suite-link="review">
+                    <span>2A</span>
                     <b>Training library</b>
-
-                    <small>
-                        Review, correct and approve training masks
-                    </small>
+                    <small>Review, correct and approve training masks</small>
                 </a>
 
-                <a
-                    href="/dataset-releases"
-                    data-suite-link="dataset-releases"
-                >
-                    <span>03</span>
-
+                <a href="/dataset-releases" data-suite-link="dataset-releases">
+                    <span>3A</span>
                     <b>Dataset releases</b>
-
-                    <small>
-                        Create immutable training datasets
-                    </small>
+                    <small>Create immutable training datasets</small>
                 </a>
 
-                <a
-                    href="/a5-native"
-                    data-suite-link="dataset-releases"
-                >
-                    <span>03B</span>
-
-                    <b>Create p_print, p_remove and A5_N88 training datasets</b>
-
-                    <small>
-                        Construct training NPZ
-                    </small>
-                </a>
-
-                <a
-                    href="/model-trainer"
-                    data-suite-link="model-trainer"
-                >
-                    <span>04</span>
-
+                <a href="/model-trainer" data-suite-link="model-trainer">
+                    <span>4A</span>
                     <b>Model trainer</b>
-
-                    <small>
-                        Train challenger annotation detectors
-                    </small>
+                    <small>Train challenger annotation detectors</small>
                 </a>
 
-                <a
-                    href="/model-evaluation"
-                    data-suite-link="evaluation"
-                >
-                    <span>05</span>
-
+                <a href="/model-evaluation" data-suite-link="evaluation">
+                    <span>5A</span>
                     <b>Model evaluation</b>
+                    <small>Compare challenger and incumbent</small>
+                </a>
 
-                    <small>
-                        Compare challenger and incumbent
-                    </small>
+                <hr>
+
+                <a href="/paired-scan-ingestion" data-suite-link="paired-ingestion">
+                    <span>1B</span>
+                    <b>Paired scan ingestion</b>
+                    <small>Import clean and annotated music scan pairs</small>
+                </a>
+
+                <a href="/a5-native" data-suite-link="dataset-releases">
+                    <span>3B</span>
+                    <b>Create paired scan training datasets</b>
+                    <small>Construct training NPZ</small>
+                </a>
+
+                <a href="/pprint-training" data-suite-link="model-trainer">
+                    <span>4B</span>
+                    <b>P_Print model trainer</b>
+                    <small>Train challenger print detectors</small>
                 </a>
 
             </nav>
