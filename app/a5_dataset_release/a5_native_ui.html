@@ -3,7 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>A5 Native Dataset Centre</title>
+<title>A5 Native Dataset Creation</title>
+
+<link href="/static/icons/favicon.ico" rel="icon" type="image/x-icon"/>
+<!-- Global application styling -->
+<link href="/static/style.css" rel="stylesheet"/>
+<!-- Shared Control Centre navigation -->
+<link href="/static/control-centre/suite-nav.css" rel="stylesheet"/>
 
 <style>
 :root {
@@ -78,7 +84,19 @@ input:focus-visible {
 </head>
 
 <body>
+<!-- ======================================================
+         Shared application header
+         ====================================================== -->
+
+    {% include '/templates/partials/header.html' %}
+
 <main id="workspace">
+
+<!-- ==================================================
+             Shared workflow navigation
+             ================================================== -->
+
+        {% include '/templates/partials/control_centre_nav.html' %}
 
 <h1>A5 Native Dataset Centre</h1>
 
