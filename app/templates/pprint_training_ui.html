@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>p_print Challenger Trainer</title>
+        <link href="/static/icons/favicon.ico" rel="icon" type="image/x-icon"/>
+        <!-- Global application styling -->
+        <link href="/static/style.css" rel="stylesheet"/>
+        <!-- Shared Control Centre navigation -->
+        <link href="/static/control-centre/suite-nav.css" rel="stylesheet"/>
+        <!-- Paired Scan Ingestion styling -->
+        <link href="/static/paired-scan-ingestion/paired-scan-ingestion.css" rel="stylesheet"/>
+        
+        
+        
+        <link rel="stylesheet" href="/pprint-training/assets/pprint_training.css">
+    </head>
+    
+    <body>
+        <!-- ======================================================
+            Shared application header
+            ====================================================== -->
+
+            {% include 'partials/header.html' %}
+
+        <main>
+            <!-- ==================================================
+                Shared workflow navigation
+                 ================================================== -->
+
+            {% include 'partials/control_centre_nav.html' %}
+            
+            <header>    
+                <h1>V8.9 p_print Challenger Trainer</h1>
+                <p>Existing Hugging Face Space and S3 bucket. Development only, no automatic promotion.</p>
+            </header>
+            <section><h2>1. Dataset releases</h2><button id="refresh" type="button">Refresh datasets</button><p>Select one dataset for inspection and a smoke test, or select several for a training cohort.</p><div id="dataset-list" role="group" aria-label="Available p_print datasets"></div><p id="dataset-status" role="status"></p><button id="inspect" type="button" disabled>Inspect selected dataset</button><button id="smoke" type="button" disabled>Run technical smoke test</button><pre id="dataset-report"></pre></section><section><h2>2. Create a multi-release cohort</h2><p>Uses S3 references, without copying the page arrays. Requires three distinct source groups and both classes.</p><button id="create-cohort" type="button" disabled>Create cohort from selected releases</button><p id="cohort-status" role="status"></p><label for="cohort-id">Cohort ID</label><input id="cohort-id" type="text" spellcheck="false" placeholder="64-character cohort ID"><button id="inspect-cohort" type="button">Inspect cohort</button><pre id="cohort-report"></pre></section><section><h2>3. Development OOF training</h2><p>Requires CUDA GPU. Runs source-group held-out CNNs and cross-fitted isotonic calibration. Not a validated production model.</p><button id="train" type="button">Start background OOF training</button><button id="cancel" type="button" disabled>Request cancellation</button><label for="job-id">Current job ID</label><input id="job-id" type="text" spellcheck="false" placeholder="Job ID"><button id="check-job" type="button">Check status</button><label for="progress">Progress</label><progress id="progress" max="100" value="0" style="width:100%"></progress><p id="train-status" role="status"></p><pre id="train-report"></pre></section><section><h2>4. Saved runs</h2><button id="runs" type="button">Refresh runs</button><button id="jobs" type="button">List background jobs</button><pre id="runs-report"></pre></section></main><script src="/pprint-training/assets/pprint_training.js" defer></script></body></html>
