@@ -51,18 +51,16 @@ def _candidates(s3, bucket, page):
 
 
 def _source_records(s3, bucket, lock, page):
-    """Resolve verified original image identities from paired-scan evidence."""
+    """Resolve verified paired-scan image identities."""
 
     # Verify the source release is committed.
     native.committed(s3, bucket, lock)
 
-    # Read the page metadata.
+    # Retrieve page metadata and verify approval.
     meta = native.metadata(s3, bucket, lock, page)
-
-    # Verify approval and authoritative mask identity.
     native.approved(meta, page)
 
-    # Verify all original files against their recorded hashes.
+    # Returns raw bytes, already checked against metadata hashes.
     files = native.verified_files(
         s3, bucket, lock, page, meta
     )
@@ -78,13 +76,11 @@ def _source_records(s3, bucket, lock, page):
 
     for role, filename in mapping.items():
         expected = meta["files"][filename]
-
-        # Additional defensive check.
         actual = hashlib.sha256(files[filename]).hexdigest()
 
         if actual != expected:
             raise RuntimeError(
-                f"{page}: {filename} SHA-256 mismatch"
+                f"{page}: SHA-256 mismatch for {filename}"
             )
 
         result[role] = {
