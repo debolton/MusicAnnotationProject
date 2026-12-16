@@ -54,7 +54,7 @@ def batch_collator(dataset,provider,cache_enabled=False,cache_upload=False,cache
   for (ds,page),items in grouped.items():
    pos=np.asarray([j for j,i in items],dtype=np.intp)
    src=np.asarray([i for j,i in items],dtype=np.intp)
-   out[pos]=patches(provider(ds,page),dataset.ys[src],dataset.xs[src])
+   out[pos]=provider.get_patches(ds,page,dataset.ys[src],dataset.xs[src]) if cache_enabled else patches(provider(ds,page),dataset.ys[src],dataset.xs[src])
   return out,torch.from_numpy(dataset.labels[indices].copy())
  return collate
 
@@ -98,7 +98,7 @@ def predict(model,frame,provider,device,batch,on_batch=None,gpu_guard=None,cache
   for start in range(0,len(frame),batch):
    q=frame.iloc[start:start+batch];result=np.empty(len(q),np.float64)
    for (ds,page),g in q.groupby(['dataset_id','page'],sort=False):
-    a=provider(ds,page);x=patches(a,g.y.to_numpy(),g.x.to_numpy())
+    a=provider(ds,page) if not cache_enabled else None;x=provider.get_patches(ds,page,g.y.to_numpy(),g.x.to_numpy()) if cache_enabled else patches(a,g.y.to_numpy(),g.x.to_numpy())
     with (gpu_guard() if gpu_guard else nullcontext()):
      vals=torch.softmax(model(x.to(device)),1)[:,1].cpu().numpy()
     result[g.index.to_numpy()-start]=vals

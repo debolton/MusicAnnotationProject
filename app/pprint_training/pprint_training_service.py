@@ -3,6 +3,7 @@ Same existing S3 bucket; frozen V8.9 remains untouched.
 """
 import hashlib, io, json, uuid, os
 from .pprint_gpu_lane import gpu_lane
+from .pprint_page_cache import PageShardCache
 from datetime import datetime, timezone
 from functools import lru_cache
 import numpy as np
@@ -128,6 +129,14 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
     def cache_event(status, count):
         cache_counts[status] += int(count)
 
+    if cache_enabled:
+        report(stage='building_cache',phase='building_cache',cache_stats=dict(cache_counts))
+        cached_provider=PageShardCache(provider,stable,eligible,patches,
+            progress=lambda status,n: (cache_event(status,n), report(stage='building_cache',phase='building_cache',cache_stats=dict(cache_counts))),cancel=should_cancel,upload=cache_upload)
+        report(stage='cache_ready',phase='cache_ready',cache_stats=dict(cache_counts))
+    else:
+        cached_provider=provider
+
     for fold in sorted(stable.fold.unique()):
         check_cancel()
         report(stage='preparing_fold',phase='preparing_fold',fold=int(fold),folds_total=total_folds,epoch=0,epochs_total=epochs,progress_percent=int(75*(fold-1)/total_folds))
@@ -141,12 +150,12 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
             report(stage=phase,phase=phase,fold=int(fold),epoch=int(epoch),
                    epoch_completed=int(epoch-1),batch_completed=int(done),batches_total=int(total),
                    progress_percent=int(75*((fold-1)+(epoch-1+done/max(total,1))/epochs)/total_folds))
-        model,history=train_fold(tr,provider,'cuda',epochs,batch,on_epoch=on_epoch,on_batch=on_batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=cache_enabled,cache_upload=cache_upload,cache_event=cache_event)
+        model,history=train_fold(tr,cached_provider,'cuda',epochs,batch,on_epoch=on_epoch,on_batch=on_batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=cache_enabled,cache_upload=cache_upload,cache_event=cache_event)
         check_cancel()
         report(cache_stats=dict(cache_counts),stage='scoring_heldout',phase='scoring_heldout',fold=int(fold),epoch=epochs,batch_completed=0,batches_total=0)
-        raw_stable[te.index]=predict(model,te,provider,'cuda',batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=cache_enabled,cache_upload=cache_upload,cache_event=cache_event)
+        raw_stable[te.index]=predict(model,te,cached_provider,'cuda',batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=cache_enabled,cache_upload=cache_upload,cache_event=cache_event)
         check_cancel()
-        raw_eligible[allheld.index]=predict(model,allheld,provider,'cuda',batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=cache_enabled,cache_upload=cache_upload,cache_event=cache_event)
+        raw_eligible[allheld.index]=predict(model,allheld,cached_provider,'cuda',batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=cache_enabled,cache_upload=cache_upload,cache_event=cache_event)
         put(f'models/fold{fold}.pt',save_model(model))
         put(f'history/fold{fold}.csv',pd.DataFrame(history).to_csv(index=False).encode())
         del model;torch.cuda.empty_cache()
