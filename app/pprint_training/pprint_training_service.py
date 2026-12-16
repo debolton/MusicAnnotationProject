@@ -8,7 +8,6 @@ from functools import lru_cache
 import numpy as np
 import pandas as pd
 import torch
-import os
 from sklearn.model_selection import LeaveOneGroupOut
 from sklearn.isotonic import IsotonicRegression
 from . import pprint_cohorts as cohort
@@ -82,21 +81,6 @@ def inspect_cohort(s3,bucket,cohort_id):
             'trainable':stable.source_group.nunique()>=3 and set(stable.label.unique())=={0,1},
             'training_authorised':False}
 
-cache_enabled = os.getenv("PPRINT_CACHE_ENABLED", "0") == "1"
-cache_upload = os.getenv("PPRINT_CACHE_UPLOAD", "0") == "1"
-
-print(f'cache_enabled: {cache_enabled}')
-print(f'cache_upload: {cache_upload}')
-
-cache_counts = {
-    "local_hit": 0,
-    "remote_hit": 0,
-    "built": 0,
-}
-
-def cache_event(status, count):
-    cache_counts[status] += int(count)
-
 def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cancel=None,job_id=None):
     from .pprint_jobs import TrainingCancelled
     def check_cancel():
@@ -131,6 +115,19 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
         inventory[name]=sha(data)
     put('run_started.json',{'cohort_id':cohort_id,'status':'RUNNING_DEVELOPMENT','training_authorised':False})
     total_folds=len(foldmap)
+
+    cache_enabled = os.getenv("PPRINT_CACHE_ENABLED", "0") == "1"
+    cache_upload = os.getenv("PPRINT_CACHE_UPLOAD", "0") == "1"
+    
+    cache_counts = {
+        "local_hit": 0,
+        "remote_hit": 0,
+        "built": 0,
+    }
+    
+    def cache_event(status, count):
+        cache_counts[status] += int(count)
+
     for fold in sorted(stable.fold.unique()):
         check_cancel()
         report(stage='preparing_fold',phase='preparing_fold',fold=int(fold),folds_total=total_folds,epoch=0,epochs_total=epochs,progress_percent=int(75*(fold-1)/total_folds))
