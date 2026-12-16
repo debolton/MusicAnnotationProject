@@ -51,31 +51,48 @@ def _candidates(s3, bucket, page):
 
 
 def _source_records(s3, bucket, lock, page):
-    """Resolve original images using the native verification API.
+    """Resolve verified original image identities from paired-scan evidence."""
 
-    Fail closed unless verified_files returns explicit full S3 keys and hashes.
-    This deliberately does not infer the metadata schema or invent key paths.
-    """
+    # Verify the source release is committed.
+    native.committed(s3, bucket, lock)
+
+    # Read the page metadata.
     meta = native.metadata(s3, bucket, lock, page)
-    verified = native.verified_files(s3, bucket, lock, page, meta)
-    if not isinstance(verified, dict):
-        raise ValueError('Unexpected native.verified_files result type')
-    # Support known semantic role aliases, but never fabricate a missing record.
-    aliases = {'observed': ('returned_aligned', 'observed'),
-               'reviewed_seed': ('authoritative_mask', 'reviewed_seed')}
-    out = {}
-    for role, names in aliases.items():
-        item = next((verified[n] for n in names if n in verified), None)
-        if not isinstance(item, dict):
-            raise ValueError('Native verified_files must provide key/hash records for '+role)
-        key = item.get('key')
-        digest = item.get('sha256')
-        if not isinstance(key, str) or not key.startswith(SOURCE_PREFIX):
-            raise ValueError('Invalid verified source key for '+role)
-        if not HEX.fullmatch(str(digest)):
-            raise ValueError('Missing verified source digest for '+role)
-        out[role] = {'key': key, 'sha256': digest}
-    return out
+
+    # Verify approval and authoritative mask identity.
+    native.approved(meta, page)
+
+    # Verify all original files against their recorded hashes.
+    files = native.verified_files(
+        s3, bucket, lock, page, meta
+    )
+
+    base = native.release_prefix(lock) + "pages/" + page + "/"
+
+    mapping = {
+        "observed": "returned_aligned.png",
+        "reviewed_seed": "authoritative_mask.png",
+    }
+
+    result = {}
+
+    for role, filename in mapping.items():
+        expected = meta["files"][filename]
+
+        # Additional defensive check.
+        actual = hashlib.sha256(files[filename]).hexdigest()
+
+        if actual != expected:
+            raise RuntimeError(
+                f"{page}: {filename} SHA-256 mismatch"
+            )
+
+        result[role] = {
+            "key": base + filename,
+            "sha256": expected,
+        }
+
+    return result
 
 
 def _equal_observed(observed, ref):
