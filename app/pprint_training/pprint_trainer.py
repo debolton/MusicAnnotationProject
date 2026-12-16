@@ -58,7 +58,15 @@ def batch_collator(dataset,provider,cache_enabled=False,cache_upload=False,cache
   return out,torch.from_numpy(dataset.labels[indices].copy())
  return collate
 
-def train_fold(frame,provider,device,epochs,batch,on_epoch=None,on_batch=None,gpu_guard=None):
+def train_fold(
+    frame, provider, device, epochs, batch,
+    on_epoch=None,
+    on_batch=None,
+    gpu_guard=None,
+    cache_enabled=False,
+    cache_upload=False,
+    cache_event=None
+):
  seed();dataset=IndexDataset(frame);counts=np.bincount(dataset.labels,minlength=2)
  if np.any(counts==0):raise ValueError('Training fold lacks class')
  model=TopologyCNN().to(device);opt=torch.optim.AdamW(model.parameters(),lr=.001,weight_decay=.0001)
