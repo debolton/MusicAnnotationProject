@@ -1,7 +1,7 @@
 """Unified p_print service: inspect, smoke, cohort and OOF training.
 Same existing S3 bucket; frozen V8.9 remains untouched.
 """
-import hashlib, io, json, uuid
+import hashlib, io, json, uuid, os
 from .pprint_gpu_lane import gpu_lane
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -122,24 +122,24 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
         if set(tr.label.unique())!={0,1}:raise ValueError('Training fold lacks class')
         def on_epoch(epoch,loss):
             check_cancel()
-            report(stage='epoch_complete',phase='epoch_complete',fold=int(fold),epoch=int(epoch),epoch_completed=int(epoch),latest_loss=float(loss),progress_percent=int(75*((fold-1)+epoch/epochs)/total_folds))
+            report(cache_stats=dict(cache_counts),stage='epoch_complete',phase='epoch_complete',fold=int(fold),epoch=int(epoch),epoch_completed=int(epoch),latest_loss=float(loss),progress_percent=int(75*((fold-1)+epoch/epochs)/total_folds))
         def on_batch(epoch,done,total,phase):
             check_cancel()
             report(stage=phase,phase=phase,fold=int(fold),epoch=int(epoch),
                    epoch_completed=int(epoch-1),batch_completed=int(done),batches_total=int(total),
                    progress_percent=int(75*((fold-1)+(epoch-1+done/max(total,1))/epochs)/total_folds))
-        model,history=train_fold(tr,provider,'cuda',epochs,batch,on_epoch=on_epoch,on_batch=on_batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel))
+        model,history=train_fold(tr,provider,'cuda',epochs,batch,on_epoch=on_epoch,on_batch=on_batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=cache_enabled,cache_upload=cache_upload,cache_event=cache_event)
         check_cancel()
-        report(stage='scoring_heldout',phase='scoring_heldout',fold=int(fold),epoch=epochs,batch_completed=0,batches_total=0)
-        raw_stable[te.index]=predict(model,te,provider,'cuda',batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel))
+        report(cache_stats=dict(cache_counts),stage='scoring_heldout',phase='scoring_heldout',fold=int(fold),epoch=epochs,batch_completed=0,batches_total=0)
+        raw_stable[te.index]=predict(model,te,provider,'cuda',batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=cache_enabled,cache_upload=cache_upload,cache_event=cache_event)
         check_cancel()
-        raw_eligible[allheld.index]=predict(model,allheld,provider,'cuda',batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel))
+        raw_eligible[allheld.index]=predict(model,allheld,provider,'cuda',batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=cache_enabled,cache_upload=cache_upload,cache_event=cache_event)
         put(f'models/fold{fold}.pt',save_model(model))
         put(f'history/fold{fold}.csv',pd.DataFrame(history).to_csv(index=False).encode())
         del model;torch.cuda.empty_cache()
     if not np.isfinite(raw_stable).all() or not np.isfinite(raw_eligible).all():raise RuntimeError('Incomplete OOF scores')
     check_cancel()
-    report(stage='calibrating',phase='calibrating',progress_percent=80)
+    report(cache_stats=dict(cache_counts),stage='calibrating',phase='calibrating',progress_percent=80)
     calibrated=np.full(len(eligible),np.nan)
     import joblib
     for fold in sorted(stable.fold.unique()):

@@ -2,6 +2,7 @@
 import io,random
 from contextlib import nullcontext
 from .pprint_cpu_prefetch import prefetch_cpu_batches
+from .pprint_persistent_cache import load_or_build
 import numpy as np
 import torch
 from torch import nn
@@ -44,7 +45,7 @@ class IndexDataset(Dataset):
  def __len__(self):return len(self.labels)
  def __getitem__(self,i):return int(i)
 
-def batch_collator(dataset,provider):
+def batch_collator(dataset,provider,cache_enabled=False,cache_upload=False,cache_event=None):
  def collate(indices):
   indices=np.asarray(indices,dtype=np.intp)
   out=torch.empty((len(indices),11,33,33),dtype=torch.float32)
@@ -64,7 +65,7 @@ def train_fold(frame,provider,device,epochs,batch,on_epoch=None,on_batch=None,gp
  weight=torch.tensor(counts.sum()/counts,dtype=torch.float32,device=device)
  loss_fn=nn.CrossEntropyLoss(weight=weight)
  loader=DataLoader(dataset,batch_size=batch,shuffle=True,num_workers=0,
-                   collate_fn=batch_collator(dataset,provider),pin_memory=str(device).startswith('cuda'),
+                   collate_fn=batch_collator(dataset,provider,cache_enabled,cache_upload,cache_event),pin_memory=str(device).startswith('cuda'),
                    generator=torch.Generator().manual_seed(42))
  history=[]
  for epoch in range(epochs):
