@@ -65,7 +65,7 @@ def incumbent_adapter(challenger: pd.DataFrame) -> pd.DataFrame:
     """
     if _operator is None or _page_loader is None:
         raise RuntimeError('Call configure_adaptors before incumbent_adapter')
-    from app.v8_9_2_operator import prepare_mask, telea_reconstruct, geometry_t80
+    from frozen.v8_9.v8_9_2_operator import prepare_mask, telea_reconstruct, geometry_t80
     frame = _check(challenger)
     outputs = []
     for (ds, page), group in frame.groupby(['dataset_id', 'page'], sort=False):
