@@ -474,7 +474,7 @@ from .pprint_training.pprint_v82f_routes import (
 resolve_release = make_resolve_release(
     get_s3_client,
     HF_EVIDENCE_BUCKET,
-    image_index=verified_image_index,
+    #image_index=verified_image_index,
 )
 
 # Create S3-backed loaders
