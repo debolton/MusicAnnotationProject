@@ -5,6 +5,7 @@ from pydantic import BaseModel
 from app.dataset_ingestion import storage as store
 from . import pprint_training_service as service
 from . import pprint_jobs as jobs
+from . import pprint_prepare as preparation
 router=APIRouter(prefix='/api/pprint-training',tags=['p_print training'])
 HEX=re.compile('^[a-f0-9]{64}$')
 class Dataset(BaseModel):dataset_id:str
@@ -61,3 +62,12 @@ def list_jobs():return {'jobs':invoke(jobs.list_jobs)}
 def status(job_id:str):check(job_id);return invoke(jobs.monitored,job_id)
 @router.post('/jobs/{job_id}/cancel')
 def cancel(job_id:str):check(job_id);return invoke(jobs.request_cancel,job_id)
+
+@router.post('/prepare',status_code=202)
+def prepare(req:CohortRun):
+    check(req.cohort_id)
+    return invoke(preparation.start,req.cohort_id)
+@router.get('/prepare/{cohort_id}')
+def preparation_status(cohort_id:str):
+    check(cohort_id)
+    return invoke(preparation.ready,cohort_id)

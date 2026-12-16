@@ -4,6 +4,7 @@ Same existing S3 bucket; frozen V8.9 remains untouched.
 import hashlib, io, json, uuid, os
 from .pprint_gpu_lane import gpu_lane
 from .pprint_channel_cache import ChannelProvider
+from . import pprint_prepare
 from datetime import datetime, timezone
 from functools import lru_cache
 import numpy as np
@@ -89,6 +90,7 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
     def report(**fields):
         if progress:progress(**fields)
     check_cancel()
+    if not pprint_prepare.ready(s3,bucket,cohort_id).get('ready'):raise RuntimeError('CPU preparation is not READY for this cohort')
     if not torch.cuda.is_available():raise RuntimeError('Full OOF training requires a CUDA GPU')
     if not 1<=epochs<=12 or not 16<=batch<=512:raise ValueError('Unapproved training settings')
     definition,releases,stable,eligible=cohort.load(s3,bucket,cohort_id)
@@ -132,7 +134,7 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
     if cache_enabled:
         report(stage='building_cache',phase='building_cache',cache_stats=dict(cache_counts))
         cached_provider=ChannelProvider(provider,stable,eligible,
-            progress=lambda status,n,size: (cache_event(status,n), report(stage='staging_page_channels',phase='staging_page_channels',cache_stats=dict(cache_counts),cache_bytes=size)),cancel=should_cancel,upload=cache_upload)
+            progress=lambda status,n,size: (cache_event(status,n), report(stage='staging_page_channels',phase='staging_page_channels',cache_stats=dict(cache_counts),cache_bytes=size)),cancel=should_cancel,upload=False)
         report(stage='cache_ready',phase='cache_ready',cache_stats=dict(cache_counts))
     else:
         cached_provider=provider

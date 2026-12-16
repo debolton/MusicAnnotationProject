@@ -57,8 +57,9 @@
                 <pre id="cohort-report"></pre>
             </section>
             
-            <section>
-                <h2>3. Development OOF training</h2>
+            <section><h2>3. Prepare P_PRINT data (CPU)</h2><p>Run on a CPU-only Space. Publishes verified V3 channels and a cohort readiness record to S3.</p><button id="prepare" type="button">Prepare cohort on CPU</button><button id="check-prepare" type="button">Check preparation</button><p id="prepare-status" role="status"></p><progress id="prepare-progress" max="100" value="0" style="width:100%"></progress><pre id="prepare-report"></pre></section>
+<section>
+                <h2>4. Development OOF training (GPU)</h2>
                 <p>Requires CUDA GPU. Runs source-group held-out CNNs and cross-fitted isotonic calibration. Not a validated production model.</p>
                 <button id="train" type="button">Start background OOF training</button>
                 <button id="cancel" type="button" disabled>Request cancellation</button>
@@ -72,7 +73,7 @@
             </section>
             
             <section>
-                <h2>4. Saved runs</h2>
+                <h2>5. Saved runs</h2>
                 <button id="runs" type="button">Refresh runs</button>
                 <button id="jobs" type="button">List background jobs</button>
                 <pre id="runs-report"></pre>
