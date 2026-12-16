@@ -23,6 +23,9 @@ def mount_pprint_training(app):
     def css():return FileResponse(root/'pprint_training.css',media_type='text/css')
     @app.get('/pprint-training/assets/pprint_training.js',include_in_schema=False)
     def js():return FileResponse(root/'pprint_training.js',media_type='application/javascript')
+    @app.get('/pprint-training/assets/pprint_assessment_v82f.js',include_in_schema=False)
+    def js():return FileResponse(root/'pprint_assessment_v82f.js',media_type='application/javascript')
+
     app.state.pprint_training_mounted=True
 
 
