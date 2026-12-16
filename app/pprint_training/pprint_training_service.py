@@ -4,6 +4,7 @@ Same existing S3 bucket; frozen V8.9 remains untouched.
 import hashlib, io, json, uuid, os
 from .pprint_gpu_lane import gpu_lane
 from .pprint_channel_cache import ChannelProvider
+from .pprint_run_tensor_cache import RunTensorCache, InsufficientDisk
 from . import pprint_prepare
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -139,53 +140,68 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
     else:
         cached_provider=provider
 
-    for fold in sorted(stable.fold.unique()):
-        check_cancel()
-        report(stage='preparing_fold',phase='preparing_fold',fold=int(fold),folds_total=total_folds,epoch=0,epochs_total=epochs,progress_percent=int(75*(fold-1)/total_folds))
-        tr=stable[stable.fold!=fold];te=stable[stable.fold==fold];allheld=eligible[eligible.fold==fold]
-        if set(tr.label.unique())!={0,1}:raise ValueError('Training fold lacks class')
-        def on_epoch(epoch,loss):
+    tensor_cache=None
+    training_provider=cached_provider
+    if os.getenv('PPRINT_TENSOR_CACHE','1')=='1':
+        try:
+            report(stage='building_training_tensors',phase='building_training_tensors',tensor_completed=0)
+            tensor_cache=RunTensorCache(cached_provider,stable,eligible,patches,cancel=should_cancel,
+                progress=lambda done,total,required: report(stage='building_training_tensors',phase='building_training_tensors',tensor_completed=done,tensor_total=total,tensor_bytes_required=required))
+            training_provider=tensor_cache
+            report(stage='training_tensors_ready',phase='training_tensors_ready',tensor_total=tensor_cache.total_patches,tensor_build_seconds=tensor_cache.build_seconds,tensor_bytes_required=tensor_cache.required_bytes)
+        except InsufficientDisk as e:
+            report(stage='tensor_cache_disk_fallback',phase='tensor_cache_disk_fallback',tensor_cache_warning=str(e))
+    try:
+        for fold in sorted(stable.fold.unique()):
             check_cancel()
-            report(cache_stats=dict(cache_counts),stage='epoch_complete',phase='epoch_complete',fold=int(fold),epoch=int(epoch),epoch_completed=int(epoch),latest_loss=float(loss),progress_percent=int(75*((fold-1)+epoch/epochs)/total_folds))
-        def on_batch(epoch,done,total,phase):
+            report(stage='preparing_fold',phase='preparing_fold',fold=int(fold),folds_total=total_folds,epoch=0,epochs_total=epochs,progress_percent=int(75*(fold-1)/total_folds))
+            tr=stable[stable.fold!=fold];te=stable[stable.fold==fold];allheld=eligible[eligible.fold==fold]
+            if set(tr.label.unique())!={0,1}:raise ValueError('Training fold lacks class')
+            def on_epoch(epoch,loss):
+                check_cancel()
+                report(cache_stats=dict(cache_counts),stage='epoch_complete',phase='epoch_complete',fold=int(fold),epoch=int(epoch),epoch_completed=int(epoch),latest_loss=float(loss),progress_percent=int(75*((fold-1)+epoch/epochs)/total_folds))
+            def on_batch(epoch,done,total,phase):
+                check_cancel()
+                report(stage=phase,phase=phase,fold=int(fold),epoch=int(epoch),
+                       epoch_completed=int(epoch-1),batch_completed=int(done),batches_total=int(total),
+                       progress_percent=int(75*((fold-1)+(epoch-1+done/max(total,1))/epochs)/total_folds))
+            model,history=train_fold(tr,training_provider,'cuda',epochs,batch,on_epoch=on_epoch,on_batch=on_batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)
             check_cancel()
-            report(stage=phase,phase=phase,fold=int(fold),epoch=int(epoch),
-                   epoch_completed=int(epoch-1),batch_completed=int(done),batches_total=int(total),
-                   progress_percent=int(75*((fold-1)+(epoch-1+done/max(total,1))/epochs)/total_folds))
-        model,history=train_fold(tr,cached_provider,'cuda',epochs,batch,on_epoch=on_epoch,on_batch=on_batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)
+            report(cache_stats=dict(cache_counts),stage='scoring_heldout',phase='scoring_heldout',fold=int(fold),epoch=epochs,batch_completed=0,batches_total=0)
+            raw_stable[te.index]=predict(model,te,training_provider,'cuda',batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)
+            check_cancel()
+            raw_eligible[allheld.index]=predict(model,allheld,training_provider,'cuda',batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)
+            put(f'models/fold{fold}.pt',save_model(model))
+            put(f'history/fold{fold}.csv',pd.DataFrame(history).to_csv(index=False).encode())
+            del model;torch.cuda.empty_cache()
+        if not np.isfinite(raw_stable).all() or not np.isfinite(raw_eligible).all():raise RuntimeError('Incomplete OOF scores')
         check_cancel()
-        report(cache_stats=dict(cache_counts),stage='scoring_heldout',phase='scoring_heldout',fold=int(fold),epoch=epochs,batch_completed=0,batches_total=0)
-        raw_stable[te.index]=predict(model,te,cached_provider,'cuda',batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)
+        report(cache_stats=dict(cache_counts),stage='calibrating',phase='calibrating',progress_percent=80)
+        calibrated=np.full(len(eligible),np.nan)
+        import joblib
+        for fold in sorted(stable.fold.unique()):
+            check_cancel()
+            tr=stable.fold!=fold;te=eligible.fold==fold
+            iso=IsotonicRegression(out_of_bounds='clip').fit(raw_stable[tr],stable.loc[tr,'label'])
+            calibrated[te]=iso.predict(raw_eligible[te]);b=io.BytesIO();joblib.dump(iso,b)
+            put(f'calibrators/fold{fold}.joblib',b.getvalue())
+        if not np.isfinite(calibrated).all():raise RuntimeError('Incomplete calibration')
         check_cancel()
-        raw_eligible[allheld.index]=predict(model,allheld,cached_provider,'cuda',batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)
-        put(f'models/fold{fold}.pt',save_model(model))
-        put(f'history/fold{fold}.csv',pd.DataFrame(history).to_csv(index=False).encode())
-        del model;torch.cuda.empty_cache()
-    if not np.isfinite(raw_stable).all() or not np.isfinite(raw_eligible).all():raise RuntimeError('Incomplete OOF scores')
-    check_cancel()
-    report(cache_stats=dict(cache_counts),stage='calibrating',phase='calibrating',progress_percent=80)
-    calibrated=np.full(len(eligible),np.nan)
-    import joblib
-    for fold in sorted(stable.fold.unique()):
+        report(stage='publishing',progress_percent=95)
+        eligible['raw_print']=raw_eligible;eligible['p_print']=calibrated
+        # Diagnostic probabilities only: no unsafe claim of registered policy equivalence.
+        eligible['decision']='UNCERTAIN'
+        eligible.loc[calibrated>=.995,'decision']='PRINT_CANDIDATE'
+        buffer=io.BytesIO();eligible.to_parquet(buffer,index=False);put('tables/oof_predictions.parquet',buffer.getvalue())
+        summary={'schema':'pprint-oof-development-v1','run_id':run_id,'cohort_id':cohort_id,
+                 'folds':len(foldmap),'eligible':len(eligible),'status':'DEVELOPMENT_OOF_SCORED',
+                 'policy_replay':'NOT_VALIDATED','catastrophic_safety':'NOT_TESTED',
+                 'independent_validation':'NOT_TESTED','training_authorised':False,
+                 'model_promotion_authorised':False}
+        put('development_summary.json',summary)
         check_cancel()
-        tr=stable.fold!=fold;te=eligible.fold==fold
-        iso=IsotonicRegression(out_of_bounds='clip').fit(raw_stable[tr],stable.loc[tr,'label'])
-        calibrated[te]=iso.predict(raw_eligible[te]);b=io.BytesIO();joblib.dump(iso,b)
-        put(f'calibrators/fold{fold}.joblib',b.getvalue())
-    if not np.isfinite(calibrated).all():raise RuntimeError('Incomplete calibration')
-    check_cancel()
-    report(stage='publishing',progress_percent=95)
-    eligible['raw_print']=raw_eligible;eligible['p_print']=calibrated
-    # Diagnostic probabilities only: no unsafe claim of registered policy equivalence.
-    eligible['decision']='UNCERTAIN'
-    eligible.loc[calibrated>=.995,'decision']='PRINT_CANDIDATE'
-    buffer=io.BytesIO();eligible.to_parquet(buffer,index=False);put('tables/oof_predictions.parquet',buffer.getvalue())
-    summary={'schema':'pprint-oof-development-v1','run_id':run_id,'cohort_id':cohort_id,
-             'folds':len(foldmap),'eligible':len(eligible),'status':'DEVELOPMENT_OOF_SCORED',
-             'policy_replay':'NOT_VALIDATED','catastrophic_safety':'NOT_TESTED',
-             'independent_validation':'NOT_TESTED','training_authorised':False,
-             'model_promotion_authorised':False}
-    put('development_summary.json',summary)
-    check_cancel()
-    s3.put_object(Bucket=bucket,Key=prefix+'COMMIT.json',Body=json.dumps({'schema':'pprint-development-run-v1','files':inventory,'training_authorised':False}).encode())
-    return summary
+        s3.put_object(Bucket=bucket,Key=prefix+'COMMIT.json',Body=json.dumps({'schema':'pprint-development-run-v1','files':inventory,'training_authorised':False}).encode())
+        return summary
+
+    finally:
+        if tensor_cache is not None:tensor_cache.close()

@@ -445,6 +445,27 @@ app.include_router(v82_equivalence_router)
 from app.pprint_training.pprint_training_mount import mount_pprint_training
 mount_pprint_training(app)
 
+# Step 9 - V7.8 evidence inspector (CPU, read-only) (can be deleted once output known)
+# Also delete run_v78_inspector.py and v78_evidence_inspector.py in the app directory
+
+from fastapi import HTTPException
+from .v78_evidence_inspector import inspect
+from app.dataset_ingestion.storage import get_s3_client
+
+@app.get("/v78-evidence/inspect")
+def inspect_v78_evidence():
+    try:
+        s3 = get_s3_client()
+        bucket = "MusicAnnotationProject-storage"
+
+        return inspect(s3, bucket)
+
+    except Exception as exc:
+        log.exception("V7.8 evidence inspection failed")
+        raise HTTPException(
+            status_code=500,
+            detail=f"V7.8 inspection failed: {type(exc).__name__}"
+        )
 
 
 # ---------------------------------------------------------------------------
