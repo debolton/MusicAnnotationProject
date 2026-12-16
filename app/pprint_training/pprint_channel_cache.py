@@ -1,0 +1,64 @@
+"""Lossless content-addressed page-channel cache; no persisted patches."""
+import hashlib,io,json,os,tempfile,time
+from pathlib import Path
+import numpy as np
+REPO=os.getenv('PPRINT_CACHE_REPO','debolton/MusicAnnotationProject-p_print')
+ROOT=Path(os.getenv('PPRINT_CACHE_DIR','/tmp/pprint_channel_cache_v3'))
+CHANNELS=('obs','norm','mask','depth','horizontal','vertical','compact','preserve','remove','ambiguous','edge')
+VERSION='page_channels/v3'
+def digest(data):return hashlib.sha256(data).hexdigest()
+def identity(arrays):
+ h=hashlib.sha256(VERSION.encode())
+ for k in CHANNELS:
+  a=np.ascontiguousarray(arrays[k]);h.update(k.encode());h.update(a.dtype.str.encode());h.update(str(a.shape).encode());h.update(a.tobytes())
+ return h.hexdigest()
+def load_page(arrays,upload=False,token=None):
+ key=identity(arrays);folder=ROOT/key[:2];folder.mkdir(parents=True,exist_ok=True)
+ path=folder/(key+'.npz');manifest=folder/(key+'.json');remote=f'{VERSION}/{key[:2]}/{key}'
+ token=token or os.getenv('HF_TOKEN')
+ def validate():
+  m=json.loads(manifest.read_text())
+  if m['identity']!=key or m['sha256']!=digest(path.read_bytes()):raise RuntimeError('V3 checksum mismatch')
+  with np.load(path,allow_pickle=False) as z:
+   if tuple(z.files)!=CHANNELS:raise RuntimeError('V3 channel order mismatch')
+   loaded={k:z[k] for k in CHANNELS}
+  for k in CHANNELS:
+   if not np.array_equal(loaded[k],arrays[k]) or loaded[k].dtype!=arrays[k].dtype:raise RuntimeError('V3 exact array equivalence failed: '+k)
+  return loaded
+ status='local_hit'
+ if not (path.exists() and manifest.exists()):
+  status='built'
+  if token:
+   from huggingface_hub import hf_hub_download
+   from huggingface_hub.utils import EntryNotFoundError
+   try:
+    for ext,dest in (('.npz',path),('.json',manifest)):
+     src=hf_hub_download(repo_id=REPO,repo_type='dataset',filename=remote+ext,token=token)
+     dest.write_bytes(Path(src).read_bytes())
+    status='remote_hit'
+   except EntryNotFoundError:
+    path.unlink(missing_ok=True);manifest.unlink(missing_ok=True)
+  if status=='built':
+   with tempfile.NamedTemporaryFile(dir=folder,suffix='.npz',delete=False) as f:
+    tmp=Path(f.name);np.savez_compressed(f,**{k:arrays[k] for k in CHANNELS})
+   tmp.replace(path)
+   manifest.write_text(json.dumps({'identity':key,'sha256':digest(path.read_bytes()),'version':VERSION,'channels':CHANNELS},sort_keys=True))
+ loaded=validate()
+ if upload:
+  if not token:raise RuntimeError('HF_TOKEN required for V3 uploads')
+  from huggingface_hub import HfApi,CommitOperationAdd
+  api=HfApi(token=token)
+  if not api.file_exists(repo_id=REPO,repo_type='dataset',filename=remote+'.json'):
+   api.create_commit(repo_id=REPO,repo_type='dataset',commit_message='P_PRINT lossless page channels '+key[:12],operations=[CommitOperationAdd(path_in_repo=remote+'.npz',path_or_fileobj=str(path)),CommitOperationAdd(path_in_repo=remote+'.json',path_or_fileobj=str(manifest))])
+ return loaded,status,path.stat().st_size
+class ChannelProvider:
+ def __init__(self,original,stable,eligible,progress=None,cancel=None,upload=False):
+  self.pages={};self.progress=progress
+  keys=set()
+  for frame in (stable,eligible):keys.update((str(ds),str(pg)) for ds,pg in zip(frame.dataset_id,frame.page))
+  for ds,page in sorted(keys):
+   if cancel and cancel():raise RuntimeError('V3 staging cancelled')
+   arrays,status,size=load_page(original(ds,page),upload=upload)
+   self.pages[(ds,page)]=arrays
+   if progress:progress(status,1,size)
+ def __call__(self,ds,page):return self.pages[(str(ds),str(page))]
