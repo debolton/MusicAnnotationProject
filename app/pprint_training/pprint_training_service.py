@@ -78,7 +78,6 @@ def inspect_cohort(s3,bucket,cohort_id):
             'pages':definition['pages'],'source_groups':definition['source_groups'],
             'stable_samples':len(stable),'eligible_pixels':len(eligible),
             'trainable':stable.source_group.nunique()>=3 and set(stable.label.unique())=={0,1},
-            'development_oof_available':stable.source_group.nunique()>=3 and set(stable.label.unique())=={0,1},
             'training_authorised':False}
 
 def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cancel=None,job_id=None):
@@ -117,15 +116,20 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
     total_folds=len(foldmap)
     for fold in sorted(stable.fold.unique()):
         check_cancel()
-        report(stage='training',fold=int(fold),folds_total=total_folds,epoch=0,epochs_total=epochs,progress_percent=int(75*(fold-1)/total_folds))
+        report(stage='preparing_fold',phase='preparing_fold',fold=int(fold),folds_total=total_folds,epoch=0,epochs_total=epochs,progress_percent=int(75*(fold-1)/total_folds))
         tr=stable[stable.fold!=fold];te=stable[stable.fold==fold];allheld=eligible[eligible.fold==fold]
         if set(tr.label.unique())!={0,1}:raise ValueError('Training fold lacks class')
         def on_epoch(epoch,loss):
             check_cancel()
-            report(stage='training',fold=int(fold),epoch=int(epoch),latest_loss=float(loss),progress_percent=int(75*((fold-1)+epoch/epochs)/total_folds))
-        model,history=train_fold(tr,provider,'cuda',epochs,batch,on_epoch=on_epoch)
+            report(stage='epoch_complete',phase='epoch_complete',fold=int(fold),epoch=int(epoch),epoch_completed=int(epoch),latest_loss=float(loss),progress_percent=int(75*((fold-1)+epoch/epochs)/total_folds))
+        def on_batch(epoch,done,total,phase):
+            check_cancel()
+            report(stage=phase,phase=phase,fold=int(fold),epoch=int(epoch),
+                   epoch_completed=int(epoch-1),batch_completed=int(done),batches_total=int(total),
+                   progress_percent=int(75*((fold-1)+(epoch-1+done/max(total,1))/epochs)/total_folds))
+        model,history=train_fold(tr,provider,'cuda',epochs,batch,on_epoch=on_epoch,on_batch=on_batch)
         check_cancel()
-        report(stage='scoring_heldout',fold=int(fold),epoch=epochs)
+        report(stage='scoring_heldout',phase='scoring_heldout',fold=int(fold),epoch=epochs,batch_completed=0,batches_total=0)
         raw_stable[te.index]=predict(model,te,provider,'cuda',batch)
         check_cancel()
         raw_eligible[allheld.index]=predict(model,allheld,provider,'cuda',batch)
@@ -134,7 +138,7 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
         del model;torch.cuda.empty_cache()
     if not np.isfinite(raw_stable).all() or not np.isfinite(raw_eligible).all():raise RuntimeError('Incomplete OOF scores')
     check_cancel()
-    report(stage='calibrating',progress_percent=80)
+    report(stage='calibrating',phase='calibrating',progress_percent=80)
     calibrated=np.full(len(eligible),np.nan)
     import joblib
     for fold in sorted(stable.fold.unique()):

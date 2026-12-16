@@ -91,17 +91,17 @@ def list_jobs(s3,bucket):
     return sorted(set(names),reverse=True)
 
 def monitored(s3,bucket,jid):
-    # A different HF replica cannot inspect this process's thread registry.
-    # Never mutate persisted job status merely because a local worker is absent.
     state=get(s3,bucket,jid)
+    # A different HF replica cannot inspect this process's worker registry.
+    # Never mutate persisted status solely because a local thread is absent.
     if state['state'] in ('RUNNING','QUEUED'):
         with _LOCK:
             local=jid in _ACTIVE
             live=local and _ACTIVE[jid].is_alive()
-        if local and not live:
-            return {**state,'worker_observed_locally':False,
-                    'monitor_warning':'Local worker ended; persisted state may be stale.'}
         if not local:
             return {**state,'worker_observed_locally':None,
-                    'monitor_warning':'Worker may run on another replica or have been interrupted.'}
+                    'monitor_warning':'Worker may run on another replica or may have been interrupted.'}
+        if not live:
+            return {**state,'worker_observed_locally':False,
+                    'monitor_warning':'Local worker ended; persisted status may be stale.'}
     return state

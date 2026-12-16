@@ -19,44 +19,78 @@ def padded(arrays):
   result[k]=np.pad(a,16,mode='reflect')
  return result
 def patches(arrays,ys,xs):
+ ys=np.asarray(ys,dtype=np.intp);xs=np.asarray(xs,dtype=np.intp)
  out=np.empty((len(ys),11,33,33),np.float32)
+ if len(ys)==0:return torch.from_numpy(out)
  for i,k in enumerate(CHANNELS):
   a=arrays[k]
-  for j,(y,x) in enumerate(zip(ys,xs)):out[j,i]=a[int(y):int(y)+33,int(x):int(x)+33]
+  if np.any(ys<0) or np.any(xs<0) or np.any(ys+33>a.shape[0]) or np.any(xs+33>a.shape[1]):
+   raise ValueError('Patch coordinate outside padded page')
+  # Vectorised gather over the bounded batch; avoids Python's per-pixel-centre loop.
+  out[:,i]=a[ys[:,None,None]+np.arange(33)[None,:,None],xs[:,None,None]+np.arange(33)[None,None,:]]
  if not np.isfinite(out).all():raise ValueError('Nonfinite patch')
  return torch.from_numpy(out)
 def seed():
  random.seed(42);np.random.seed(42);torch.manual_seed(42)
  torch.backends.cudnn.deterministic=True;torch.backends.cudnn.benchmark=False
-class PatchDataset(Dataset):
- def __init__(self,frame,provider):self.frame=frame.reset_index(drop=True);self.provider=provider
- def __len__(self):return len(self.frame)
- def __getitem__(self,i):
-  r=self.frame.iloc[i];a=self.provider(r.dataset_id,r.page)
-  return patches(a,[r.y],[r.x])[0],int(r.label)
-def train_fold(frame,provider,device,epochs,batch,on_epoch=None):
- seed();labels=frame.label.to_numpy(np.int64);counts=np.bincount(labels,minlength=2)
- if min(counts)==0:raise ValueError('Both classes required')
+class IndexDataset(Dataset):
+ def __init__(self,frame):
+  self.frame=frame.reset_index(drop=True)
+  self.ds=self.frame.dataset_id.to_numpy();self.pg=self.frame.page.to_numpy()
+  self.ys=self.frame.y.to_numpy(np.int32);self.xs=self.frame.x.to_numpy(np.int32)
+  self.labels=self.frame.label.to_numpy(np.int64)
+ def __len__(self):return len(self.labels)
+ def __getitem__(self,i):return int(i)
+
+def batch_collator(dataset,provider):
+ def collate(indices):
+  indices=np.asarray(indices,dtype=np.intp)
+  out=torch.empty((len(indices),11,33,33),dtype=torch.float32)
+  grouped={}
+  for j,i in enumerate(indices):grouped.setdefault((dataset.ds[i],dataset.pg[i]),[]).append((j,i))
+  for (ds,page),items in grouped.items():
+   pos=np.asarray([j for j,i in items],dtype=np.intp)
+   src=np.asarray([i for j,i in items],dtype=np.intp)
+   out[pos]=patches(provider(ds,page),dataset.ys[src],dataset.xs[src])
+  return out,torch.from_numpy(dataset.labels[indices].copy())
+ return collate
+
+def train_fold(frame,provider,device,epochs,batch,on_epoch=None,on_batch=None):
+ seed();dataset=IndexDataset(frame);counts=np.bincount(dataset.labels,minlength=2)
+ if np.any(counts==0):raise ValueError('Training fold lacks class')
  model=TopologyCNN().to(device);opt=torch.optim.AdamW(model.parameters(),lr=.001,weight_decay=.0001)
- weight=torch.tensor(counts.sum()/counts,dtype=torch.float32,device=device);loss_fn=nn.CrossEntropyLoss(weight=weight)
- loader=DataLoader(PatchDataset(frame,provider),batch_size=batch,shuffle=True,num_workers=0,generator=torch.Generator().manual_seed(42));history=[]
+ weight=torch.tensor(counts.sum()/counts,dtype=torch.float32,device=device)
+ loss_fn=nn.CrossEntropyLoss(weight=weight)
+ loader=DataLoader(dataset,batch_size=batch,shuffle=True,num_workers=0,
+                   collate_fn=batch_collator(dataset,provider),pin_memory=str(device).startswith('cuda'),
+                   generator=torch.Generator().manual_seed(42))
+ history=[]
  for epoch in range(epochs):
-  model.train();total=0.
-  for x,y in loader:
-   x=x.to(device);y=y.to(device);opt.zero_grad(set_to_none=True);loss=loss_fn(model(x),y);loss.backward();opt.step();total+=float(loss.detach().cpu())*len(y)
-  history.append({'epoch':epoch+1,'mean_loss':total/len(frame)})
+  model.train();total=0.;done=0
+  if on_batch:on_batch(epoch+1,0,len(loader),'preparing_batches')
+  for step,(x,y) in enumerate(loader,1):
+   if on_batch and step==1:on_batch(epoch+1,0,len(loader),'gpu_training')
+   x=x.to(device,non_blocking=True);y=y.to(device,non_blocking=True)
+   opt.zero_grad(set_to_none=True);loss=loss_fn(model(x),y);loss.backward();opt.step()
+   total+=float(loss.detach().cpu())*len(y);done+=len(y)
+   if on_batch and (step==1 or step%10==0 or step==len(loader)):
+    on_batch(epoch+1,step,len(loader),'gpu_training')
+  history.append({'epoch':epoch+1,'mean_loss':total/done})
   if on_epoch:on_epoch(epoch+1,history[-1]['mean_loss'])
  return model,history
-def predict(model,frame,provider,device,batch):
- model.eval();scores=[]
+
+def predict(model,frame,provider,device,batch,on_batch=None):
+ model.eval();scores=[];frame=frame.reset_index(drop=True)
  with torch.no_grad():
   for start in range(0,len(frame),batch):
-   q=frame.iloc[start:start+batch].reset_index(drop=True);result=np.empty(len(q),np.float64)
+   q=frame.iloc[start:start+batch];result=np.empty(len(q),np.float64)
    for (ds,page),g in q.groupby(['dataset_id','page'],sort=False):
     a=provider(ds,page);x=patches(a,g.y.to_numpy(),g.x.to_numpy()).to(device)
-    vals=torch.softmax(model(x),1)[:,1].cpu().numpy();result[g.index.to_numpy()]=vals
+    vals=torch.softmax(model(x),1)[:,1].cpu().numpy()
+    result[g.index.to_numpy()-start]=vals
    if not np.isfinite(result).all():raise RuntimeError('Non-finite model predictions')
    scores.extend(result.tolist())
+   if on_batch:on_batch(min(start+len(q),len(frame)),len(frame))
  return np.asarray(scores)
 def save_model(model):
  b=io.BytesIO();torch.save(model.cpu().state_dict(),b);return b.getvalue()
