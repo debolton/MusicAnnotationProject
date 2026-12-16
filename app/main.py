@@ -445,28 +445,61 @@ app.include_router(v82_equivalence_router)
 from app.pprint_training.pprint_training_mount import mount_pprint_training
 mount_pprint_training(app)
 
-# Step 9 - P_PRINT challenger assessment (CPU, read-only)
+# Step 9 - P_PRINT challenger assessment
 
 from .final_evidence_upload import (
     get_s3_client,
     HF_EVIDENCE_BUCKET,
 )
 
-from .pprint_training.pprint_v82f_routes import (
-    make_router,
+from .pprint_training.pprint_resolve_release import (
+    make_resolve_release,
 )
 
-from .pprint_training.pprint_assessment_adapters import (
+from .pprint_training.pprint_assessment_loaders import (
+    make_loaders,
+)
+
+from .pprint_training.pprint_assessment_adaptors import (
+    configure_adaptors,
     incumbent_adapter,
     truth_adapter,
 )
 
+from .pprint_training.pprint_v82f_routes import (
+    make_router,
+)
+
+# Resolve committed dataset evidence
+resolve_release = make_resolve_release(
+    get_s3_client,
+    HF_EVIDENCE_BUCKET,
+    image_index=verified_image_index,
+)
+
+# Create S3-backed loaders
+page_loader, truth_loader = make_loaders(
+    get_s3_client,
+    HF_EVIDENCE_BUCKET,
+    resolve_release,
+)
+
+# Configure frozen V8.2f comparison
+configure_adaptors(
+    page_loader=page_loader,
+    truth_loader=truth_loader,
+    p_print_bundle= (ROOT / "frozen" / "p_print_provider_v8_2f"),
+    remove_bundle=(ROOT / "frozen" / "notebook52f_remove_bundle"),
+    device="cpu",
+)
+
+# Register comparison endpoint
 app.include_router(
     make_router(
         get_s3_client,
         HF_EVIDENCE_BUCKET,
-        incumbent_adaptor,
-        truth_adaptor,
+        incumbent_adapter,
+        truth_adapter,
     )
 )
 
