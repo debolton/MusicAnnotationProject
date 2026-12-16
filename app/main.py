@@ -452,14 +452,21 @@ from .final_evidence_upload import (
     HF_EVIDENCE_BUCKET,
 )
 
-from .pprint_training.pprint_challenger_assessment import (
+from .pprint_training.pprint_v82f_routes import (
     make_router,
+)
+
+from .pprint_training.pprint_assessment_adapters import (
+    incumbent_adapter,
+    truth_adapter,
 )
 
 app.include_router(
     make_router(
         get_s3_client,
         HF_EVIDENCE_BUCKET,
+        incumbent_adaptor,
+        truth_adaptor,
     )
 )
 

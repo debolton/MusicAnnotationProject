@@ -1,0 +1,60 @@
+"""Read-only paired V8.2f-vs-challenger assessment, CPU-only.
+The frozen provider must supply actual decisions for the SAME coordinates.
+"""
+import io,json,re
+import numpy as np
+import pandas as pd
+from . import pprint_cohorts as cohort
+
+KEYS=['dataset_id','page','y','x']
+def load_oof(s3,bucket,run_id):
+ if not re.fullmatch('[0-9a-f]{64}',run_id):raise ValueError('Invalid run ID')
+ prefix=cohort.RUNS+run_id+'/'
+ commit=json.loads(cohort.get(s3,bucket,prefix+'COMMIT.json'))
+ name='tables/oof_predictions.parquet'
+ if name not in commit.get('files',{}):raise ValueError('Missing committed OOF table')
+ frame=pd.read_parquet(io.BytesIO(cohort.get(s3,bucket,prefix+name,commit['files'][name])))
+ required=set(KEYS+['source_group','decision','p_print'])
+ if required-set(frame):raise ValueError('Missing OOF columns: '+str(sorted(required-set(frame))))
+ if frame.duplicated(KEYS).any():raise ValueError('Duplicate OOF coordinates')
+ if not np.isfinite(pd.to_numeric(frame.p_print,errors='coerce')).all():raise ValueError('Invalid probabilities')
+ if not frame.decision.isin(['PRINT_CANDIDATE','UNCERTAIN','ANNOTATION']).all():raise ValueError('Unknown challenger decision')
+ return frame
+
+def paired(challenger,incumbent,truth=None):
+ """incumbent: verified V8.2f output with KEYS and incumbent_print boolean.
+ truth: authoritative KEYS plus truth in {0,1,2}; never inferred from challenger.
+ """
+ if set(KEYS+['incumbent_print'])-set(incumbent):raise ValueError('Incumbent mapping incomplete')
+ if incumbent.duplicated(KEYS).any():raise ValueError('Duplicate incumbent coordinates')
+ a=challenger.merge(incumbent[KEYS+['incumbent_print']],on=KEYS,how='left',validate='one_to_one',indicator=True)
+ if (a['_merge']!='both').any() or a.incumbent_print.isna().any():raise ValueError('Incumbent coverage incomplete')
+ if not a.incumbent_print.isin([True,False,0,1]).all():raise ValueError('Invalid incumbent decisions')
+ a['challenger_print']=a.decision.eq('PRINT_CANDIDATE')
+ a['incumbent_print']=a.incumbent_print.astype(bool)
+ a['challenger_only']=a.challenger_print & ~a.incumbent_print
+ a['incumbent_only']=a.incumbent_print & ~a.challenger_print
+ a['both']=a.challenger_print & a.incumbent_print
+ out={'status':'PAIRED_DECISIONS_ONLY','incumbent':'frozen V8.2f','eligible_pixels':int(len(a)),'challenger_print':int(a.challenger_print.sum()),'incumbent_print':int(a.incumbent_print.sum()),'challenger_only':int(a.challenger_only.sum()),'incumbent_only':int(a.incumbent_only.sum()),'both':int(a.both.sum()),'promotion_authorised':False}
+ if truth is None:
+  out['missing_evidence']=['Authoritative truth joined to the same coordinates','Whole-page safety/immutability and catastrophic-component audit']
+  return out
+ if set(KEYS+['truth'])-set(truth) or truth.duplicated(KEYS).any():raise ValueError('Invalid truth mapping')
+ a=a.merge(truth[KEYS+['truth']],on=KEYS,how='left',validate='one_to_one')
+ if a.truth.isna().any() or not a.truth.isin([0,1,2]).all():raise ValueError('Truth coverage incomplete')
+ def score(col):
+  sel=a[col];tp=int((sel&(a.truth==1)).sum());fp=int((sel&(a.truth==0)).sum());u=int((sel&(a.truth==2)).sum())
+  return {'true_print':tp,'false_annotation':fp,'truth_uncertain':u,'utility_without_component_penalty':tp-5*fp}
+ out.update(status='PAIRED_TRUTH_SCORED_COMPONENT_AUDIT_PENDING',challenger=score('challenger_print'),incumbent=score('incumbent_print'),challenger_only_truth=score('challenger_only'),incumbent_only_truth=score('incumbent_only'))
+ out['page_results']=[]
+ for (ds,page,group),g in a.groupby(['dataset_id','page','source_group'],sort=True):
+  out['page_results'].append({'dataset_id':str(ds),'page':str(page),'source_group':str(group),'challenger_only_true':int((g.challenger_only&(g.truth==1)).sum()),'challenger_only_false':int((g.challenger_only&(g.truth==0)).sum()),'incumbent_only_true':int((g.incumbent_only&(g.truth==1)).sum()),'incumbent_only_false':int((g.incumbent_only&(g.truth==0)).sum())})
+ out['missing_evidence']=['Spatial catastrophic-component audit','Whole-page outside-mask/non-PRINT equivalence','Registered confidence intervals and independent validation']
+ return out
+
+def assess(s3,bucket,run_id,incumbent_adapter,truth_adapter=None):
+ challenger=load_oof(s3,bucket,run_id)
+ # Caller must invoke the ACTUAL frozen V8.2f provider, not V7.8 or a substitute.
+ incumbent=incumbent_adapter(challenger)
+ truth=truth_adapter(challenger) if truth_adapter else None
+ return {'run_id':run_id,**paired(challenger,incumbent,truth)}
