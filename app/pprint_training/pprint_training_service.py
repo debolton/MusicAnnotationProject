@@ -78,6 +78,7 @@ def inspect_cohort(s3,bucket,cohort_id):
             'pages':definition['pages'],'source_groups':definition['source_groups'],
             'stable_samples':len(stable),'eligible_pixels':len(eligible),
             'trainable':stable.source_group.nunique()>=3 and set(stable.label.unique())=={0,1},
+            'development_oof_available':stable.source_group.nunique()>=3 and set(stable.label.unique())=={0,1},
             'training_authorised':False}
 
 def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cancel=None,job_id=None):

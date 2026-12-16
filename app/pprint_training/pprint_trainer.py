@@ -51,10 +51,11 @@ def predict(model,frame,provider,device,batch):
  model.eval();scores=[]
  with torch.no_grad():
   for start in range(0,len(frame),batch):
-   q=frame.iloc[start:start+batch];result=np.empty(len(q),np.float64)
+   q=frame.iloc[start:start+batch].reset_index(drop=True);result=np.empty(len(q),np.float64)
    for (ds,page),g in q.groupby(['dataset_id','page'],sort=False):
     a=provider(ds,page);x=patches(a,g.y.to_numpy(),g.x.to_numpy()).to(device)
-    vals=torch.softmax(model(x),1)[:,1].cpu().numpy();result[g.index.to_numpy()-start]=vals
+    vals=torch.softmax(model(x),1)[:,1].cpu().numpy();result[g.index.to_numpy()]=vals
+   if not np.isfinite(result).all():raise RuntimeError('Non-finite model predictions')
    scores.extend(result.tolist())
  return np.asarray(scores)
 def save_model(model):

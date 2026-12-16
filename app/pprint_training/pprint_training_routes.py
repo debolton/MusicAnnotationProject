@@ -42,6 +42,8 @@ def smoke_test(req:Dataset):check(req.dataset_id);return invoke(service.smoke_ru
 def runs():return {'runs':invoke(service.runs)}
 @router.post('/cohorts')
 def create_cohort(req:Cohort):
+    if len(req.dataset_ids)<2 or len(set(req.dataset_ids))!=len(req.dataset_ids):
+        raise HTTPException(422,'Select at least two distinct datasets')
     for id in req.dataset_ids:check(id)
     return invoke(service.create_cohort,req.dataset_ids)
 @router.get('/cohorts/{cohort_id}')
