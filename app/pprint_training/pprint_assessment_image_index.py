@@ -13,7 +13,7 @@ import numpy as np
 import cv2
 from . import pprint_cohorts as cohort
 from app.a5_dataset_release import a5_native_pipeline as native
-from app.v8_9_2_operator import prepare_mask
+from frozen.v8_9.v8_9_2_operator import prepare_mask
 
 HEX = re.compile(r'^[0-9a-f]{64}$')
 SOURCE_PREFIX = 'music_annotation_evidence/paired_scan_evidence/v1/releases/'
