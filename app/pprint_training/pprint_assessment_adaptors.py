@@ -36,7 +36,7 @@ def configure_adaptors(*, page_loader: Callable, truth_loader: Callable,
         raise FileNotFoundError('Frozen V8.2f P_PRINT bundle manifest not found')
     if not (Path(remove_bundle) / 'bundle_manifest.json').is_file():
         raise FileNotFoundError('Frozen REMOVE bundle manifest not found')
-    from app.v8_9_2_operator import V88Operator
+    from frozen.v8_9.v8_9_2_operator import V88Operator
     with _lock:
         _page_loader = page_loader
         _truth_loader = truth_loader
