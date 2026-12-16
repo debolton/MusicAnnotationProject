@@ -92,7 +92,7 @@ def train_fold(
   if on_epoch:on_epoch(epoch+1,history[-1]['mean_loss'])
  return model,history
 
-def predict(model,frame,provider,device,batch,on_batch=None,gpu_guard=None):
+def predict(model,frame,provider,device,batch,on_batch=None,gpu_guard=None,cache_enabled=False,cache_upload=False,cache_event=None):
  model.eval();scores=[];frame=frame.reset_index(drop=True)
  with torch.no_grad():
   for start in range(0,len(frame),batch):
