@@ -450,7 +450,7 @@ mount_pprint_training(app)
 
 from fastapi import HTTPException
 from .v78_evidence_inspector import inspect
-from app.dataset_ingestion.storage import get_s3_client
+from .final_evidence_upload import get_s3_client
 
 @app.get("/v78-evidence/inspect")
 def inspect_v78_evidence():
