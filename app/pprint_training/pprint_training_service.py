@@ -85,6 +85,9 @@ def inspect_cohort(s3,bucket,cohort_id):
 cache_enabled = os.getenv("PPRINT_CACHE_ENABLED", "0") == "1"
 cache_upload = os.getenv("PPRINT_CACHE_UPLOAD", "0") == "1"
 
+print(f'cache_enabled: {cache_enabled}')
+print(f'cache_upload: {cache_upload}')
+
 cache_counts = {
     "local_hit": 0,
     "remote_hit": 0,
