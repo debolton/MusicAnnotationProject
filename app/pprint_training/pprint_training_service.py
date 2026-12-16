@@ -8,6 +8,7 @@ from functools import lru_cache
 import numpy as np
 import pandas as pd
 import torch
+import os
 from sklearn.model_selection import LeaveOneGroupOut
 from sklearn.isotonic import IsotonicRegression
 from . import pprint_cohorts as cohort
@@ -80,6 +81,18 @@ def inspect_cohort(s3,bucket,cohort_id):
             'stable_samples':len(stable),'eligible_pixels':len(eligible),
             'trainable':stable.source_group.nunique()>=3 and set(stable.label.unique())=={0,1},
             'training_authorised':False}
+
+cache_enabled = os.getenv("PPRINT_CACHE_ENABLED", "0") == "1"
+cache_upload = os.getenv("PPRINT_CACHE_UPLOAD", "0") == "1"
+
+cache_counts = {
+    "local_hit": 0,
+    "remote_hit": 0,
+    "built": 0,
+}
+
+def cache_event(status, count):
+    cache_counts[status] += int(count)
 
 def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cancel=None,job_id=None):
     from .pprint_jobs import TrainingCancelled
