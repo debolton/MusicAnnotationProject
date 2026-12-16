@@ -151,12 +151,17 @@ class HeavyWorker:
                 self._cancel_claimed_job(job)
                 return
 
-            if stage == JobStage.YOLO.value:
-                self._run_yolo_stage(page_id, batch_id)
-            elif stage == JobStage.CORRECTION.value:
-                self._run_correction_stage(page_id, batch_id, job)
-            else:
-                raise RuntimeError(f"Unknown queue stage: {stage}")
+            # Shared GPU ownership. P_PRINT must acquire this same lock before
+            # transferring tensors to CUDA; CPU preparation may run outside it.
+            from .pprint_gpu_lane import gpu_lane
+            with gpu_lane(cancelled=lambda: self.stop_event.is_set() or
+                          self.queue_store.is_batch_cancelling(batch_id)):
+                if stage == JobStage.YOLO.value:
+                    self._run_yolo_stage(page_id, batch_id)
+                elif stage == JobStage.CORRECTION.value:
+                    self._run_correction_stage(page_id, batch_id, job)
+                else:
+                    raise RuntimeError(f"Unknown queue stage: {stage}")
 
             if self.queue_store.is_batch_cancelling(batch_id):
                 self._cancel_claimed_job(job)

@@ -2,6 +2,7 @@
 Same existing S3 bucket; frozen V8.9 remains untouched.
 """
 import hashlib, io, json, uuid
+from .pprint_gpu_lane import gpu_lane
 from datetime import datetime, timezone
 from functools import lru_cache
 import numpy as np
@@ -127,12 +128,12 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
             report(stage=phase,phase=phase,fold=int(fold),epoch=int(epoch),
                    epoch_completed=int(epoch-1),batch_completed=int(done),batches_total=int(total),
                    progress_percent=int(75*((fold-1)+(epoch-1+done/max(total,1))/epochs)/total_folds))
-        model,history=train_fold(tr,provider,'cuda',epochs,batch,on_epoch=on_epoch,on_batch=on_batch)
+        model,history=train_fold(tr,provider,'cuda',epochs,batch,on_epoch=on_epoch,on_batch=on_batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel))
         check_cancel()
         report(stage='scoring_heldout',phase='scoring_heldout',fold=int(fold),epoch=epochs,batch_completed=0,batches_total=0)
-        raw_stable[te.index]=predict(model,te,provider,'cuda',batch)
+        raw_stable[te.index]=predict(model,te,provider,'cuda',batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel))
         check_cancel()
-        raw_eligible[allheld.index]=predict(model,allheld,provider,'cuda',batch)
+        raw_eligible[allheld.index]=predict(model,allheld,provider,'cuda',batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel))
         put(f'models/fold{fold}.pt',save_model(model))
         put(f'history/fold{fold}.csv',pd.DataFrame(history).to_csv(index=False).encode())
         del model;torch.cuda.empty_cache()

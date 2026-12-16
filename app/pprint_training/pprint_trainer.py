@@ -1,5 +1,7 @@
 """V8.2-style 11-channel CNN and technical training utilities."""
 import io,random
+from contextlib import nullcontext
+from .pprint_cpu_prefetch import prefetch_cpu_batches
 import numpy as np
 import torch
 from torch import nn
@@ -55,7 +57,7 @@ def batch_collator(dataset,provider):
   return out,torch.from_numpy(dataset.labels[indices].copy())
  return collate
 
-def train_fold(frame,provider,device,epochs,batch,on_epoch=None,on_batch=None):
+def train_fold(frame,provider,device,epochs,batch,on_epoch=None,on_batch=None,gpu_guard=None):
  seed();dataset=IndexDataset(frame);counts=np.bincount(dataset.labels,minlength=2)
  if np.any(counts==0):raise ValueError('Training fold lacks class')
  model=TopologyCNN().to(device);opt=torch.optim.AdamW(model.parameters(),lr=.001,weight_decay=.0001)
@@ -68,25 +70,28 @@ def train_fold(frame,provider,device,epochs,batch,on_epoch=None,on_batch=None):
  for epoch in range(epochs):
   model.train();total=0.;done=0
   if on_batch:on_batch(epoch+1,0,len(loader),'preparing_batches')
-  for step,(x,y) in enumerate(loader,1):
-   if on_batch and step==1:on_batch(epoch+1,0,len(loader),'gpu_training')
-   x=x.to(device,non_blocking=True);y=y.to(device,non_blocking=True)
-   opt.zero_grad(set_to_none=True);loss=loss_fn(model(x),y);loss.backward();opt.step()
-   total+=float(loss.detach().cpu())*len(y);done+=len(y)
-   if on_batch and (step==1 or step%10==0 or step==len(loader)):
-    on_batch(epoch+1,step,len(loader),'gpu_training')
+  with prefetch_cpu_batches(loader,max_prefetch=2) as prepared:
+   for step,(x,y) in enumerate(prepared,1):
+    if on_batch and step==1:on_batch(epoch+1,0,len(loader),'gpu_training')
+    with (gpu_guard() if gpu_guard else nullcontext()):
+     x=x.to(device,non_blocking=True);y=y.to(device,non_blocking=True)
+     opt.zero_grad(set_to_none=True);loss=loss_fn(model(x),y);loss.backward();opt.step()
+    total+=float(loss.detach().cpu())*len(y);done+=len(y)
+    if on_batch and (step==1 or step%10==0 or step==len(loader)):
+     on_batch(epoch+1,step,len(loader),'gpu_training')
   history.append({'epoch':epoch+1,'mean_loss':total/done})
   if on_epoch:on_epoch(epoch+1,history[-1]['mean_loss'])
  return model,history
 
-def predict(model,frame,provider,device,batch,on_batch=None):
+def predict(model,frame,provider,device,batch,on_batch=None,gpu_guard=None):
  model.eval();scores=[];frame=frame.reset_index(drop=True)
  with torch.no_grad():
   for start in range(0,len(frame),batch):
    q=frame.iloc[start:start+batch];result=np.empty(len(q),np.float64)
    for (ds,page),g in q.groupby(['dataset_id','page'],sort=False):
-    a=provider(ds,page);x=patches(a,g.y.to_numpy(),g.x.to_numpy()).to(device)
-    vals=torch.softmax(model(x),1)[:,1].cpu().numpy()
+    a=provider(ds,page);x=patches(a,g.y.to_numpy(),g.x.to_numpy())
+    with (gpu_guard() if gpu_guard else nullcontext()):
+     vals=torch.softmax(model(x.to(device)),1)[:,1].cpu().numpy()
     result[g.index.to_numpy()-start]=vals
    if not np.isfinite(result).all():raise RuntimeError('Non-finite model predictions')
    scores.extend(result.tolist())
