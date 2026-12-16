@@ -445,11 +445,21 @@ app.include_router(v82_equivalence_router)
 from app.pprint_training.pprint_training_mount import mount_pprint_training
 mount_pprint_training(app)
 
+# ---------------------------------------------------------------------------
 # Step 9 - P_PRINT challenger assessment
+# Frozen V8.2f incumbent versus development challenger
+# CPU-only, read-only, no automatic promotion
+# ---------------------------------------------------------------------------
+
+from threading import Lock
 
 from .final_evidence_upload import (
     get_s3_client,
     HF_EVIDENCE_BUCKET,
+)
+
+from .pprint_training.pprint_assessment_image_index import (
+    make_verified_image_index,
 )
 
 from .pprint_training.pprint_resolve_release import (
@@ -470,36 +480,91 @@ from .pprint_training.pprint_v82f_routes import (
     make_router,
 )
 
-# Resolve committed dataset evidence
+
+# 1. Resolve original paired-scan evidence
+
+verified_image_index = make_verified_image_index(
+    get_s3_client,
+    HF_EVIDENCE_BUCKET,
+)
+
+
+# 2. Resolve committed P_PRINT dataset releases
+
 resolve_release = make_resolve_release(
     get_s3_client,
     HF_EVIDENCE_BUCKET,
-    #image_index=verified_image_index,
+    image_index=verified_image_index,
 )
 
-# Create S3-backed loaders
+
+# 3. Create verified S3 page and truth loaders
+
 page_loader, truth_loader = make_loaders(
     get_s3_client,
     HF_EVIDENCE_BUCKET,
     resolve_release,
 )
 
-# Configure frozen V8.2f comparison
-configure_adaptors(
-    page_loader=page_loader,
-    truth_loader=truth_loader,
-    p_print_bundle= (ROOT / "frozen" / "p_print_provider_v8_2f"),
-    remove_bundle=(ROOT / "frozen" / "notebook52f_remove_bundle"),
-    device="cpu",
+
+# 4. Frozen model locations
+
+P_PRINT_BUNDLE_DIR = (
+    ROOT / "frozen" / "p_print_provider_v8_2f"
 )
 
-# Register comparison endpoint
+REMOVE_BUNDLE_DIR = (
+    ROOT / "frozen" / "notebook52f_remove_bundle"
+)
+
+
+# 5. Lazy frozen-provider initialisation
+
+_assessment_lock = Lock()
+_assessment_configured = False
+
+
+def ensure_assessment_configured():
+    global _assessment_configured
+
+    if _assessment_configured:
+        return
+
+    with _assessment_lock:
+        if _assessment_configured:
+            return
+
+        configure_adaptors(
+            page_loader=page_loader,
+            truth_loader=truth_loader,
+            p_print_bundle=P_PRINT_BUNDLE_DIR,
+            remove_bundle=REMOVE_BUNDLE_DIR,
+            device="cpu",
+        )
+
+        _assessment_configured = True
+
+
+# 6. Assessment adapters
+
+def assessment_incumbent_adapter(challenger):
+    ensure_assessment_configured()
+    return incumbent_adapter(challenger)
+
+
+def assessment_truth_adapter(challenger):
+    ensure_assessment_configured()
+    return truth_adapter(challenger)
+
+
+# 7. Register read-only assessment endpoint
+
 app.include_router(
     make_router(
         get_s3_client,
         HF_EVIDENCE_BUCKET,
-        incumbent_adapter,
-        truth_adapter,
+        assessment_incumbent_adapter,
+        assessment_truth_adapter,
     )
 )
 
