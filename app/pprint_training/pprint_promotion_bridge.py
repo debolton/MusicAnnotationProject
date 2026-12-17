@@ -16,6 +16,14 @@ def attach_gateway(result, challenger):
         e['benefiting_groups']=len({p['source_group'] for p in pages if p.get('challenger_only_true',0)>=10})
     # This is a paired-comparison cohort, NOT authenticated development OOF or
     # untouched independent evidence. Numerical failures are diagnostic only.
+    audit=result.get('whole_page_audit')
+    if isinstance(audit,list) and audit:
+        e['outside_mask_drift']=sum(p['outside_mask_drift']+p['baseline_outside_mask_drift'] for p in audit)
+        e['nonprint_drift']=sum(p['nonprint_drift']+p['changed_not_observed'] for p in audit)
+        e['replay_exact']=all(p['frozen_operator_replay_exact'] for p in audit)
+        e['finite_inputs']=bool(challenger.p_print.notna().all())
+        e['schema_valid']=bool(challenger.decision.isin(['PRINT_CANDIDATE','ANNOTATION','UNCERTAIN']).all())
+        # no_leakage requires authenticated fold-to-training-roster comparison.
     dev=evaluate(e,'development')
     indep=evaluate({},'independent')
     result['promotion_gateway']={'specification':'observed-print-v1.1',

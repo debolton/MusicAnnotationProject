@@ -65,6 +65,9 @@ def assess(s3,bucket,run_id,incumbent_adapter,truth_adapter=None,progress=None):
  if progress:progress('TRUTH_ADAPTER',0,None,None)
  truth=truth_adapter(challenger) if truth_adapter else None
  result={'run_id':run_id,**paired(challenger,incumbent,truth,progress)}
+ if truth is not None:
+  from .pprint_page_evidence import audit_pages
+  result['whole_page_audit']=audit_pages(challenger,progress)
  if progress:progress('PROMOTION_GATES',0,None,None)
  from .pprint_promotion_bridge import attach_gateway
  return attach_gateway(result,challenger)
