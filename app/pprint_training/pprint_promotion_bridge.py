@@ -39,4 +39,21 @@ def attach_gateway(result, challenger):
        'No page-clustered confidence bounds',
        'No visual audit and baseline dominance record']}
     result['promotion_authorised']=False
-    return result
+    # Enrich only after the original evaluator has built the complete gateway.
+    # Count FINAL challenger decisions, including ANNOTATION and UNCERTAIN.
+    from .pprint_gate_evidence_v2 import enrich_assessment
+    from .pprint_gate_evidence_v2 import _decision_counts
+    required = {'dataset_id', 'page', 'decision'}
+    if required - set(challenger.columns):
+        raise ValueError('Challenger missing final-decision columns')
+    class_map = {'PRINT_CANDIDATE': 'PRINT', 'ANNOTATION': 'ANNOTATION', 'UNCERTAIN': 'UNCERTAIN'}
+    if not challenger.decision.isin(class_map).all():
+        raise ValueError('Unrecognised final challenger decision')
+    counts = []
+    for (dataset_id, page), frame in challenger.groupby(['dataset_id', 'page'], sort=True):
+        values = frame.decision.map(class_map).value_counts()
+        counts.append({'dataset_id': str(dataset_id), 'page': str(page),
+                       'eligible': int(len(frame)),
+                       **{name: int(values.get(name, 0)) for name in ('PRINT', 'ANNOTATION', 'UNCERTAIN')}})
+    # Training roster and challenger replay are NOT available here: D1 remains PENDING.
+    return enrich_assessment(result, decision_counts=counts, provenance=None)
