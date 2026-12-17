@@ -28,7 +28,7 @@
         b.batch_id
       ));
     }
-    if (result.batches.some(b => b.batch_id === old)) select.value = old;
+    if (activeBatches.some(b => b.batch_id === old)) select.value = old;
     if (select.value) await loadBatch();
   }
   async function loadBatch() {
@@ -36,7 +36,7 @@
     state.batch = await api(`/batches/${$('psi-batches').value}`);
     const b = state.batch;
     const resumeButton = $('psi-resume');
-    if (resumeButton) resumeButton.hidden = !(b.state === 'DRAFT' && b.pages.some(p => ['UPLOADED','REGISTRATION_FAILED'].includes(p.status)));
+    if (resumeButton) resumeButton.hidden = !(b.state === 'DRAFT' && b.pages.some(p => ['UPLOADED'].includes(p.status)));
     $('psi-summary').textContent = `${b.name} · ${b.source_group} · ${b.pages.length} page(s) · ${b.state} · ${b.pages.filter(p => p.status === 'REVIEWED').length} reviewed`;
     $('psi-rows').replaceChildren();
     for (const p of b.pages) {
@@ -73,7 +73,7 @@
     for (const kind of ['clean', 'returned', 'overlay', 'candidate']) $('psi-image-' + kind).src = url(page, kind);
     $('psi-notes').value = '';
     const record = state.batch.pages.find(p => p.page === page);
-    $('psi-registration-status').textContent = record.status === 'REGISTRATION_FAILED' ? 'Alignment failed. Retry Alignment before review.' : record.registration?.automatic_gate === 'REVIEW' ? 'Alignment completed. Please check the comparison while reviewing the mask.' : 'Alignment completed.';
+    $('psi-registration-status').textContent = ['REGISTRATION_FAILED','RESCUE_REQUIRED'].includes(record.status) ? 'Registration requires operator rescue.' : record.registration?.automatic_gate === 'REVIEW' ? 'Alignment completed. Please check the comparison while reviewing the mask.' : 'Alignment completed.';
     $('psi-retry').hidden = record.status !== 'REGISTRATION_FAILED';
       if (!$('psi-qa').hidden) { $('psi-qa').hidden=true; qa=null; dirty=false; }
     $('psi-review').scrollIntoView({behavior: 'smooth', block: 'start'});
@@ -183,7 +183,7 @@ $('psi-clean').addEventListener('change', e => $('psi-clean-count').textContent 
   $('psi-returned').addEventListener('change', e => $('psi-returned-count').textContent = `${e.target.files.length} returned file(s)`);
   $('psi-upload').addEventListener('submit', e => { e.preventDefault(); busy(e.submitter, async () => {
     const data = new FormData(e.target); const result = await api('/batches/process', {method: 'POST', body: data});
-    message(`Batch processed: ${result.pages.length} matched pages. Review each page.`); await listBatches(result.batch_id);
+    message(`Batch queued for background processing: ${result.batch_id}.`); await listBatches(result.batch_id);
   }); });
   $('psi-resume').addEventListener('click', e => busy(e.target, async () => {
     if (!state.batch) throw Error('Select a batch');

@@ -837,7 +837,7 @@ def rescue_source(batch_id: str, page: str, kind: str):
     if kind not in ('clean','returned'):raise HTTPException(404,'Unknown source')
     filename='clean_original.bin' if kind=='clean' else 'returned_original.bin'
     data=read_obj(page_path(batch_id,page,filename))
-    return Response(data,media_type='application/octet-stream',headers={'Cache-Control':'no-store'})
+    return Response(png(grayscale(data)),media_type='image/png',headers={'Cache-Control':'no-store'})
 
 @router.post('/batches/{batch_id}/pages/{page}/rescue/propose')
 def rescue_proposal(batch_id: str, page: str, request: RescueProposal):
@@ -885,6 +885,6 @@ def rescue_decision(batch_id:str,page:str,request:RescueDecision):
         decision={'proposal_id':request.proposal_id,'decision':request.decision,
                   'notes':request.notes[:2000],'decided_utc':utc(),
                   'scientific_acceptance':'NOT_VALIDATED',
-                  'publication_eligible':False}
+                  'publication_eligible':False, 'next_step':'Scientific validation required before mask review'}
         write_verified(page_path(batch_id,page,f'rescue/{request.proposal_id}/decision.json'),canonical(decision),if_none=True)
     return decision
