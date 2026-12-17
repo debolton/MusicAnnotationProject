@@ -14,6 +14,7 @@
 <link href="/static/control-centre/suite-nav.css" rel="stylesheet"/>
 <!-- Paired Scan Ingestion styling -->
 <link href="/static/paired-scan-ingestion/paired-scan-ingestion.css" rel="stylesheet"/>
+<link rel="stylesheet" href="/static/paired-scan-ingestion/mart-rescue.css">
 </head>
 <body data-release-name="Paired Scan Ingestion" data-suite-page="paired-ingestion">
 <!-- ======================================================
@@ -143,7 +144,7 @@
 </select>
 </label>
 <button id="psi-resume" type="button" class="psi-primary" hidden>Resume Processing</button>
-<button id="psi-pause" type="button">Pause</button><button id="psi-cancel" type="button">Cancel</button><button id="psi-refresh" type="button">
+<button id="psi-refresh" type="button">
                     Refresh
                 </button>
 
@@ -151,7 +152,7 @@
 <div aria-live="polite" class="psi-summary" id="psi-summary" role="status">
                 No batch selected.
             </div>
-<div id="psi-stats" class="psi-summary" aria-live="polite"></div><h3 class="psi-rescue-title">Registration rescue queue (no automatic retry)</h3><div class="psi-tablewrap"><table><thead><tr><th>Batch</th><th>Page</th><th>Reason</th><th>RANSAC inliers / matches</th><th>Clean SHA-256</th><th>Returned SHA-256</th><th>Config SHA-256</th><th>Failed UTC</th><th>Status</th></tr></thead><tbody id="psi-rescue-rows"></tbody></table></div><!-- Page registration table -->
+<!-- Page registration table -->
 <div class="psi-tablewrap">
 <table>
 <thead>
@@ -343,5 +344,8 @@
 </div>
 <div class="psi-qa-body"><div class="psi-qa-stage"><canvas aria-label="Tile mask editor" id="psi-qa-canvas"></canvas></div><aside class="psi-qa-side"><h3>Review controls</h3><p>Red: annotation mask. Use add or erase; pan with the Pan tool. Tile navigation preserves edits.</p><p id="psi-qa-details"></p><p>Ctrl+Z: undo. Ctrl+Y: redo. Changes are not authoritative until saved.</p></aside></div>
 </section>
+<section id="mart-rescue" class="psi-panel" style="padding:1rem;border:1px solid #cbd5e1;margin:1rem 0"><h2>Registration rescue (operator initiated)</h2><p>Choose a failed page, propose an alignment, inspect the overlay and record your decision. Acceptance does not bypass scientific validation or enable publication.</p><label>Failed page <select id="mart-rescue-page"></select></label><label>Method <select id="mart-rescue-method"><option value="euclidean">ECC Euclidean</option><option value="translation">ECC translation</option><option value="affine">ECC affine</option><option value="staff_euclidean">Staff ECC Euclidean</option><option value="staff_affine">Staff ECC affine</option><option value="manual">Manual</option></select></label><div class="mart-rescue-controls"><label>X pixels <input id="mart-dx" type="number" value="0" step="1"></label><label>Y pixels <input id="mart-dy" type="number" value="0" step="1"></label><label>Rotation degrees <input id="mart-rot" type="number" value="0" step="0.1"></label><label>Scale <input id="mart-scale" type="number" value="1" step="0.001"></label><label>Overlay opacity <input id="mart-alpha" type="range" min="0" max="100" value="50"></label></div><button type="button" id="mart-propose">Propose alignment</button><div class="mart-rescue-preview"><img id="mart-clean" alt="Clean source"><img id="mart-aligned" alt="Proposed alignment"></div><pre id="mart-rescue-diagnostics"></pre><label>Decision notes <input id="mart-notes" maxlength="2000"></label><button id="mart-accept" disabled>Record acceptance</button><button id="mart-reject" disabled>Reject proposal</button></section>
+<script src="/static/paired-scan-ingestion/mart-rescue.js" defer></script>
+
 </body>
 </html>

@@ -812,3 +812,79 @@ def finish_batch(batch_id: str):
 # Background ingestion execution is owned by a dedicated S3-fenced worker.
 from .paired_scan_worker import (request_processing, control_processing,
                                  rescue_entry, batch_statistics, IngestionWorker)
+
+
+# Rescue proposals are explicitly requested by operators; never invoked by the worker.
+from .paired_scan_rescue import propose as rescue_propose, METHODS as RESCUE_METHODS
+
+class RescueProposal(BaseModel):
+    method: str
+    dx: float = 0
+    dy: float = 0
+    rotation: float = 0
+    scale: float = 1
+
+class RescueDecision(BaseModel):
+    proposal_id: str
+    decision: str
+    notes: str = ''
+
+@router.get('/batches/{batch_id}/pages/{page}/rescue/source/{kind}')
+def rescue_source(batch_id: str, page: str, kind: str):
+    m,_=load_manifest(batch_id); r=page_record(m,page)
+    if r['status'] not in ('RESCUE_REQUIRED','REGISTRATION_FAILED'):
+        raise HTTPException(409,'Page is not awaiting rescue')
+    if kind not in ('clean','returned'):raise HTTPException(404,'Unknown source')
+    filename='clean_original.bin' if kind=='clean' else 'returned_original.bin'
+    data=read_obj(page_path(batch_id,page,filename))
+    return Response(data,media_type='application/octet-stream',headers={'Cache-Control':'no-store'})
+
+@router.post('/batches/{batch_id}/pages/{page}/rescue/propose')
+def rescue_proposal(batch_id: str, page: str, request: RescueProposal):
+    if request.method not in RESCUE_METHODS:raise HTTPException(422,'Unknown method')
+    m,_=load_manifest(batch_id); r=page_record(m,page)
+    if m['state']!='DRAFT' or r['status'] not in ('RESCUE_REQUIRED','REGISTRATION_FAILED'):
+        raise HTTPException(409,'Page is not eligible for rescue')
+    if m.get('processing_state') in ('RUNNING','QUEUED'):
+        raise HTTPException(409,'Wait until batch worker has finished or paused')
+    raw_clean=read_obj(page_path(batch_id,page,'clean_original.bin'))
+    raw_returned=read_obj(page_path(batch_id,page,'returned_original.bin'))
+    clean=grayscale(raw_clean); returned=grayscale(raw_returned)
+    try:
+        matrix,aligned,diagnostics=rescue_propose(clean,returned,**request.model_dump())
+    except (ValueError,cv2.error) as exc:raise HTTPException(422,str(exc)) from exc
+    proposal_id=uuid4().hex
+    base=f'rescue/{proposal_id}'
+    evidence={'proposal_id':proposal_id,'batch_id':batch_id,'page':page,'created_utc':utc(),
+              'source_sha256':{'clean':digest(raw_clean),'returned':digest(raw_returned)},
+              'method':request.method,'parameters':request.model_dump(),
+              'matrix':matrix.tolist(),'diagnostics':diagnostics,'aligned_sha256':digest(png(aligned)),
+              'decision':'PENDING','scientific_acceptance':'NOT_VALIDATED'}
+    write_verified(page_path(batch_id,page,base+'/proposal.json'),canonical(evidence),if_none=True)
+    write_verified(page_path(batch_id,page,base+'/preview.png'),png(aligned),if_none=True)
+    return {'proposal_id':proposal_id,**diagnostics,'matrix':matrix.tolist()}
+
+@router.get('/batches/{batch_id}/pages/{page}/rescue/{proposal_id}/preview')
+def rescue_preview(batch_id:str,page:str,proposal_id:str):
+    ident(proposal_id)
+    return Response(read_obj(page_path(batch_id,page,f'rescue/{proposal_id}/preview.png')),
+                    media_type='image/png',headers={'Cache-Control':'no-store'})
+
+@router.post('/batches/{batch_id}/pages/{page}/rescue/decision')
+def rescue_decision(batch_id:str,page:str,request:RescueDecision):
+    ident(request.proposal_id)
+    if request.decision not in ('ACCEPT','REJECT'):raise HTTPException(422,'Invalid decision')
+    with GUARD:
+        m,_=load_manifest(batch_id);r=page_record(m,page)
+        if m['state']!='DRAFT' or r['status'] not in ('RESCUE_REQUIRED','REGISTRATION_FAILED'):
+            raise HTTPException(409,'Rescue no longer eligible')
+        proposal=json.loads(read_obj(page_path(batch_id,page,f'rescue/{request.proposal_id}/proposal.json')))
+        if proposal['batch_id']!=batch_id or proposal['page']!=page:raise HTTPException(409,'Proposal mismatch')
+        # Record the human judgement immutably, but do not equate visual approval with
+        # independently validated scientific registration acceptance.
+        decision={'proposal_id':request.proposal_id,'decision':request.decision,
+                  'notes':request.notes[:2000],'decided_utc':utc(),
+                  'scientific_acceptance':'NOT_VALIDATED',
+                  'publication_eligible':False}
+        write_verified(page_path(batch_id,page,f'rescue/{request.proposal_id}/decision.json'),canonical(decision),if_none=True)
+    return decision
