@@ -57,4 +57,6 @@ def assess(s3,bucket,run_id,incumbent_adapter,truth_adapter=None):
  # Caller must invoke the ACTUAL frozen V8.2f provider, not V7.8 or a substitute.
  incumbent=incumbent_adapter(challenger)
  truth=truth_adapter(challenger) if truth_adapter else None
- return {'run_id':run_id,**paired(challenger,incumbent,truth)}
+ result={'run_id':run_id,**paired(challenger,incumbent,truth)}
+ from .pprint_promotion_bridge import attach_gateway
+ return attach_gateway(result,challenger)
