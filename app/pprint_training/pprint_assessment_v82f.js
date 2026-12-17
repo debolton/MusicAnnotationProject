@@ -1,31 +1,37 @@
+/* BandSync Step 6 compact results renderer. UI-only; no polling or backend changes.
+   Call BandSyncGatePanel.render(result, document.getElementById('v82f-gates'))
+   from the EXISTING successful async completion handler. */
+(function(global){
+'use strict';
+const labels={D1:'Integrity and replay',D2:'Outside-mask / non-PRINT equivalence',D3:'Catastrophic components',D4:'False/true ratio',D5:'False-preservation rate',D6:'Net safety utility',D7:'Meaningful benefit',D8:'Source-group stability',D9:'Hard-negative safety',D10:'Uncertainty and coverage',D11:'Non-learned baseline',D12:'Visual audit'};
+const safe=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num=x=>Number.isFinite(Number(x))?Number(x):null;
+const fmt=(x,d=2)=>num(x)===null?'Not measured':Number(x).toLocaleString('en-GB',{maximumFractionDigits:d});
+const metrics=[
+ ['D4','False / true ratio',r=>num(r.challenger?.false_annotation)!==null&&num(r.challenger?.true_print)!==null?num(r.challenger.false_annotation)/Math.max(1,num(r.challenger.true_print)):null,'≤ 0.10',v=>fmt(v,3),v=>v===null?'':`${fmt(v/.1,2)}× permitted`],
+ ['D5','False-preservation rate',r=>num(r.challenger?.false_annotation)!==null&&num(r.challenger_only)!==null&&num(r.challenger_only)>0?100*num(r.challenger.false_annotation)/num(r.challenger_only):null,'≤ 0.50%',v=>v===null?'Not measured':`${fmt(v,2)}%`,v=>v===null?'':`${fmt(v/.5,2)}× permitted`],
+ ['D6','Utility before component penalty',r=>num(r.challenger?.utility_without_component_penalty),'> 0',v=>fmt(v,0),v=>v===null?'':'Component audit outstanding'],
+ ['D7','Additional true PRINT',r=>num(r.challenger?.true_print),'≥ 500 pixels',v=>fmt(v,0),v=>v===null?'':`${fmt(Math.max(0,500-v),0)} pixels short`]
+];
+function render(result,target){
+ if(!target)throw Error('Missing gate panel target');
+ const pg=result?.promotion_gateway||{}, dev=pg.development||{}, raw=dev.gates||{};
+ const gates=Array.isArray(raw)?raw:Object.entries(raw).map(([id,g])=>({id,...g}));
+ const byId=new Map(gates.map(g=>[g.id||g.gate_id||g.code,g]));
+ const status=g=>String(g?.status||'PENDING').toUpperCase();
+ const failed=gates.filter(g=>status(g)==='FAIL'),pending=gates.filter(g=>status(g)==='PENDING'),passed=gates.filter(g=>status(g)==='PASS');
+ const verdict=dev.status||dev.verdict||pg.status||'NOT EVALUATED';
+ const rows=metrics.map(([id,label,get,limit,format,gap])=>{const v=get(result);const s=status(byId.get(id));return `<tr><td><b>${id}</b> ${safe(label)}</td><td>${safe(format(v))}</td><td>${safe(limit)}</td><td><strong class="bs-${s.toLowerCase()}">${safe(s)}</strong><small>${safe(gap(v))}</small></td></tr>`}).join('');
+ const detail=(g)=>{const id=g.id||g.gate_id||g.code||'?';const f=g.failed_checks||[],m=g.missing_checks||[];return `<li><b>${safe(id)} ${safe(g.title||g.name||labels[id]||'')}</b><span>${safe([...f,...m].join('; ')||g.reason||'No detailed evidence supplied').replace(/\bge\b/g,'≥').replace(/\ble\b/g,'≤')}</span></li>`};
+ target.innerHTML=`<style>.bs-gate{font:inherit;color:#14243c}.bs-gate .bs-banner{border-left:4px solid #b42318;background:#fff5f3;padding:12px 16px;border-radius:6px}.bs-gate h3{margin:0 0 6px}.bs-gate p{margin:6px 0}.bs-gate table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}.bs-gate th{text-align:left;background:#f0f4f8}.bs-gate th,.bs-gate td{padding:9px;border-bottom:1px solid #dbe3ed}.bs-gate td small{display:block;color:#596779}.bs-gate .bs-fail{color:#b42318}.bs-gate .bs-pending{color:#925900}.bs-gate .bs-pass{color:#087443}.bs-gate details{border:1px solid #d3dce8;border-radius:7px;margin:8px 0;padding:10px 14px}.bs-gate summary{cursor:pointer;font-weight:700}.bs-gate li{padding:5px 0}.bs-gate li span{display:block;color:#526075}.bs-gate .bs-note{font-size:13px;color:#596779}</style><section class="bs-gate"><div class="bs-banner"><h3>Challenger not eligible for promotion</h3><p><strong>${safe(String(verdict).replaceAll('_',' '))}</strong> · ${failed.length} failed · ${pending.length} awaiting evidence · ${passed.length} passed</p><p class="bs-note">Numerical findings are diagnostic until cohort provenance is authenticated. Frozen V8.2f remains unchanged.</p></div><h3 style="margin-top:14px">Measured against permitted limits</h3><table><thead><tr><th>Gate / metric</th><th>Achieved</th><th>Permitted</th><th>Result / size of miss</th></tr></thead><tbody>${rows}</tbody></table><p class="bs-note">D4 also requires a page-bootstrap upper bound ≤ 0.20; D5 a 95% upper bound ≤ 1.00%; D6 a page-bootstrap lower bound > 0. These are not inferred from point estimates.</p><details><summary>Failed gates (${failed.length})</summary><ul>${failed.map(detail).join('')}</ul></details><details><summary>Outstanding evidence (${pending.length})</summary><ul>${pending.map(detail).join('')}</ul></details><details><summary>Passed gates (${passed.length})</summary><ul>${passed.map(detail).join('')}</ul></details><details><summary>Independent validation: ${safe(pg.independent?.status||pg.independent?.verdict||'NOT EVALUATED')}</summary><p>No independent gate is presumed passed without a locked independent cohort.</p></details></section>`;
+}
+global.BandSyncGatePanel={render};
+})(window);
+
 (()=>{const root=document.getElementById('pprint-assessment-v82f');if(!root)return;const get=id=>root.querySelector('#'+id);const btn=get('v82f-assess'),status=get('v82f-status'),panel=get('v82f-progress'),phase=get('v82f-phase'),activity=get('v82f-activity'),elapsed=get('v82f-elapsed'),bar=get('v82f-progress-bar'),download=get('v82f-download');let busy=false,decision=null;panel.querySelector('p')?.remove();bar.style.animation='none';bar.style.width='0%';function showResult(data,id){
  decision=data;download.disabled=false;
  get('v82f-report').textContent=JSON.stringify(data,null,2);
- const target=get('v82f-gates');target.replaceChildren();
- const pg=data.promotion_gateway||{},dev=pg.development||{},gates=dev.gates||[];
- const add=(tag,text,parent=target)=>{const n=document.createElement(tag);n.textContent=text;parent.append(n);return n};
- const block=(title,colour)=>{const n=document.createElement('section');n.style.cssText='border:1px solid #d6dfeb;border-left:5px solid '+colour+';padding:14px;margin:12px 0;border-radius:6px;background:#fff';const h=document.createElement('h3');h.textContent=title;h.style.margin='0 0 8px';n.append(h);target.append(n);return n};
- const verdict=dev.status||'INSUFFICIENT_EVIDENCE';
+ window.BandSyncGatePanel.render(data,get('v82f-gates'));
  status.textContent='Assessment complete. Promotion not authorised.';
- const head=block('Promotion decision: '+verdict.replaceAll('_',' '),'#b42318');
- add('p','This paired cohort has not been authenticated as development or independent validation evidence. Numerical failures are diagnostic; no automatic promotion.',head);
- const m=dev.metrics||{};
- const fmt=v=>v===null||v===undefined?'Not measured':String(v);
- const pct=v=>typeof v==='number'?(100*v).toFixed(2)+'%':'Not measured';
- const summary=block('Measured comparison','#1768a4');
- add('p',`True PRINT: ${fmt(m.true_print)} | False annotation: ${fmt(m.false_annotation)} | Challenger-only: ${fmt(data.challenger_only)} | Truth uncertain: ${fmt(data.challenger?.truth_uncertain)}`,summary);
- add('p',`False/true ratio: ${fmt(m.false_true_ratio)} (limit 0.10) | False preservation: ${pct(m.false_preservation_rate)} (limit 0.50%) | Utility before component penalty: ${fmt(data.challenger?.utility_without_component_penalty)}`,summary);
- for(const [state,label,colour] of [['FAIL','Failed gates','#b42318'],['PENDING','Evidence still required','#a66b00'],['PASS','Passed gates','#16803c']]){
- const list=gates.filter(g=>g.status===state);if(!list.length)continue;
- const section=block(`${label} (${list.length})`,colour);
- for(const g of list){const row=document.createElement('div');row.style.cssText='padding:9px 0;border-top:1px solid #e5eaf1';
- add('strong',`${g.id} · ${g.name}`,row);
- const keys=state==='FAIL'?g.failed_checks:state==='PENDING'?g.missing_checks:Object.keys(g.checks||{});
- add('div',state==='FAIL'?'Failed checks: '+keys.join(', ').replaceAll('_',' '):state==='PENDING'?'Missing evidence: '+keys.join(', ').replaceAll('_',' '):'All reported checks satisfied',row);
- section.append(row);
- }}
- const ind=block('Independent validation: NOT EVALUATED','#64748b');
- add('p','No locked independent-validation evidence has been supplied. I1–I12 are not a second assessment of this same cohort.',ind);
- if(pg.limitations?.length){const d=document.createElement('details');const t=document.createElement('summary');t.textContent='Outstanding evidence and limitations';d.append(t);const ul=document.createElement('ul');for(const x of pg.limitations)add('li',x,ul);d.append(ul);target.append(d)}
-}
-download.addEventListener('click',()=>{if(!decision)return;const u=URL.createObjectURL(new Blob([JSON.stringify(decision,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download='pprint_promotion_decision_'+decision.run_id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)});btn.addEventListener('click',async()=>{if(busy)return;const id=get('v82f-run').value.trim();if(!/^[a-f0-9]{64}$/.test(id)){status.textContent='Invalid run ID';return}busy=true;btn.disabled=true;download.disabled=true;decision=null;panel.hidden=false;get('v82f-report').textContent='';get('v82f-gates').replaceChildren();const started=Date.now();try{const start=await fetch('/pprint-assessment/jobs/'+id,{method:'POST',cache:'no-store'});if(!start.ok)throw Error('Start HTTP '+start.status+': '+(await start.text()).slice(0,300));const job=await start.json();while(true){const response=await fetch('/pprint-assessment/jobs/status/'+job.job_id,{cache:'no-store'});if(!response.ok)throw Error('Status HTTP '+response.status);const j=await response.json();phase.textContent=j.stage;status.textContent=j.state;elapsed.textContent='Elapsed: '+Math.floor((Date.now()-started)/1000)+'s';const total=j.total_pages,done=j.completed_pages;activity.textContent=total!==null&&total!==undefined?'Pages scored: '+done+' / '+total+(j.current_page?' | Last completed: '+j.current_page:''):'Backend stage: '+j.stage;bar.style.width=total>0?Math.min(100,100*done/total)+'%':'0%';if(j.state==='SUCCEEDED'){showResult(j.result,id);break}if(j.state==='FAILED')throw Error(j.error||'Assessment failed');await new Promise(resolve=>setTimeout(resolve,1200))}}catch(e){status.textContent='Assessment failed: '+e.message}finally{busy=false;btn.disabled=false;panel.hidden=true}})})();
+ }
+ download.addEventListener('click',()=>{if(!decision)return;const u=URL.createObjectURL(new Blob([JSON.stringify(decision,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download='pprint_promotion_decision_'+decision.run_id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)});btn.addEventListener('click',async()=>{if(busy)return;const id=get('v82f-run').value.trim();if(!/^[a-f0-9]{64}$/.test(id)){status.textContent='Invalid run ID';return}busy=true;btn.disabled=true;download.disabled=true;decision=null;panel.hidden=false;get('v82f-report').textContent='';get('v82f-gates').replaceChildren();const started=Date.now();try{const start=await fetch('/pprint-assessment/jobs/'+id,{method:'POST',cache:'no-store'});if(!start.ok)throw Error('Start HTTP '+start.status+': '+(await start.text()).slice(0,300));const job=await start.json();while(true){const response=await fetch('/pprint-assessment/jobs/status/'+job.job_id,{cache:'no-store'});if(!response.ok)throw Error('Status HTTP '+response.status);const j=await response.json();phase.textContent=j.stage;status.textContent=j.state;elapsed.textContent='Elapsed: '+Math.floor((Date.now()-started)/1000)+'s';const total=j.total_pages,done=j.completed_pages;activity.textContent=total!==null&&total!==undefined?'Pages scored: '+done+' / '+total+(j.current_page?' | Last completed: '+j.current_page:''):'Backend stage: '+j.stage;bar.style.width=total>0?Math.min(100,100*done/total)+'%':'0%';if(j.state==='SUCCEEDED'){showResult(j.result,id);break}if(j.state==='FAILED')throw Error(j.error||'Assessment failed');await new Promise(resolve=>setTimeout(resolve,1200))}}catch(e){status.textContent='Assessment failed: '+e.message}finally{busy=false;btn.disabled=false;panel.hidden=true}})})();
