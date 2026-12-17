@@ -568,6 +568,18 @@ app.include_router(
     )
 )
 
+# Step 9A - Temporary incumbent diagnostic
+
+from .pprint_training.pprint_incumbent_diagnostic_routes import (
+    make_diagnostic_router,
+)
+
+app.include_router(
+    make_diagnostic_router(
+        ensure_assessment_configured
+    )
+)
+
 
 # ---------------------------------------------------------------------------
 # Routers
