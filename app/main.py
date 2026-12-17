@@ -31,6 +31,7 @@ from app.yolo_library.router import router as yolo_library_router
 from app.model_evaluation.router import router as model_evaluation_router
 from app.dataset_ingestion.router import router as dataset_ingestion_router
 from app.dataset_ingestion.paired_scan_ingestion import router as paired_scan_router
+from app.dataset_ingestion.paired_scan_worker import IngestionWorker
 
 from . import yolo
 from .a1_operator import A1Operator
@@ -251,6 +252,7 @@ heavy_worker = HeavyWorker(
     run_correction=correction_job,
 )
 
+ingestion_worker = IngestionWorker()
 service_executor = ServiceExecutor(
     max_workers=2,
     max_pending_tasks=8,
@@ -284,6 +286,7 @@ async def lifespan(
 
     try:
         heavy_worker.start()
+        ingestion_worker.start()
         service_executor.start()
 
         #
@@ -334,6 +337,7 @@ async def lifespan(
         # Then stop the durable heavy-processing lane.
         #
         try:
+            ingestion_worker.stop()
             heavy_worker.stop()
 
         except Exception:
@@ -453,73 +457,27 @@ mount_pprint_training(app)
 
 from threading import Lock
 
-from .final_evidence_upload import (
-    get_s3_client,
-    HF_EVIDENCE_BUCKET,
-)
-
-from .pprint_training.pprint_assessment_image_index import (
-    make_verified_image_index,
-)
-
-from .pprint_training.pprint_resolve_release import (
-    make_resolve_release,
-)
-
-from .pprint_training.pprint_assessment_loaders import (
-    make_loaders,
-)
-
-from .pprint_training.pprint_assessment_adaptors import (
-    configure_adaptors,
-    incumbent_adapter,
-    truth_adapter,
-)
-
-from .pprint_training.pprint_v82f_routes import (
-    make_router,
-)
-
+from .final_evidence_upload import (get_s3_client,HF_EVIDENCE_BUCKET,)
+from .pprint_training.pprint_assessment_image_index import (make_verified_image_index,)
+from .pprint_training.pprint_resolve_release import (make_resolve_release,)
+from .pprint_training.pprint_assessment_loaders import (make_loaders,)
+from .pprint_training.pprint_assessment_adaptors import (configure_adaptors,incumbent_adapter,truth_adapter,)
+from .pprint_training.pprint_v82f_routes import (make_router,)
 
 # 1. Resolve original paired-scan evidence
-
-verified_image_index = make_verified_image_index(
-    get_s3_client,
-    HF_EVIDENCE_BUCKET,
-)
-
+verified_image_index = make_verified_image_index(get_s3_client,HF_EVIDENCE_BUCKET,)
 
 # 2. Resolve committed P_PRINT dataset releases
-
-resolve_release = make_resolve_release(
-    get_s3_client,
-    HF_EVIDENCE_BUCKET,
-    image_index=verified_image_index,
-)
-
+resolve_release = make_resolve_release(get_s3_client,HF_EVIDENCE_BUCKET,image_index=verified_image_index,)
 
 # 3. Create verified S3 page and truth loaders
-
-page_loader, truth_loader = make_loaders(
-    get_s3_client,
-    HF_EVIDENCE_BUCKET,
-    resolve_release,
-)
-
+page_loader, truth_loader = make_loaders(get_s3_client,HF_EVIDENCE_BUCKET,resolve_release,)
 
 # 4. Frozen model locations
-
-P_PRINT_BUNDLE_DIR = (
-    ROOT / "frozen" / "p_print_provider_v8_2f"
-)
-
-REMOVE_BUNDLE_DIR = (
-    ROOT / "frozen" / "notebook52f_remove_bundle"
-)
-
+P_PRINT_BUNDLE_DIR = (ROOT / "frozen" / "p_print_provider_v8_2f")
+REMOVE_BUNDLE_DIR = (ROOT / "frozen" / "notebook52f_remove_bundle")
 
 # 5. Lazy frozen-provider initialisation
-
 _assessment_lock = Lock()
 _assessment_configured = False
 

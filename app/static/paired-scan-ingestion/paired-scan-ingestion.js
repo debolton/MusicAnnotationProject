@@ -27,14 +27,21 @@
     state.batch = await api(`/batches/${$('psi-batches').value}`);
     const b = state.batch;
     const resumeButton = $('psi-resume');
-    if (resumeButton) resumeButton.hidden = !(b.state === 'DRAFT' && b.pages.some(p => ['UPLOADED','REGISTRATION_FAILED'].includes(p.status)));
-    $('psi-summary').textContent = `${b.name} · ${b.source_group} · ${b.pages.length} page(s) · ${b.state} · ${b.pages.filter(p => p.status === 'REVIEWED').length} reviewed`;
+    if (resumeButton) resumeButton.hidden = !['PAUSED','CANCELLED','DRAFT','FAILED_WORKER'].includes(b.processing_state || 'DRAFT');
+    $('psi-summary').textContent = `${b.name} · ${b.source_group} · ${b.processing_state || b.state} · ${b.pages.length} pages`;
+      const stats = b.statistics || {}; $('psi-stats').textContent = ['total','registered','awaiting_review','rescue_required','failed_other','completed','remaining'].map(k => `${k.replaceAll('_',' ')}: ${stats[k] ?? 0}`).join(' · ');
+      const rescue = $('psi-rescue-rows'); rescue.replaceChildren();
+      for (const p of b.pages.filter(p => ['RESCUE_REQUIRED','REGISTRATION_FAILED'].includes(p.status))) {
+        const row = document.createElement('tr');
+        for (const value of [b.batch_id,p.page,p.failure?.reason || p.registration?.error || '',`${p.failure?.inliers ?? 'n/a'} / ${p.failure?.matches ?? 'n/a'}`,p.files?.clean?.sha256 || '',p.files?.returned?.sha256 || '',p.failure?.registration_config_sha256 || '',p.failure?.timestamp || '',p.status]) { const td=document.createElement('td'); td.textContent=value; row.append(td); } rescue.append(row);
+      }
+      $('psi-pause').disabled = b.processing_state !== 'RUNNING'; $('psi-cancel').disabled = !['RUNNING','PAUSED','QUEUED'].includes(b.processing_state);
     $('psi-rows').replaceChildren();
     for (const p of b.pages) {
       const row = document.createElement('tr');
       const cell = (value) => { const td = document.createElement('td'); td.textContent = value; row.append(td); return td; };
       cell(p.page);
-      const reg = document.createElement('td'); reg.append(badge(p.status === 'REGISTRATION_FAILED' ? 'FAILED' : p.registration ? 'Processed' : 'Pending', p.status === 'REGISTRATION_FAILED' ? 'fail' : p.registration?.automatic_gate === 'REVIEW' ? 'warn' : 'ok'));
+      const reg = document.createElement('td'); reg.append(badge(['REGISTRATION_FAILED','RESCUE_REQUIRED'].includes(p.status) ? 'FAILED' : p.registration ? 'Processed' : 'Pending', ['REGISTRATION_FAILED','RESCUE_REQUIRED'].includes(p.status) ? 'fail' : p.registration?.automatic_gate === 'REVIEW' ? 'warn' : 'ok'));
       if (p.registration?.inlier_percentage != null) reg.append(` · ${p.registration.inlier_percentage}% inliers`);
       row.append(reg);
       const status = document.createElement('td'); status.append(badge(p.status, p.status === 'REVIEWED' ? 'ok' : p.status.includes('FAILED') ? 'fail' : 'warn')); row.append(status);
@@ -168,16 +175,15 @@ $('psi-clean').addEventListener('change', e => $('psi-clean-count').textContent 
   $('psi-returned').addEventListener('change', e => $('psi-returned-count').textContent = `${e.target.files.length} returned file(s)`);
   $('psi-upload').addEventListener('submit', e => { e.preventDefault(); busy(e.submitter, async () => {
     const data = new FormData(e.target); const result = await api('/batches/process', {method: 'POST', body: data});
-    message(`Batch processed: ${result.pages.length} matched pages. Review each page.`); await listBatches(result.batch_id);
+    message(`Batch queued: ${result.batch_id}. Processing continues in the background.`); await listBatches(result.batch_id);
   }); });
   $('psi-resume').addEventListener('click', e => busy(e.target, async () => {
     if (!state.batch) throw Error('Select a batch');
     const result = await api(`/batches/${state.batch.batch_id}/resume`, {method: 'POST'});
-    const counts = {};
-    for (const r of result.results) counts[r.action] = (counts[r.action] || 0) + 1;
-    await loadBatch();
-    message('Resume: ' + Object.entries(counts).map(([k,v]) => `${v} ${k.replaceAll('_',' ')}`).join(', '), Boolean(counts.blocked || counts.failed));
+      await loadBatch(); message(`Processing ${result.processing_state}`);
   }));
+  for (const [id,action] of [['psi-pause','pause'],['psi-cancel','cancel']]) $(id).addEventListener('click', e => busy(e.target, async () => { if (!state.batch) return; await api(`/batches/${state.batch.batch_id}/${action}`,{method:'POST'}); await loadBatch(); }));
+  setInterval(() => { if (state.batch && !document.hidden && !dirty) loadBatch().catch(e => message(e.message,true)); }, 3000);
   $('psi-refresh').addEventListener('click', e => busy(e.target, () => listBatches()));
   $('psi-batches').addEventListener('change', () => loadBatch().catch(e => message(e.message, true)));
   $('psi-approve').addEventListener('click', e => busy(e.target, () => review(true)));

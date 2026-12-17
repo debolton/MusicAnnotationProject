@@ -143,7 +143,7 @@
 </select>
 </label>
 <button id="psi-resume" type="button" class="psi-primary" hidden>Resume Processing</button>
-<button id="psi-refresh" type="button">
+<button id="psi-pause" type="button">Pause</button><button id="psi-cancel" type="button">Cancel</button><button id="psi-refresh" type="button">
                     Refresh
                 </button>
 
@@ -151,7 +151,7 @@
 <div aria-live="polite" class="psi-summary" id="psi-summary" role="status">
                 No batch selected.
             </div>
-<!-- Page registration table -->
+<div id="psi-stats" class="psi-summary" aria-live="polite"></div><h3 class="psi-rescue-title">Registration rescue queue (no automatic retry)</h3><div class="psi-tablewrap"><table><thead><tr><th>Batch</th><th>Page</th><th>Reason</th><th>RANSAC inliers / matches</th><th>Clean SHA-256</th><th>Returned SHA-256</th><th>Config SHA-256</th><th>Failed UTC</th><th>Status</th></tr></thead><tbody id="psi-rescue-rows"></tbody></table></div><!-- Page registration table -->
 <div class="psi-tablewrap">
 <table>
 <thead>

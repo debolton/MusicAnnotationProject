@@ -400,8 +400,8 @@ def list_batches():
 def get_batch(batch_id: str):
     m, _ = load_manifest(batch_id)
     return {k: m[k] for k in ('batch_id', 'name', 'source_group', 'edition', 'state', 'lock_id')} | {
-        'pages': [{'page': p, **{k: r[k] for k in ('status', 'registration', 'review', 'pair_id')},
-                   'candidate_version': r.get('candidate_version'),
+        'processing_state': m.get('processing_state','DRAFT'), 'statistics': batch_statistics(m), 'pages': [{'page': p, **{k: r[k] for k in ('status', 'registration', 'review', 'pair_id')},
+                   'candidate_version': r.get('candidate_version'), 'failure': r.get('failure'), 'files': r.get('files'),
                      'registration_review': r.get('registration_review'), 'mask_revision': r.get('mask_revision')}
                   for p, r in sorted(m['pages'].items())]}
 
@@ -508,83 +508,30 @@ def _resume_candidate(batch_id, page, clean, aligned, record):
 
 
 def _resume_batch(batch_id):
-    with GUARD:
-        m, etag = load_manifest(batch_id)
-        if m['state'] != 'DRAFT':
-            raise HTTPException(409, 'Only draft batches may resume')
-        results = []
-        for page, r in sorted(m['pages'].items()):
-            if r['status'] not in ('UPLOADED', 'REGISTRATION_FAILED'):
-                results.append({'page': page, 'action': 'preserved', 'status': r['status']})
-                continue
-            try:
-                originals = {}
-                for role in ('clean', 'returned'):
-                    data = read_obj(page_path(batch_id, page, f'{role}_original.bin'))
-                    expected_hash = r.get('files', {}).get(role, {}).get('sha256')
-                    if not expected_hash or digest(data) != expected_hash:
-                        raise HTTPException(409, f'{page}: {role} source SHA-256 mismatch')
-                    originals[role] = data
-                clean, returned = grayscale(originals['clean']), grayscale(originals['returned'])
-                recovered = _recover_registration(batch_id, page, clean, returned)
-                if recovered is None:
-                    aligned, H, diagnostics = aligned_pair(clean, returned)
-                    objects = {'clean.png': png(clean), 'returned_aligned.png': png(aligned),
-                               'homography.json': canonical(H.tolist())}
-                    for name, data in objects.items():
-                        _immutable_page_object(batch_id, page, name, data)
-                    action = 'registered'
-                else:
-                    aligned, objects, diagnostics = recovered
-                    action = 'recovered'
-                version = _resume_candidate(batch_id, page, clean, aligned, r)
-                r['registration'] = diagnostics
-                r['registration_review'] = {
-                    'accepted': True, 'automatic': True,
-                    'notes': ('Recovered registration verified by exact replay; inspect alignment and mask'
-                              if recovered else 'Registration completed; human review of annotation mask required'),
-                    'reviewed_utc': utc(),
-                    'aligned_sha256': digest(objects['returned_aligned.png']),
-                    'homography_sha256': digest(objects['homography.json'])}
-                r['review'] = None
-                r['status'] = 'REGISTRATION_REVIEW'
-                r['resume_audit'] = {'utc': utc(), 'action': action,
-                                     'candidate_version': version,
-                                     'clean_original_sha256': digest(originals['clean']),
-                                     'returned_original_sha256': digest(originals['returned']),
-                                     'aligned_sha256': digest(objects['returned_aligned.png']),
-                                     'homography_sha256': digest(objects['homography.json'])}
-                results.append({'page': page, 'action': action, 'status': r['status'],
-                                'candidate_version': version})
-            except HTTPException as exc:
-                if exc.status_code >= 500:
-                    raise
-                # Keep original manifest status for evidence conflicts, allowing diagnosis.
-                if exc.status_code == 409:
-                    results.append({'page': page, 'action': 'blocked', 'status': r['status'],
-                                    'reason': str(exc.detail)})
-                else:
-                    r['status'] = 'REGISTRATION_FAILED'
-                    r['registration'] = {'automatic_gate': 'FAIL', 'error': str(exc.detail)}
-                    results.append({'page': page, 'action': 'failed', 'reason': str(exc.detail)})
-            except (ValueError, cv2.error) as exc:
-                r['status'] = 'REGISTRATION_FAILED'
-                r['registration'] = {'automatic_gate': 'FAIL', 'error': str(exc)}
-                results.append({'page': page, 'action': 'failed', 'reason': str(exc)})
-            save_manifest(batch_id, m, etag)
-            m, etag = load_manifest(batch_id)
-        return {'batch_id': batch_id, 'results': results, 'batch': get_batch(batch_id)}
-
+    """Compatibility endpoint: enqueue work; never align in the HTTP request."""
+    return request_processing(batch_id)
 
 @router.post('/batches/{batch_id}/resume')
 def resume_batch(batch_id: str):
-    return _resume_batch(batch_id)
-
+    return request_processing(batch_id)
 
 @router.post('/batches/{batch_id}/align')
 def align_batch(batch_id: str):
-    return _resume_batch(batch_id)['batch']
+    return request_processing(batch_id)
 
+@router.post('/batches/{batch_id}/pause')
+def pause_batch(batch_id: str):
+    return control_processing(batch_id, 'PAUSED')
+
+@router.post('/batches/{batch_id}/cancel')
+def cancel_batch(batch_id: str):
+    return control_processing(batch_id, 'CANCELLED')
+
+@router.get('/batches/{batch_id}/rescue')
+def rescue_queue(batch_id: str):
+    m, _ = load_manifest(batch_id)
+    return {'batch_id': batch_id, 'pages': [rescue_entry(batch_id, page, r)
+        for page, r in sorted(m['pages'].items()) if r['status'] in ('RESCUE_REQUIRED', 'REGISTRATION_FAILED')]}
 
 @router.post('/batches/{batch_id}/candidate/rebuild')
 def rebuild_candidates(batch_id: str):
@@ -841,16 +788,11 @@ async def import_and_process(name: Annotated[str, Form()], source_group: Annotat
                              returned: Annotated[list[UploadFile], File()],
                              edition: Annotated[str, Form()] = ''):
     created = await create_batch(name, source_group, clean, returned, edition)
-    return align_batch(created['batch_id'])
+    return request_processing(created['batch_id'])
 
 @router.post('/batches/{batch_id}/pages/{page}/retry-alignment')
 def retry_alignment(batch_id: str, page: str):
-    with GUARD:
-        m, etag = load_manifest(batch_id)
-        r = page_record(m, page)
-        if m['state'] != 'DRAFT' or r['status'] != 'REGISTRATION_FAILED':
-            raise HTTPException(409, 'Retry is available only for failed registration in a draft batch')
-    return align_batch(batch_id)
+    raise HTTPException(409, 'Automatic retry is disabled. Registration rescue requires a separate audited human workflow.')
 
 @router.post('/batches/{batch_id}/finish')
 def finish_batch(batch_id: str):
@@ -866,3 +808,7 @@ def finish_batch(batch_id: str):
         else:
             raise HTTPException(409, 'Invalid batch state')
         return publish_batch(batch_id, Publish(lock_id=lock_id))
+
+# Background ingestion execution is owned by a dedicated S3-fenced worker.
+from .paired_scan_worker import (request_processing, control_processing,
+                                 rescue_entry, batch_statistics, IngestionWorker)

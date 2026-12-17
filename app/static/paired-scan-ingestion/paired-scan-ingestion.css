@@ -1202,3 +1202,5 @@
 .psi-qa #psi-qa-prev,.psi-qa #psi-qa-next,.psi-qa #psi-qa-tile,.psi-qa #psi-qa-position,.psi-qa #psi-qa-zoom{display:none!important}
 
 .psi-qa .psi-qa-whole-stage{align-items:initial!important;justify-content:initial!important}.psi-qa .psi-qa-whole-stage canvas{flex:none!important;object-fit:fill!important}
+
+.psi-shell .psi-rescue-title{padding:0 24px;color:var(--psi-navy)}.psi-shell #psi-rescue-rows td{max-width:280px;overflow-wrap:anywhere;font-size:.75rem}.psi-shell #psi-stats{font-weight:700}
