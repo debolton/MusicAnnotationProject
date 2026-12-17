@@ -20,10 +20,12 @@ def attach_gateway(result, challenger):
     if isinstance(audit,list) and audit:
         e['outside_mask_drift']=sum(p['outside_mask_drift']+p['baseline_outside_mask_drift'] for p in audit)
         e['nonprint_drift']=sum(p['nonprint_drift']+p['changed_not_observed'] for p in audit)
-        e['replay_exact']=all(p['frozen_operator_replay_exact'] for p in audit)
+        # Frozen-incumbent replay is NOT challenger replay; D1 stays pending.
+      # e['replay_exact'] deliberately not populated.
         e['finite_inputs']=bool(challenger.p_print.notna().all())
         e['schema_valid']=bool(challenger.decision.isin(['PRINT_CANDIDATE','ANNOTATION','UNCERTAIN']).all())
         # no_leakage requires authenticated fold-to-training-roster comparison.
+      # D1 challenger replay requires a separately verified challenger rerun.
     dev=evaluate(e,'development')
     indep=evaluate({},'independent')
     result['promotion_gateway']={'specification':'observed-print-v1.1',
