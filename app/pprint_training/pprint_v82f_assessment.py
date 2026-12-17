@@ -70,4 +70,14 @@ def assess(s3,bucket,run_id,incumbent_adapter,truth_adapter=None,progress=None):
   result['whole_page_audit']=audit_pages(challenger,progress)
  if progress:progress('PROMOTION_GATES',0,None,None)
  from .pprint_promotion_bridge import attach_gateway
- return attach_gateway(result,challenger)
+ result=attach_gateway(result,challenger)
+ from .pprint_gate_evidence_v2 import enrich_assessment, enrich_confidence_bounds
+ counts=[]
+ for (ds,page),g in challenger.groupby(['dataset_id','page'],sort=True):
+  counts.append({'dataset_id':str(ds),'page':str(page),'eligible':int(len(g)),
+    'PRINT':int(g.decision.eq('PRINT_CANDIDATE').sum()),
+    'ANNOTATION':int(g.decision.eq('ANNOTATION').sum()),
+    'UNCERTAIN':int(g.decision.eq('UNCERTAIN').sum())})
+ result=enrich_assessment(result,decision_counts=counts)
+ result=enrich_confidence_bounds(result)
+ return result

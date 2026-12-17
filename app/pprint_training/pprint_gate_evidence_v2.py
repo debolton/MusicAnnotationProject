@@ -164,6 +164,11 @@ def enrich_assessment(result, *, decision_counts=None, provenance=None):
                           provenance is not None and provenance.get('uncertainty_review_approved') is True})
 
     d1, provenance_report = _provenance(provenance, keys)
+    # Retain independently verified schema/finite checks from the bridge.
+    if not provenance:
+        prior=next(g for g in gates if g['id']=='D1')['checks']
+        for k in ('schema_valid','finite_inputs'):
+            if type(prior.get(k)) is bool:d1[k]=prior[k]
     _set(gates,'D1',d1)
     audit = out.setdefault('development_audit',{})
     audit.update({'D1_provenance':provenance_report,
@@ -204,4 +209,58 @@ def enrich_assessment(result, *, decision_counts=None, provenance=None):
         limitations = [x for x in limitations if x != 'No whole-page equivalence audit']
     gateway['limitations'] = limitations
     out['status'] = 'PAIRED_TRUTH_SCORED_GATE_AUDIT_UPDATED'
+    return out
+
+
+def enrich_confidence_bounds(result, *, seed=42, resamples=10000):
+    """Read-only registered whole-page bootstrap; no model inference.
+
+    The D5 bootstrap uses true+false *scored* PRINT selections per the V8.2
+    development notebook. The existing registered Wilson gate remains unchanged.
+    """
+    import numpy as np
+    out=copy.deepcopy(result)
+    rows=out['page_results']
+    if not rows or len({(str(r['dataset_id']),str(r['page'])) for r in rows})!=len(rows):
+        raise ValueError('Missing or duplicate page results')
+    if resamples!=10000:raise ValueError('Registered resample count is 10000')
+    t=np.array([r['challenger_only_true'] for r in rows],dtype=np.int64)
+    f=np.array([r['challenger_only_false'] for r in rows],dtype=np.int64)
+    if (t<0).any() or (f<0).any():raise ValueError('Negative page count')
+    if int(t.sum())!=out['challenger_only_truth']['true_print'] or int(f.sum())!=out['challenger_only_truth']['false_annotation']:
+        raise ValueError('Pooled/page count mismatch')
+    metrics=out['promotion_gateway']['development']['metrics']
+    cat=metrics.get('catastrophic_components')
+    if cat!=0:
+        raise ValueError('Cannot bootstrap component utility without verified page component counts')
+    rng=np.random.default_rng(seed); ratios=[]; utilities=[]; rates=[]; n=len(rows)
+    for _ in range(resamples):
+        idx=rng.choice(n,size=n,replace=True)
+        bt=int(t[idx].sum());bf=int(f[idx].sum())
+        ratios.append(bf/max(bt,1)); utilities.append(bt-5*bf)
+        rates.append(bf/max(bt+bf,1))
+    upper=float(np.quantile(ratios,.975)); lower=float(np.quantile(utilities,.025)); rate_upper=float(np.quantile(rates,.975))
+    metrics.update({'bootstrap_false_true_95_upper':upper,'bootstrap_utility_95_lower':lower,
+                    'bootstrap_false_preservation_95_upper':rate_upper,'bootstrap_resamples':resamples,'bootstrap_seed':seed})
+    gates=out['promotion_gateway']['development']['gates']
+    _set(gates,'D4',{'bootstrap_upper_le_0_20':upper<=.20})
+    _set(gates,'D6',{'bootstrap_lower_positive':lower>0})
+    dev=out['promotion_gateway']['development']
+    dev['failed_gates']=[g['id'] for g in gates if g['status']=='FAIL']
+    dev['pending_gates']=[g['id'] for g in gates if g['status']=='PENDING']
+    if dev['failed_gates']:
+        dev['status']='FAIL_SAFETY' if any(g['category']=='safety' and g['status']=='FAIL' for g in gates) else 'FAIL_BENEFIT'
+    elif dev['pending_gates']:dev['status']='INSUFFICIENT_EVIDENCE'
+    else:dev['status']='PASS_ELIGIBLE_FOR_INDEPENDENT_REVIEW'
+    out.setdefault('development_audit',{})['D4_D5_D6_bootstrap']={'method':'page_cluster_bootstrap','replicates':resamples,'confidence_level':.95,
+        'seed':seed,'pages':n,'false_true_ratio_upper':upper,'utility_lower':lower,'false_preservation_rate_upper':rate_upper,
+        'false_preservation_denominator':'scored true + false PRINT (V8.2 notebook convention)'}
+    dev['confidence']={'method':'page_cluster_bootstrap','replicates':resamples,'confidence_level':.95,'seed':seed,
+        'false_true_ratio_upper':upper,'utility_lower':lower,'false_preservation_rate_upper':rate_upper}
+    for stage in ('development','independent'):
+        record=out['promotion_gateway'][stage]
+        record.pop('sha256',None);record.pop('previous_sha256',None)
+        record['sha256']=_digest(record)
+    out['promotion_gateway']['promotion_authorised']=False
+    out['promotion_authorised']=False
     return out

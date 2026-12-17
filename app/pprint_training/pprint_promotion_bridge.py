@@ -41,8 +41,6 @@ def attach_gateway(result, challenger):
     result['promotion_authorised']=False
     # Enrich only after the original evaluator has built the complete gateway.
     # Count FINAL challenger decisions, including ANNOTATION and UNCERTAIN.
-    from .pprint_gate_evidence_v2 import enrich_assessment
-    from .pprint_gate_evidence_v2 import _decision_counts
     required = {'dataset_id', 'page', 'decision'}
     if required - set(challenger.columns):
         raise ValueError('Challenger missing final-decision columns')
@@ -56,4 +54,4 @@ def attach_gateway(result, challenger):
                        'eligible': int(len(frame)),
                        **{name: int(values.get(name, 0)) for name in ('PRINT', 'ANNOTATION', 'UNCERTAIN')}})
     # Training roster and challenger replay are NOT available here: D1 remains PENDING.
-    return enrich_assessment(result, decision_counts=counts, provenance=None)
+    return result
