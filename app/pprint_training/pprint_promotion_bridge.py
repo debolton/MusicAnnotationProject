@@ -8,7 +8,7 @@ def attach_gateway(result, challenger):
     c=result.get('challenger_only_truth') or {}
     t=c.get('true_print'); f=c.get('false_annotation'); u=c.get('truth_uncertain')
     selected=result.get('challenger_only')
-    e={'true_print':t,'false_annotation':f,'selected_pixels':selected,
+    e={'true_print':t,'false_annotation':f,'selected_pixels':selected,'challenger_only':selected,
        'truth_uncertain_print':u,'eligible_pixels':result.get('eligible_pixels')}
     pages=result.get('page_results') or []
     if pages:
