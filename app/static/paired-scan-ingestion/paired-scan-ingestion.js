@@ -39,7 +39,13 @@
       row.append(reg);
       const status = document.createElement('td'); status.append(badge(p.status, p.status === 'REVIEWED' ? 'ok' : p.status.includes('FAILED') ? 'fail' : 'warn')); row.append(status);
       const action = document.createElement('td'); const button = document.createElement('button'); button.textContent = 'Review'; button.disabled = !['REVIEWED', 'NEEDS_REVIEW', 'REGISTRATION_REVIEW', 'REGISTRATION_FAILED'].includes(p.status);
-      button.addEventListener('click', () => inspect(p.page).catch(e => message(e.message, true))); action.append(button); row.append(action);
+      button.addEventListener('click', () => inspect(p.page).catch(e => message(e.message, true))); action.append(button);
+      if (['RESCUE_REQUIRED','REGISTRATION_FAILED'].includes(p.status)) {
+        const rescue = document.createElement('button'); rescue.type='button'; rescue.textContent='Rescue';
+        rescue.addEventListener('click', () => window.dispatchEvent(new CustomEvent('mart:rescue-page', {detail:{batch_id:b.batch_id,page:p.page}})));
+        action.append(rescue);
+      }
+      row.append(action);
       $('psi-rows').append(row);
     }
     const finishButton = $('psi-finish');
