@@ -85,7 +85,14 @@
                 <label for="v82f-run">Challenger run ID</label>
                 <input id="v82f-run" maxlength="64" size="65" value="42296f5afc32ad3311b8543b859bc479043d45b89e7fc6c3a750a83679ff62c8">
                 <button type="button" id="v82f-assess">Compare with frozen V8.2f</button>
-                <p id="v82f-status" role="status"></p>
+                <p id="v82f-status" role="status" aria-live="polite"></p>
+                <div id="v82f-progress" hidden aria-label="Assessment activity" style="margin:12px 0 18px;padding:15px;border:1px solid #b7cce1;border-radius:9px;background:#f5f9fd;color:#10233e;max-width:900px">
+                  <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><strong id="v82f-phase">Starting assessment</strong><span id="v82f-elapsed">Elapsed: 0s</span></div>
+                  <div style="height:8px;background:#dce7f3;border-radius:9px;overflow:hidden;margin:12px 0"><div id="v82f-progress-bar" style="height:100%;width:32%;background:#1c68a6;border-radius:9px;animation:v82f-indeterminate 1.7s ease-in-out infinite alternate"></div></div>
+                  <div id="v82f-activity" style="font-size:0.92em">Waiting for server response…</div>
+                  <p style="font-size:0.8em;margin:10px 0 0">Stages and page counts are reported by the assessment backend. No estimated completion percentage.</p>
+                </div>
+                
                 <div id="v82f-gates" aria-live="polite"></div>
                   <button id="v82f-download" type="button" disabled>Download decision JSON</button>
                   <pre id="v82f-report" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>

@@ -21,7 +21,7 @@ def load_oof(s3,bucket,run_id):
  if not frame.decision.isin(['PRINT_CANDIDATE','UNCERTAIN','ANNOTATION']).all():raise ValueError('Unknown challenger decision')
  return frame
 
-def paired(challenger,incumbent,truth=None):
+def paired(challenger,incumbent,truth=None,progress=None):
  """incumbent: verified V8.2f output with KEYS and incumbent_print boolean.
  truth: authoritative KEYS plus truth in {0,1,2}; never inferred from challenger.
  """
@@ -37,7 +37,7 @@ def paired(challenger,incumbent,truth=None):
  a['both']=a.challenger_print & a.incumbent_print
  out={'status':'PAIRED_DECISIONS_ONLY','incumbent':'frozen V8.2f','eligible_pixels':int(len(a)),'challenger_print':int(a.challenger_print.sum()),'incumbent_print':int(a.incumbent_print.sum()),'challenger_only':int(a.challenger_only.sum()),'incumbent_only':int(a.incumbent_only.sum()),'both':int(a.both.sum()),'promotion_authorised':False}
  if truth is None:
-  out['missing_evidence']=['Authoritative truth joined to the same coordinates','Whole-page safety/immutability and catastrophic-component audit']
+  out["missing_evidence"]=["Authoritative truth joined to the same coordinates","Whole-page safety/immutability and catastrophic-component audit"]
   return out
  if set(KEYS+['truth'])-set(truth) or truth.duplicated(KEYS).any():raise ValueError('Invalid truth mapping')
  a=a.merge(truth[KEYS+['truth']],on=KEYS,how='left',validate='one_to_one')
@@ -47,16 +47,24 @@ def paired(challenger,incumbent,truth=None):
   return {'true_print':tp,'false_annotation':fp,'truth_uncertain':u,'utility_without_component_penalty':tp-5*fp}
  out.update(status='PAIRED_TRUTH_SCORED_COMPONENT_AUDIT_PENDING',challenger=score('challenger_print'),incumbent=score('incumbent_print'),challenger_only_truth=score('challenger_only'),incumbent_only_truth=score('incumbent_only'))
  out['page_results']=[]
- for (ds,page,group),g in a.groupby(['dataset_id','page','source_group'],sort=True):
+ groups=a.groupby(['dataset_id','page','source_group'],sort=True)
+ total=groups.ngroups
+ for completed,((ds,page,group),g) in enumerate(groups,1):
   out['page_results'].append({'dataset_id':str(ds),'page':str(page),'source_group':str(group),'challenger_only_true':int((g.challenger_only&(g.truth==1)).sum()),'challenger_only_false':int((g.challenger_only&(g.truth==0)).sum()),'incumbent_only_true':int((g.incumbent_only&(g.truth==1)).sum()),'incumbent_only_false':int((g.incumbent_only&(g.truth==0)).sum())})
+  if progress:progress('SCORING_PAGES',completed,total,str(page))
  out['missing_evidence']=['Spatial catastrophic-component audit','Whole-page outside-mask/non-PRINT equivalence','Registered confidence intervals and independent validation']
  return out
 
-def assess(s3,bucket,run_id,incumbent_adapter,truth_adapter=None):
+def assess(s3,bucket,run_id,incumbent_adapter,truth_adapter=None,progress=None):
+ if progress:progress('LOADING_EVIDENCE',0,None,None)
  challenger=load_oof(s3,bucket,run_id)
+ if progress:progress('EVIDENCE_LOADED',0,None,None)
  # Caller must invoke the ACTUAL frozen V8.2f provider, not V7.8 or a substitute.
+ if progress:progress('INCUMBENT_ADAPTER',0,None,None)
  incumbent=incumbent_adapter(challenger)
+ if progress:progress('TRUTH_ADAPTER',0,None,None)
  truth=truth_adapter(challenger) if truth_adapter else None
- result={'run_id':run_id,**paired(challenger,incumbent,truth)}
+ result={'run_id':run_id,**paired(challenger,incumbent,truth,progress)}
+ if progress:progress('PROMOTION_GATES',0,None,None)
  from .pprint_promotion_bridge import attach_gateway
  return attach_gateway(result,challenger)
