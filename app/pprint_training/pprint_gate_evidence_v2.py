@@ -215,8 +215,8 @@ def enrich_assessment(result, *, decision_counts=None, provenance=None):
 def enrich_confidence_bounds(result, *, seed=42, resamples=10000):
     """Read-only registered whole-page bootstrap; no model inference.
 
-    The D5 bootstrap uses true+false *scored* PRINT selections per the V8.2
-    development notebook. The existing registered Wilson gate remains unchanged.
+    The supplementary D5 bootstrap uses all challenger-added preserved pixels,
+    including truth-uncertain pixels. The registered Wilson gate is unchanged.
     """
     import numpy as np
     out=copy.deepcopy(result)
@@ -229,6 +229,26 @@ def enrich_confidence_bounds(result, *, seed=42, resamples=10000):
     if (t<0).any() or (f<0).any():raise ValueError('Negative page count')
     if int(t.sum())!=out['challenger_only_truth']['true_print'] or int(f.sum())!=out['challenger_only_truth']['false_annotation']:
         raise ValueError('Pooled/page count mismatch')
+    # Join complete whole-page selection counts to scored truth by page key.
+    audits=out.get('whole_page_audit')
+    if not isinstance(audits,list) or len(audits)!=len(rows):
+        raise ValueError('Complete whole-page selection audit required for D5 bootstrap')
+    audit_by_key={}
+    for a in audits:
+        key=(str(a['dataset_id']),str(a['page']))
+        if key in audit_by_key:raise ValueError('Duplicate whole-page audit key')
+        count=a.get('challenger_print')
+        if type(count) is not int or count<0:raise ValueError('Invalid challenger PRINT audit count')
+        audit_by_key[key]=count
+    keys=[(str(r['dataset_id']),str(r['page'])) for r in rows]
+    if set(keys)!=set(audit_by_key):raise ValueError('Page audit and truth roster differ')
+    # Challenger-only selected count is total challenger PRINT minus overlap.
+    # A nonzero incumbent requires explicit per-page overlap evidence.
+    if out.get('incumbent_print') != 0:
+        raise ValueError('D5 bootstrap requires per-page challenger-only selection counts when incumbent has PRINT')
+    selected=np.array([audit_by_key[k] for k in keys],dtype=np.int64)
+    if int(selected.sum())!=out['challenger_only'] or np.any(selected<t+f):
+        raise ValueError('Selected page counts do not reconcile with scored totals')
     metrics=out['promotion_gateway']['development']['metrics']
     cat=metrics.get('catastrophic_components')
     if cat!=0:
@@ -238,7 +258,7 @@ def enrich_confidence_bounds(result, *, seed=42, resamples=10000):
         idx=rng.choice(n,size=n,replace=True)
         bt=int(t[idx].sum());bf=int(f[idx].sum())
         ratios.append(bf/max(bt,1)); utilities.append(bt-5*bf)
-        rates.append(bf/max(bt+bf,1))
+        rates.append(bf/max(int(selected[idx].sum()),1))
     upper=float(np.quantile(ratios,.975)); lower=float(np.quantile(utilities,.025)); rate_upper=float(np.quantile(rates,.975))
     metrics.update({'bootstrap_false_true_95_upper':upper,'bootstrap_utility_95_lower':lower,
                     'bootstrap_false_preservation_95_upper':rate_upper,'bootstrap_resamples':resamples,'bootstrap_seed':seed})
@@ -254,9 +274,11 @@ def enrich_confidence_bounds(result, *, seed=42, resamples=10000):
     else:dev['status']='PASS_ELIGIBLE_FOR_INDEPENDENT_REVIEW'
     out.setdefault('development_audit',{})['D4_D5_D6_bootstrap']={'method':'page_cluster_bootstrap','replicates':resamples,'confidence_level':.95,
         'seed':seed,'pages':n,'false_true_ratio_upper':upper,'utility_lower':lower,'false_preservation_rate_upper':rate_upper,
-        'false_preservation_denominator':'scored true + false PRINT (V8.2 notebook convention)'}
+        'false_preservation_denominator':'all challenger-added preserved pixels including truth-uncertain'}
     dev['confidence']={'method':'page_cluster_bootstrap','replicates':resamples,'confidence_level':.95,'seed':seed,
         'false_true_ratio_upper':upper,'utility_lower':lower,'false_preservation_rate_upper':rate_upper}
+    gateway=out['promotion_gateway']
+    gateway['limitations']=[x for x in gateway.get('limitations',[]) if x != 'No page-clustered confidence bounds']
     for stage in ('development','independent'):
         record=out['promotion_gateway'][stage]
         record.pop('sha256',None);record.pop('previous_sha256',None)
