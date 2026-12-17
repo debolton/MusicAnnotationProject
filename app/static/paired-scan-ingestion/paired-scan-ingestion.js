@@ -18,7 +18,16 @@
     const result = await api('/batches');
     const select = $('psi-batches'); const old = preferred || select.value;
     select.replaceChildren(new Option('Select batch', ''));
-    for (const b of result.batches) select.add(new Option(`${b.name} (${b.pages} pages, ${b.state})`, b.batch_id));
+    const activeBatches = result.batches.filter(
+      b => b.state !== 'PUBLISHED'
+    );
+
+    for (const b of activeBatches) {
+      select.add(new Option(
+        `${b.name} (${b.pages} pages, ${b.state})`,
+        b.batch_id
+      ));
+    }
     if (result.batches.some(b => b.batch_id === old)) select.value = old;
     if (select.value) await loadBatch();
   }
