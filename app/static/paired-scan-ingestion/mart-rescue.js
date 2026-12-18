@@ -1,22 +1,77 @@
-(()=>{'use strict';
-const $=id=>document.getElementById(id),base='/api/paired-scan-ingestion';let proposal=null,zoom=1,drag=null,loaded=false,baseECC=null,refining=false,dirty=false;
-const batch=()=>$('psi-batches').value,page=()=>$('mart-rescue-page').value;
-const path=(b,p,part)=>`${base}/batches/${encodeURIComponent(b)}/pages/${encodeURIComponent(p)}/${part}`;
-async function call(url,options){const r=await fetch(url,{cache:'no-store',...options});if(!r.ok)throw Error(await r.text());return r.json()}
-function report(t){$('mart-rescue-diagnostics').textContent=typeof t==='string'?t:JSON.stringify(t,null,2)}
-function image(url){return new Promise((resolve,reject)=>{let i=new Image();i.onload=()=>resolve(i);i.onerror=()=>reject(Error('Image unavailable: '+url));i.src=url;});}
-function scale(v){zoom=Math.max(.08,Math.min(8,v));const c=$('mart-clean'),a=$('mart-aligned');if(!c.naturalWidth)return;const w=c.naturalWidth*zoom,h=c.naturalHeight*zoom;for(const im of [c,a]){im.style.width=w+'px';im.style.height=h+'px';} $('mart-stage').style.width=w+'px';$('mart-stage').style.height=h+'px';$('mart-zoom-label').textContent=Math.round(zoom*100)+'%';}
-function fit(){const c=$('mart-clean'),v=$('mart-viewport');if(c.naturalWidth)scale(Math.min((v.clientWidth-20)/c.naturalWidth,(v.clientHeight-20)/c.naturalHeight));}
-async function showSources(){proposal=null;baseECC=null;refining=false;loaded=false;$('mart-aligned').style.transform='none';$('mart-accept').disabled=$('mart-reject').disabled=true;const b=batch(),p=page();if(!b||!p)return;const urls=['clean','returned'].map(k=>path(b,p,'rescue/source/'+k));const imgs=await Promise.all(urls.map(image));if(b!==batch()||p!==page())return;const clean=$('mart-clean'),aligned=$('mart-aligned');clean.src=imgs[0].src;aligned.src=imgs[1].src;clean.hidden=aligned.hidden=false;loaded=true;aligned.style.opacity=Number($('mart-alpha').value)/100;fit();report('Original scans loaded. Propose alignment to enable acceptance.');}
-async function refresh(preferred){proposal=null;const b=batch();if(!b){$('mart-rescue').hidden=true;return;}const data=await call(`${base}/batches/${encodeURIComponent(b)}/rescue`);const select=$('mart-rescue-page'),old=preferred||select.value;select.replaceChildren(...data.pages.map(p=>new Option(p.page,p.page)));if(data.pages.some(p=>p.page===old))select.value=old;$('mart-rescue').hidden=!data.pages.length;if(data.pages.length)await showSources();}
-async function propose(){if(!loaded)throw Error('Select a rescue page');const b=batch(),p=page();const body={method:$('mart-rescue-method').value,dx:Number($('mart-dx').value),dy:Number($('mart-dy').value),rotation:Number($('mart-rot').value),scale:Number($('mart-scale').value)};if(Object.values(body).some(x=>typeof x==='number'&&!Number.isFinite(x)))throw Error('Invalid adjustment');const result=await call(path(b,p,'rescue/propose'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});proposal=result.proposal_id;refining=false;dirty=false;$('mart-aligned').style.transform='none';if($('mart-rescue-method').value!=='manual'){baseECC={id:proposal,matrix:result.matrix};$('mart-refine').disabled=false;}else{baseECC=null;$('mart-refine').disabled=true;}const img=await image(path(b,p,`rescue/${proposal}/preview`));$('mart-aligned').src=img.src;scale(zoom);$('mart-accept').disabled=$('mart-reject').disabled=false;report(result);}
-async function decide(decision){if(!proposal)return;const b=batch(),p=page();const result=await call(path(b,p,'rescue/decision'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({proposal_id:proposal,decision,notes:$('mart-notes').value})});report(result);$('mart-accept').disabled=$('mart-reject').disabled=true;if(decision==='ACCEPT'&&result.status==='NEEDS_REVIEW'){const refreshButton=document.querySelector('#psi-refresh, [data-action=refresh-batch]');if(refreshButton)refreshButton.click();document.dispatchEvent(new CustomEvent('mart:rescue-accepted',{detail:{batch_id:b,page:p}}));await refresh();}}
-function run(f){Promise.resolve().then(f).catch(e=>report(e.message));}
-function matMul(a,b){return a.map(row=>b[0].map((_,j)=>row.reduce((s,v,k)=>s+v*b[k][j],0)));}
-function manualDelta(){const c=$('mart-clean'),w=c.naturalWidth,h=c.naturalHeight;const dx=Number($('mart-dx').value),dy=Number($('mart-dy').value),deg=Number($('mart-rot').value),s=Number($('mart-scale').value);if(![dx,dy,deg,s].every(Number.isFinite)||s<=0)return null;const t=deg*Math.PI/180,a=s*Math.cos(t),b=s*Math.sin(t);return [[a,b,(1-a)*w/2-b*h/2+dx],[-b,a,b*w/2+(1-a)*h/2+dy],[0,0,1]];}
-function live(){if(!refining||!baseECC||!loaded)return;const d=manualDelta();if(!d)return;const combined=matMul(d,baseECC);const im=$('mart-aligned');im.style.transformOrigin='0 0';// The aligned ECC image is transformed by manual delta; full matrix is saved by backend.
-im.style.transform=`matrix(${d[0][0]},${d[1][0]},${d[0][1]},${d[1][1]},${d[0][2]*zoom},${d[1][2]*zoom})`;dirty=true;proposal=null;$('mart-accept').disabled=true;$('mart-reject').disabled=true;$('mart-refine-note').textContent='Unsaved adjustment. Save refined proposal before acceptance.';}
-function startRefine(){if(!baseECC)return;refining=true;dirty=false;for(const id of ['mart-dx','mart-dy','mart-rot'])$(id).value=0;$('mart-scale').value=1;$('mart-save-refine').disabled=false;$('mart-refine-note').textContent='Manual refinement active. Changes preview live; save to S3 before accepting.';}
-async function saveRefine(){if(!baseECC)return;const b=batch(),p=page();const data=await call(path(b,p,'rescue/propose'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({method:'refine',base_proposal_id:baseECC.id,dx:Number($('mart-dx').value),dy:Number($('mart-dy').value),rotation:Number($('mart-rot').value),scale:Number($('mart-scale').value)})});proposal=data.proposal_id;dirty=false;refining=false;$('mart-aligned').style.transform='none';$('mart-aligned').src=path(b,p,`rescue/${proposal}/preview`);$('mart-accept').disabled=$('mart-reject').disabled=false;$('mart-refine-note').textContent='Saved refined transformation. Reopening uses the committed S3 image.';report(data);}
-window.addEventListener('DOMContentLoaded',()=>{$('mart-refine').onclick=()=>startRefine();$('mart-save-refine').onclick=()=>run(saveRefine);for(const id of ['mart-dx','mart-dy','mart-rot','mart-scale'])$(id).addEventListener('input',live);const v=$('mart-viewport');const method=$('mart-rescue-method');if(method && [...method.options].some(o=>o.value==='affine'))method.value='affine';$('psi-batches').addEventListener('change',()=>run(()=>refresh()));$('mart-rescue-page').addEventListener('change',()=>run(showSources));$('mart-propose').onclick=()=>run(propose);$('mart-accept').onclick=()=>run(()=>decide('ACCEPT'));$('mart-reject').onclick=()=>run(()=>decide('REJECT'));$('mart-alpha').oninput=()=>{$('mart-aligned').style.opacity=Number($('mart-alpha').value)/100;};$('mart-fit').onclick=fit;$('mart-one').onclick=()=>scale(1);$('mart-minus').onclick=()=>scale(zoom/1.25);$('mart-plus').onclick=()=>scale(zoom*1.25);$('mart-full').onclick=()=>run(()=>v.requestFullscreen());v.addEventListener('wheel',e=>{if(!loaded)return;e.preventDefault();scale(zoom*(e.deltaY<0?1.15:1/1.15));},{passive:false});v.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,l:v.scrollLeft,t:v.scrollTop};v.setPointerCapture(e.pointerId);});v.addEventListener('pointermove',e=>{if(drag){v.scrollLeft=drag.l+drag.x-e.clientX;v.scrollTop=drag.t+drag.y-e.clientY;}});for(const event of ['pointerup','pointercancel'])v.addEventListener(event,()=>drag=null);window.addEventListener('mart:rescue-page',e=>run(async()=>{await refresh(e.detail.page);$('mart-rescue').scrollIntoView({behavior:'smooth'});}));run(()=>refresh());});
+(() => {
+'use strict';
+const $ = id => document.getElementById(id);
+const api='/api/paired-scan-ingestion';
+let proposal=null, ecc=null, refining=false, busy=false, serial=0, timer=null, zoom=1, loaded=false, drag=null;
+const batch=()=> $('psi-batches').value, page=()=> $('mart-rescue-page').value;
+const url=(b,p,s)=>`${api}/batches/${encodeURIComponent(b)}/pages/${encodeURIComponent(p)}/${s}`;
+const status=s=>{$('mart-refine-note').textContent=s;};
+const report=x=>{$('mart-rescue-diagnostics').textContent=typeof x==='string'?x:JSON.stringify(x,null,2);};
+async function json(u,opt={}){const r=await fetch(u,{cache:'no-store',...opt});if(!r.ok)throw Error(await r.text());return r.json();}
+async function img(u){return new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=()=>no(Error('Cannot load preview'));i.src=u;});}
+function resetInputs(){for(const id of ['mart-dx','mart-dy','mart-rot'])$(id).value='0';$('mart-scale').value='1';}
+function buttons(){const pending=busy||!!timer;for(const id of ['mart-dx','mart-dy','mart-rot','mart-scale'])$(id).disabled=!refining && $('mart-rescue-method').value!=='manual';
+ $('mart-propose').disabled=pending||refining||!loaded;
+ $('mart-refine').disabled=pending||!ecc||refining;
+ $('mart-save-refine').disabled=pending||!refining;
+ $('mart-accept').disabled=pending||!proposal;
+ $('mart-reject').disabled=pending||!proposal;
+}
+function invalidate(){serial++;clearTimeout(timer);timer=null;proposal=null;busy=false;buttons();}
+function setZoom(z){zoom=Math.min(8,Math.max(.05,z));const c=$('mart-clean');if(!c.naturalWidth)return;
+ const w=c.naturalWidth*zoom,h=c.naturalHeight*zoom;
+ for(const i of [$('mart-clean'),$('mart-aligned')]){i.style.width=w+'px';i.style.height=h+'px';i.style.transform='none';}
+ $('mart-stage').style.width=w+'px';$('mart-stage').style.height=h+'px';$('mart-zoom-label').textContent=Math.round(zoom*100)+'%';}
+function fit(){const c=$('mart-clean'),v=$('mart-viewport');if(c.naturalWidth)setZoom(Math.min((v.clientWidth-24)/c.naturalWidth,(v.clientHeight-24)/c.naturalHeight));}
+function methodReset(){invalidate();ecc=null;refining=false;resetInputs();$('mart-rescue-method').value='affine';$('mart-alpha').value='50';$('mart-aligned').style.opacity='.5';buttons();}
+async function sources(){methodReset();loaded=false;const n=++serial,b=batch(),p=page();if(!b||!p)return;
+ try{status('Loading original scans...');const images=await Promise.all(['clean','returned'].map(k=>img(url(b,p,'rescue/source/'+k))));if(n!==serial)return;
+ $('mart-clean').src=images[0].src;$('mart-aligned').src=images[1].src;loaded=true;fit();status('Original scans loaded. Run ECC affine to begin.');buttons();}catch(e){if(n===serial)report(e.message);}}
+async function refresh(preferred){invalidate();const b=batch();if(!b){$('mart-open-rescue').hidden=true;return;}
+ try{const data=await json(`${api}/batches/${encodeURIComponent(b)}/rescue`),sel=$('mart-rescue-page'),wanted=preferred||sel.value;
+ sel.replaceChildren(...data.pages.map(p=>new Option(p.page,p.page)));if(data.pages.some(p=>p.page===wanted))sel.value=wanted;
+ $('mart-open-rescue').hidden=!data.pages.length;if(data.pages.length)await sources();}catch(e){report(e.message);}}
+async function proposalRequest(refine=false){const b=batch(),p=page(),n=++serial;
+ if(!loaded||!b||!p)return;
+ const body=refine?{method:'refine',base_proposal_id:ecc,dx:Number($('mart-dx').value),dy:Number($('mart-dy').value),rotation:Number($('mart-rot').value),scale:Number($('mart-scale').value)}:{method:$('mart-rescue-method').value,dx:0,dy:0,rotation:0,scale:1};
+ if(![body.dx,body.dy,body.rotation,body.scale].every(Number.isFinite)||body.scale<=0){status('Invalid adjustment');return;}
+ busy=true;proposal=null;buttons();status('Rendering exact OpenCV image...');
+ try{const data=await json(url(b,p,'rescue/propose'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ if(n!==serial||b!==batch()||p!==page())return;
+ const image=await img(url(b,p,`rescue/${data.proposal_id}/preview`));if(n!==serial)return;
+ $('mart-aligned').src=image.src;proposal=data.proposal_id;
+ if(!refine&&body.method!=='manual'){ecc=data.proposal_id;refining=false;}else if(!refine){ecc=null;refining=true;}
+ status(`OpenCV preview saved: ${data.proposal_id}. Overlap ${Math.round(100*data.overlap_fraction)}%. Review before accepting.`);report(data);setZoom(zoom);
+ }catch(e){if(n===serial){status('Preview failed; acceptance blocked');report(e.message);}}
+ finally{if(n===serial){busy=false;buttons();}}}
+function schedule(){if(!refining)return;invalidate();status('Updating OpenCV preview...');timer=setTimeout(()=>{timer=null;buttons();proposalRequest(!!ecc);},350);buttons();}
+function startRefine(){if(!ecc)return;invalidate();refining=true;resetInputs();buttons();status('Adjust values. The server will render the exact image after 350 ms.');}
+async function decide(decision){if(!proposal||busy||timer)return;const id=proposal,b=batch(),p=page();busy=true;buttons();
+ try{const result=await json(url(b,p,'rescue/decision'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({proposal_id:id,decision,notes:$('mart-notes').value})});report(result);
+ if(decision==='ACCEPT'&&result.status==='NEEDS_REVIEW'){document.dispatchEvent(new CustomEvent('mart:rescue-accepted',{detail:{batch_id:b,page:p}}));$('psi-refresh')?.click();$('mart-rescue-dialog').close();await refresh();}
+ else{invalidate();status('Decision recorded.');}}
+ catch(e){report(e.message);}finally{busy=false;buttons();}}
+function open(){const d=$('mart-rescue-dialog');if(!d.open)d.showModal();fit();}
+window.addEventListener('DOMContentLoaded',()=>{
+ const section=$('mart-rescue'),dialog=document.createElement('dialog');dialog.id='mart-rescue-dialog';dialog.setAttribute('aria-label','Registration rescue');
+ const head=document.createElement('header');head.id='mart-modal-head';head.innerHTML='<strong>Registration rescue | OpenCV alignment</strong><button id="mart-close" type="button">Close</button>';
+ dialog.append(head);section.hidden=false;dialog.append(section);document.body.append(dialog);
+ $('mart-close').onclick=()=>dialog.close();$('mart-open-rescue').onclick=open;
+ dialog.addEventListener('close',()=>{invalidate();refining=false;buttons();});
+ $('psi-batches').addEventListener('change',()=>refresh());$('mart-rescue-page').addEventListener('change',sources);
+ $('mart-rescue-method').addEventListener('change',()=>{invalidate();ecc=null;refining=false;resetInputs();buttons();status('Method changed. Unsaved adjustments discarded.');});
+ $('mart-propose').onclick=()=>proposalRequest(false);$('mart-refine').onclick=startRefine;
+ $('mart-save-refine').onclick=()=>{clearTimeout(timer);timer=null;proposalRequest(!!ecc);};
+ for(const id of ['mart-dx','mart-dy','mart-rot','mart-scale'])$(id).addEventListener('input',schedule);
+ $('mart-accept').onclick=()=>decide('ACCEPT');$('mart-reject').onclick=()=>decide('REJECT');
+ $('mart-alpha').oninput=()=>{$('mart-aligned').style.opacity=Number($('mart-alpha').value)/100;};
+ $('mart-fit').onclick=fit;$('mart-one').onclick=()=>setZoom(1);$('mart-minus').onclick=()=>setZoom(zoom/1.25);$('mart-plus').onclick=()=>setZoom(zoom*1.25);
+ $('mart-full').onclick=()=>{$('mart-viewport').requestFullscreen();};
+ const v=$('mart-viewport');v.addEventListener('wheel',e=>{if(!loaded)return;e.preventDefault();setZoom(zoom*(e.deltaY<0?1.15:1/1.15));},{passive:false});
+ v.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,l:v.scrollLeft,t:v.scrollTop};v.setPointerCapture(e.pointerId);});
+ v.addEventListener('pointermove',e=>{if(drag){v.scrollLeft=drag.l+drag.x-e.clientX;v.scrollTop=drag.t+drag.y-e.clientY;}});
+ for(const name of ['pointerup','pointercancel'])v.addEventListener(name,()=>drag=null);
+ window.addEventListener('mart:rescue-page',e=>{refresh(e.detail.page).then(open);});
+ buttons();refresh();
+});
 })();

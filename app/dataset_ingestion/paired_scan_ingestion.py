@@ -898,6 +898,9 @@ def _rescue_commit(batch_id, page, proposal):
     aligned_bytes = png(aligned)
     if digest(aligned_bytes) != proposal['aligned_sha256']:
         raise HTTPException(409, 'Rescue preview does not match recorded transformation')
+    saved_preview = read_obj(page_path(batch_id, page, f"rescue/{proposal['proposal_id']}/preview.png"))
+    if saved_preview != aligned_bytes:
+        raise HTTPException(409, 'Stored preview bytes differ from registered image')
     H = np.vstack([matrix, [0., 0., 1.]])
     objects = {'clean.png': png(clean), 'returned_aligned.png': aligned_bytes,
                'homography.json': canonical(H.tolist())}
@@ -921,6 +924,8 @@ def rescue_decision(batch_id: str, page: str, request: RescueDecision):
         proposal = json.loads(read_obj(page_path(batch_id, page, f'rescue/{request.proposal_id}/proposal.json')))
         if proposal.get('batch_id') != batch_id or proposal.get('page') != page:
             raise HTTPException(409, 'Proposal mismatch')
+        if request.decision == 'ACCEPT' and float(proposal.get('diagnostics', {}).get('overlap_fraction', 0)) < .5:
+            raise HTTPException(422, 'Less than 50% page overlap. Adjust registration before accepting.')
         decision_path = page_path(batch_id, page, f'rescue/{request.proposal_id}/decision.json')
         prior = _optional_object(decision_path)
         if prior is None:

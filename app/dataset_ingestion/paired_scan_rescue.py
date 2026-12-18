@@ -58,5 +58,5 @@ def propose(clean,returned,method,dx=0,dy=0,rotation=0,scale=1,base_matrix=None)
     valid=cv2.warpAffine(np.ones(returned.shape,np.uint8)*255,matrix,(w,h),flags=cv2.INTER_NEAREST,borderValue=0)>0
     overlap=float(valid.mean())
     if not np.isfinite(matrix).all():raise ValueError('Invalid transformation')
-    if overlap<.5:raise ValueError(f'Only {overlap:.1%} page overlap; at least 50% required to save a proposal')
+      # Preview is allowed at low overlap; acceptance enforces the 50% gate.
     return matrix,aligned,{'ecc_correlation':None if score is None else float(score),'overlap_fraction':overlap,'method':method,'gate':'HUMAN_REVIEW_ONLY'}
