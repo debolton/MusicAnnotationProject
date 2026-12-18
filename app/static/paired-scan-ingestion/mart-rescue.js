@@ -26,7 +26,7 @@ function fit(){const c=$('mart-clean'),v=$('mart-viewport');if(c.naturalWidth)se
 function methodReset(){invalidate();ecc=null;refining=false;resetInputs();$('mart-rescue-method').value='affine';$('mart-alpha').value='50';$('mart-aligned').style.opacity='.5';buttons();}
 async function sources(){methodReset();loaded=false;const n=++serial,b=batch(),p=page();if(!b||!p)return;
  try{status('Loading original scans...');const images=await Promise.all(['clean','returned'].map(k=>img(url(b,p,'rescue/source/'+k))));if(n!==serial)return;
- $('mart-clean').src=images[0].src;$('mart-aligned').src=images[1].src;loaded=true;fit();status('Original scans loaded. Run ECC affine to begin.');buttons();}catch(e){if(n===serial)report(e.message);}}
+ $('mart-clean').src=images[0].src;$('mart-aligned').src=images[1].src;$('mart-clean').hidden=false;$('mart-aligned').hidden=false;loaded=true;fit();status('Original scans loaded. Run ECC affine to begin.');buttons();}catch(e){if(n===serial)report(e.message);}}
 async function refresh(preferred){invalidate();const b=batch();if(!b){$('mart-open-rescue') && ($('mart-open-rescue').hidden=true);return;}
  try{const data=await json(`${api}/batches/${encodeURIComponent(b)}/rescue`),sel=$('mart-rescue-page'),wanted=preferred||sel.value;
  sel.replaceChildren(...data.pages.map(p=>new Option(p.page,p.page)));if(data.pages.some(p=>p.page===wanted))sel.value=wanted;
