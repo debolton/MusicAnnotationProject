@@ -39,18 +39,15 @@ and S3.
 </p>
 
 <section>
-<h2>1. Select published paired-scan release</h2>
-
-<label for="release">Committed release</label>
-<select id="release">
-  <option value="">Loading releases...</option>
-</select>
-
-<button type="button" id="refresh">
-  Refresh releases
-</button>
-
-<p id="release-status" class="status" role="status"></p>
+  <h2>1. Select dataset creation stage</h2>
+  <label for="release">Ready for N87: published paired-scan releases</label>
+  <select id="release"><option value="">Loading...</option></select>
+  <label for="stage-n88">Ready for N88: saved N87 releases</label>
+  <select id="stage-n88"><option value="">Loading...</option></select>
+  <label for="stage-pprint">Ready for p_print: N88 datasets linked to paired-scan releases</label>
+  <select id="stage-pprint"><option value="">Loading...</option></select>
+  <button type="button" id="refresh">Refresh all three lists</button>
+  <p id="release-status" class="status" role="status"></p>
 </section>
 
 <section>
@@ -83,7 +80,7 @@ Only pages with approved masks and accepted registration are selectable. Dataset
     <h2>3. Build datasets</h2>
     <p>Run N87 evidence, N88 observable channels and V8.9 p_print dataset creation for the selected approved pages.</p>
     <button type="button" id="build-all" disabled>Build datasets</button>
-    <p id="build-all-status" class="status" role="status" aria-live="polite">Select an eligible release and approved pages.</p>
+    <p id="build-all-status" class="status" role="status" aria-live="polite">Select an item from one of the three lists.</p>
     <ol id="build-all-progress" aria-label="Dataset build stages"></ol>
     <details id="individual-builders"><summary>Individual dataset builders and advanced controls</summary>
   <section>
@@ -157,6 +154,8 @@ No manual upload required.
 
 
 
+</details>
+</section>
 </main>
 
 <script src="/static/a5-native-ui/a5-native.js" defer></script>

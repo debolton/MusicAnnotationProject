@@ -29,6 +29,11 @@ def pprint_datasets():
 @router.post('/build-pprint-from-s3')
 def build_pprint_from_s3(req: Pages):
     s3, bucket, commit = native.selected(req)
+    plan = selfserve._stage_plan(s3, bucket, req.lock_id, req.pages)
+    if plan['pprint']['status'] == 'complete':
+        raise HTTPException(409, 'p_print already committed for this source and page selection')
+    if plan['pprint']['status'] == 'unverified':
+        raise HTTPException(409, 'Historical p_print provenance unverified; reconcile before rebuilding')
     operator = os.getenv('A5_N87_V89_OPERATOR', '')
     if not operator or not Path(operator).is_file():
         raise HTTPException(503, 'Frozen V8.9 operator source unavailable')

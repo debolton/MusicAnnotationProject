@@ -283,144 +283,134 @@ _INDEX_EXPIRES = 0.0
 _INDEX_TTL_SECONDS = 20
 
 
+def _verified_json(s3, bucket, base, commit, filename):
+    expected = (commit.get('files') or {}).get(filename)
+    if not expected:
+        return None
+    raw = native.read(s3, bucket, base + filename)
+    if sha(raw) != expected:
+        raise HTTPException(409, 'Committed evidence hash mismatch: ' + base + filename)
+    return json.loads(raw)
+
+
 def _inventory(s3, bucket):
+    """One inventory pass per type; source identities are never guessed."""
     global _INDEX_CACHE, _INDEX_EXPIRES
-    now = time.monotonic()
     with _INDEX_LOCK:
-        if _INDEX_CACHE is not None and now < _INDEX_EXPIRES:
+        if _INDEX_CACHE is not None and time.monotonic() < _INDEX_EXPIRES:
             return _INDEX_CACHE
+        from . import a5_pprint_routes as pp
         paired = list_commits(s3, bucket, native.PREFIX)
         n87_ids = list_commits(s3, bucket, N87)
         n88_ids = list_commits(s3, bucket, N88)
-        from . import a5_pprint_routes as pprint_routes
-        pprint_ids = list_commits(s3, bucket, pprint_routes.PREFIX)
-
-        n88_done = set()
-        for identity in n88_ids:
-            prefix = N88 + identity + '/'
-            commit = native.json_at(s3, bucket, prefix + 'COMMIT.json')
+        pp_ids = list_commits(s3, bucket, pp.PREFIX)
+        n87 = {}
+        for rid in n87_ids:
+            base = N87 + rid + '/'
+            commit = native.json_at(s3, bucket, base + 'COMMIT.json')
             if commit.get('schema') != 'a5-build-only-v1':
                 continue
-            manifest = _verified_file(s3, bucket, prefix, commit, 'dataset_manifest.json')
-            if manifest is None:
-                raise HTTPException(409, 'Invalid N88 manifest: ' + identity)
-            source = manifest.get('source_n87_release')
-            if (native.HEX.fullmatch(source or '') and
-                    manifest.get('status') == 'BUILD_COMPLETE_TRAINING_BLOCKED' and
-                    manifest.get('training_ready') is False):
-                n88_done.add(source)
-
-        n87_by_lock = {}
-        for identity in n87_ids:
-            prefix = N87 + identity + '/'
-            commit = native.json_at(s3, bucket, prefix + 'COMMIT.json')
-            if commit.get('schema') != 'a5-build-only-v1':
+            identity = _verified_json(s3,bucket,base,commit,'source_identity.json')
+            if not identity:
                 continue
-            source = _verified_file(s3, bucket, prefix, commit, 'source_identity.json')
-            if source is None:
-                raise HTTPException(409, 'Invalid N87 source identity: ' + identity)
-            lock = source.get('source_lock')
-            if not native.HEX.fullmatch(lock or ''):
+            lock = identity.get('source_lock')
+            roster = identity.get('selected_pages')
+            if not isinstance(roster,list):
+                manifest = _verified_json(s3,bucket,base,commit,'manifest.json') or {}
+                roster = _manifest_pages(manifest)
+            if native.HEX.fullmatch(lock or '') and isinstance(roster,list) and roster and len(roster)==len(set(roster)):
+                n87[rid] = {'lock_id':lock,'pages':sorted(roster)}
+        n88 = {}
+        for did in n88_ids:
+            base=N88+did+'/'
+            commit=native.json_at(s3,bucket,base+'COMMIT.json')
+            if commit.get('schema')!='a5-build-only-v1':
                 continue
-            roster = source.get('selected_pages')
-            if roster is None:
-                manifest = _verified_file(s3, bucket, prefix, commit, 'manifest.json')
-                roster = _manifest_pages(manifest or {})
-                if roster is None:
-                    roster = sorted({name.split('/')[0] for name in (commit.get('files') or {})
-                                     if name.startswith('Page') and '/' in name}) or None
-            if not roster or not all(isinstance(x, str) for x in roster):
+            manifest=_verified_json(s3,bucket,base,commit,'dataset_manifest.json')
+            if manifest and manifest.get('status')=='BUILD_COMPLETE_TRAINING_BLOCKED':
+                source=manifest.get('source_n87_release')
+                if source in n87:
+                    n88[did]={'n87_id':source,**n87[source]}
+        pprint = {}
+        legacy=[]
+        for did in pp_ids:
+            base=pp.PREFIX+did+'/'
+            commit=native.json_at(s3,bucket,base+'COMMIT.json')
+            if commit.get('schema')!='a5-build-only-v1':
                 continue
-            n87_by_lock.setdefault(lock, []).append((identity, frozenset(roster)))
-
-        pprint_by_lock = {}
-        for identity in pprint_ids:
-            prefix = pprint_routes.PREFIX + identity + '/'
-            commit = native.json_at(s3, bucket, prefix + 'COMMIT.json')
-            if commit.get('schema') != 'a5-build-only-v1':
+            manifest=_verified_json(s3,bucket,base,commit,'dataset_manifest.json')
+            if not manifest or manifest.get('status')!='BUILD_COMPLETE_TRAINING_BLOCKED':
                 continue
-            source = _verified_file(s3, bucket, prefix, commit, 'source_identity.json')
-            if source is None:
-                # Historical p_print releases without identity remain unverified.
-                continue
-            lock = source.get('source_lock')
-            roster = source.get('selected_pages')
-            if native.HEX.fullmatch(lock or '') and isinstance(roster, list):
-                pprint_by_lock.setdefault(lock, set()).add(frozenset(roster))
-
-        result = {'paired': paired, 'n87': n87_by_lock, 'n88': n88_done,
-                  'pprint': pprint_by_lock}
-        _INDEX_CACHE, _INDEX_EXPIRES = result, time.monotonic() + _INDEX_TTL_SECONDS
+            identity=_verified_json(s3,bucket,base,commit,'source_identity.json')
+            if identity and native.HEX.fullmatch(identity.get('source_lock') or '') and isinstance(identity.get('selected_pages'),list):
+                pprint[did]={'lock_id':identity['source_lock'],'pages':sorted(identity['selected_pages'])}
+            else:
+                observable=_verified_json(s3,bucket,base,commit,'observable_lock.json')
+                if observable:
+                    legacy.append({'dataset_id':did,'pages':observable.get('pages',[]),
+                                   'operator_sha256':observable.get('operator_source_sha256')})
+        result={'paired':paired,'n87':n87,'n88':n88,'pprint':pprint,'legacy':legacy}
+        _INDEX_CACHE=result
+        _INDEX_EXPIRES=time.monotonic()+_INDEX_TTL_SECONDS
         return result
 
 
-def _stage_plan(s3, bucket, lock_id, pages, index=None):
-    index = index if index is not None else _inventory(s3, bucket)
-    selected = frozenset(pages)
-    n87 = {'status': 'missing', 'id': None}
-    n88 = {'status': 'missing', 'id': None}
-    pprint = {'status': 'missing', 'id': None}
-    for identity, roster in index['n87'].get(lock_id, []):
-        if roster != selected:
-            continue
-        n87 = {'status': 'complete', 'id': identity}
-        if identity in index['n88']:
-            n88 = {'status': 'complete', 'id': identity}
-            break
-    if selected in index['pprint'].get(lock_id, set()):
-        pprint = {'status': 'complete', 'id': lock_id}
-    return {'n87': n87, 'n88': n88, 'pprint': pprint}
-
-
 def _manifest_pages(manifest):
-    # Fail closed for older schemas whose roster is not explicit.
-    for key in ('selected_pages', 'pages'):
-        value = manifest.get(key)
-        if isinstance(value, list):
-            if all(isinstance(x, str) for x in value):
-                return value
-            if all(isinstance(x, dict) and isinstance(x.get('page'), str) for x in value):
+    for key in ('selected_pages','pages'):
+        value=manifest.get(key)
+        if isinstance(value,list):
+            if all(isinstance(x,str) for x in value): return value
+            if all(isinstance(x,dict) and isinstance(x.get('page'),str) for x in value):
                 return [x['page'] for x in value]
     return None
 
 
+def _stage_plan(s3,bucket,lock_id,pages,index=None):
+    index=index if index is not None else _inventory(s3,bucket)
+    roster=sorted(pages)
+    n87=next(((rid,row) for rid,row in index['n87'].items()
+              if row['lock_id']==lock_id and row['pages']==roster),None)
+    n88=next(((did,row) for did,row in index['n88'].items()
+              if n87 and row['n87_id']==n87[0]),None)
+    pp=next(((did,row) for did,row in index['pprint'].items()
+             if row['lock_id']==lock_id and row['pages']==roster),None)
+    return {'n87':{'status':'complete' if n87 else 'missing','id':n87[0] if n87 else None},
+            'n88':{'status':'complete' if n88 else 'missing','id':n88[0] if n88 else None},
+            'pprint':{'status':'complete' if pp else 'unverified' if index['legacy'] else 'missing',
+                      'id':pp[0] if pp else None}}
+
+
 @router.get('/build-plan')
 def build_plan(lock_id: str, pages: str):
-    if not native.HEX.fullmatch(lock_id):
-        raise HTTPException(422, 'Invalid release identity')
-    selected = [x for x in pages.split(',') if x]
-    if not selected or len(set(selected)) != len(selected):
-        raise HTTPException(422, 'Select valid pages')
-    s3, bucket = native.connection()
-    return _stage_plan(s3, bucket, lock_id, selected)
+    if not native.HEX.fullmatch(lock_id): raise HTTPException(422,'Invalid release identity')
+    roster=[x for x in pages.split(',') if x]
+    if not roster or len(set(roster))!=len(roster): raise HTTPException(422,'Invalid page selection')
+    s3,bucket=native.connection()
+    return _stage_plan(s3,bucket,lock_id,roster)
 
 
-def _classify_releases(index):
-    """Fail closed when historical p_print provenance cannot be established.
-
-    A release without N87 evidence is a genuinely new build. Once N87 exists,
-    legacy p_print evidence without source identity makes completion ambiguous.
-    """
-    ready, reconciliation, complete = [], [], []
-    legacy = index.get('legacy_pprint_count', 0) > 0
-    for lock_id in index['paired']:
-        n87 = index['n87'].get(lock_id, [])
-        if not n87:
-            ready.append({'lock_id': lock_id, 'reason': 'No N87 evidence recorded'})
+@router.get('/stage-queues')
+def stage_queues():
+    s3,bucket=native.connection()
+    idx=_inventory(s3,bucket)
+    locks_with_n87={row['lock_id'] for row in idx['n87'].values()}
+    ready_n87=[{'lock_id':lock} for lock in idx['paired'] if lock not in locks_with_n87]
+    ready_n88=[{'release_id':rid,'lock_id':row['lock_id'],'pages':row['pages']}
+               for rid,row in idx['n87'].items()
+               if not any(n['n87_id']==rid for n in idx['n88'].values())]
+    completed={(row['lock_id'],tuple(row['pages'])) for row in idx['pprint'].values()}
+    ready_pprint=[]
+    for did,row in idx['n88'].items():
+        if (row['lock_id'],tuple(row['pages'])) in completed:
             continue
-        finished = any(identity in index['n88'] and roster in index['pprint'].get(lock_id, set())
-                       for identity, roster in n87)
-        if finished:
-            complete.append({'lock_id': lock_id})
-        elif legacy:
-            reconciliation.append({'lock_id': lock_id,
-                'reason': 'Historical p_print source identity unverified'})
-        else:
-            ready.append({'lock_id': lock_id, 'reason': 'One or more datasets not committed'})
-    return {'releases': ready, 'reconciliation': reconciliation, 'complete_count': len(complete)}
+        ready_pprint.append({'dataset_id':did,'lock_id':row['lock_id'],
+                            'pages':row['pages'],
+                            'status':'reconciliation_required' if idx['legacy'] else 'ready'})
+    return {'n87':ready_n87,'n88':ready_n88,'pprint':ready_pprint,
+            'historical_unverified':len(idx['legacy'])}
 
 
 @router.get('/pending-build-releases')
 def pending_build_releases():
-    s3, bucket = native.connection()
-    return _classify_releases(_inventory(s3, bucket))
+    # Compatibility with earlier clients: stage 1 only, not every incomplete stage.
+    return {'releases':stage_queues()['n87']}
