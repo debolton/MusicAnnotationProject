@@ -120,7 +120,7 @@
       enableButtons();
     }
 async function inspectRelease(forcedLock = '') {
-    lock = forcedLock || $('release').value;
+    lock = typeof forcedLock === 'string' ? (forcedLock || $('release').value) : $('release').value;
 
     $('pages').replaceChildren();
     enableButtons();
@@ -355,10 +355,9 @@ async function inspectRelease(forcedLock = '') {
     }
   }
 
-  $('release').addEventListener(
-    'change',
-    inspectRelease
-  );
+  $('release').addEventListener('change', () => selectStage('n87'));
+  $('stage-n88').addEventListener('change', () => selectStage('n88'));
+  $('stage-pprint').addEventListener('change', () => selectStage('pprint'));
 
   $('n87').addEventListener(
     'change',
