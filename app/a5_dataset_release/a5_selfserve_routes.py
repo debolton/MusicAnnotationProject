@@ -90,10 +90,32 @@ def restore(s3, bucket, prefix, folder):
         dest.write_bytes(raw)
 
 
+def completed_n88_sources(s3, bucket):
+    """A source is complete only when its N88 manifest is covered by COMMIT."""
+    completed = set()
+    for identity in list_commits(s3, bucket, N88):
+        base = N88 + identity + '/'
+        commit = native.json_at(s3, bucket, base + 'COMMIT.json')
+        files = commit.get('files') or {}
+        expected = files.get('dataset_manifest.json')
+        if commit.get('schema') != 'a5-build-only-v1' or not expected:
+            continue
+        raw = native.read(s3, bucket, base + 'dataset_manifest.json')
+        if sha(raw) != expected:
+            raise HTTPException(409, 'N88 manifest hash mismatch: ' + identity)
+        manifest = json.loads(raw)
+        source = manifest.get('source_n87_release')
+        if (native.HEX.fullmatch(source or '') and
+                manifest.get('status') == 'BUILD_COMPLETE_TRAINING_BLOCKED' and
+                manifest.get('training_ready') is False):
+            completed.add(source)
+    return completed
+
+
 @router.get('/n87-releases')
 def n87_releases():
     s3, bucket = native.connection()
-    return {'releases': list_commits(s3, bucket, N87)}
+    return {'releases': sorted(set(list_commits(s3, bucket, N87)) - completed_n88_sources(s3, bucket))}
 
 
 @router.get('/n88-datasets')
@@ -103,7 +125,7 @@ def n88_datasets():
     for identity in list_commits(s3, bucket, N88):
         m = native.json_at(s3, bucket, N88 + identity + '/dataset_manifest.json')
         rows.append({'dataset_id': identity, 'pages': m['pages'],
-                     'status': m['status'], 'training_ready': False})
+                     'status': m['status'], 'training_ready': False, 'source_n87_release': m.get('source_n87_release')})
     return {'datasets': rows}
 
 
@@ -181,6 +203,10 @@ def build_n88(req: Release):
     import pandas as pd
 
     s3, bucket = native.connection()
+    if req.release_id not in list_commits(s3, bucket, N87):
+        raise HTTPException(404, 'N87 evidence not committed')
+    if req.release_id in completed_n88_sources(s3, bucket):
+        raise HTTPException(409, 'N88 dataset already committed for this N87 release')
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         src = root / 'source'

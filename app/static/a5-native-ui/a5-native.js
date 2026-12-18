@@ -399,7 +399,44 @@
     } catch (error) { message('pprint-status','p_print build blocked: '+error.message); }
     finally { busy = false; enableButtons(); }
   }
-  $('pprint-build').addEventListener('click',buildPPrint);
+      async function buildAll() {
+      const sourceLock = lock;
+      const pages = selected();
+      if (!sourceLock || !pages.length || busy) return;
+      busy = true;
+      enableButtons();
+      const progress = $('build-all-progress');
+      progress.replaceChildren();
+      function step(text) {
+        const li = document.createElement('li');
+        li.textContent = text;
+        progress.append(li);
+        message('build-all-status', text);
+      }
+      let n87 = '';
+      try {
+        step('Creating N87 evidence...');
+        const evidence = await api('publish-n87', post({lock_id: sourceLock, pages}));
+        n87 = evidence.release_id;
+        step('N87 evidence saved: ' + n87);
+        step('Creating N88 observable-channel dataset...');
+        const n88 = await api('build-n88-from-s3', post({release_id: n87}));
+        step('N88 dataset created: ' + n88.dataset_id);
+        step('Creating V8.9 p_print dataset...');
+        const pprint = await api('build-pprint-from-s3', post({lock_id: sourceLock, pages}));
+        step('V8.9 p_print dataset created: ' + pprint.dataset_id);
+        message('build-all-status', 'All three datasets created. Training approval is separate.');
+        await Promise.all([loadReleases(), loadN87Releases(), loadDatasets(), loadPPrint()]);
+      } catch (error) {
+        step('Build stopped: ' + error.message);
+        if (n87) step('N87 evidence was saved; its ID is ' + n87 + '. Existing results are retained.');
+      } finally {
+        busy = false;
+        enableButtons();
+      }
+    }
+    $('build-all').addEventListener('click', buildAll);
+$('pprint-build').addEventListener('click',buildPPrint);
   $('pprint-refresh').addEventListener('click',loadPPrint);
   loadPPrint();
   loadReleases();

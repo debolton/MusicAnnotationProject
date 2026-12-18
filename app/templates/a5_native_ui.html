@@ -79,8 +79,15 @@ Only pages with approved masks and accepted registration are selectable. Dataset
 </p>
 </section>
 
-<section>
-<h2>3. Generate and save N87 evidence</h2>
+  <section id="dataset-runner">
+    <h2>3. Build datasets</h2>
+    <p>Run N87 evidence, N88 observable channels and V8.9 p_print dataset creation for the selected approved pages.</p>
+    <button type="button" id="build-all" disabled>Build datasets</button>
+    <p id="build-all-status" class="status" role="status" aria-live="polite">Select an eligible release and approved pages.</p>
+    <ol id="build-all-progress" aria-label="Dataset build stages"></ol>
+    <details id="individual-builders"><summary>Individual dataset builders and advanced controls</summary>
+  <section>
+  <h2>3A. Generate and save N87 evidence</h2>
 
 <p>
 Runs the installed YOLO detector and frozen V8.9 operator
@@ -134,8 +141,8 @@ No manual upload required.
 <tr>
   <th>Dataset ID</th>
   <th>Pages</th>
-  <th>Build status</th>
-  <th>Training readiness</th>
+  <th>Dataset status</th>
+  <th>Next step</th>
 </tr>
 </thead>
 <tbody id="datasets"></tbody>

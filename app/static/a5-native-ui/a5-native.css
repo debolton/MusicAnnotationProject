@@ -66,3 +66,8 @@ select:focus-visible,
 input:focus-visible {
   outline: 3px solid #ed9d25;
 }
+
+#dataset-runner > #build-all {font-weight:750;font-size:1.12rem;padding:14px 24px;}
+#individual-builders {margin-top:18px;border-top:1px solid #cbd7e5;padding-top:14px;}
+#individual-builders > summary {cursor:pointer;font-weight:700;padding:8px;}
+#build-all-progress li {padding:5px 0;}
