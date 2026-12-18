@@ -287,7 +287,7 @@ def releases():
     return {"releases": [{"lock_id": lock} for lock in sorted(found - completed)]}
 
 
-@router.get("/inspect")
+
 def registration_approval_label(m):
     """Presentation only: never infer accepted provenance from the original gate."""
     review = m.get("registration_review") or {}
@@ -305,7 +305,7 @@ def registration_approval_label(m):
         return "Automatic alignment approved"
     return "Alignment approved (method unverified)"
 
-
+@router.get("/inspect")
 def inspect(lock_id: str):
     s3, bucket = connection()
     commit = committed(s3, bucket, lock_id)
