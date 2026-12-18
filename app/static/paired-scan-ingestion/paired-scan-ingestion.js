@@ -269,11 +269,11 @@
         const rescueButton = document.createElement('button');
 
         rescueButton.type = 'button';
-        rescueButton.textContent = 'Rescue';
+        rescueButton.textContent = page.status === 'REGISTRATION_REVIEW' ? 'Review registration' : 'Rescue';
 
         rescueButton.addEventListener('click', () => {
           window.dispatchEvent(
-            new CustomEvent('mart:rescue-page', {
+            new CustomEvent(page.status === 'REGISTRATION_REVIEW' ? 'mart:registration-review-page' : 'mart:rescue-page', {
               detail: {
                 batch_id: batch.batch_id,
                 page: page.page

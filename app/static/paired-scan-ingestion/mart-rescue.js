@@ -2,7 +2,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const api='/api/paired-scan-ingestion';
-let proposal=null, ecc=null, refining=false, busy=false, serial=0, timer=null, zoom=1, loaded=false, drag=null;
+let reviewMode=false, reviewPage=null, proposal=null, ecc=null, refining=false, busy=false, serial=0, timer=null, zoom=1, loaded=false, drag=null;
 const batch=()=> $('psi-batches').value, page=()=> $('mart-rescue-page').value;
 const url=(b,p,s)=>`${api}/batches/${encodeURIComponent(b)}/pages/${encodeURIComponent(p)}/${s}`;
 const status=s=>{$('mart-refine-note').textContent=s;};
@@ -10,7 +10,7 @@ const report=x=>{$('mart-rescue-diagnostics').textContent=typeof x==='string'?x:
 async function json(u,opt={}){const r=await fetch(u,{cache:'no-store',...opt});if(!r.ok)throw Error(await r.text());return r.json();}
 async function img(u){return new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=()=>no(Error('Cannot load preview'));i.src=u;});}
 function resetInputs(){for(const id of ['mart-dx','mart-dy','mart-rot'])$(id).value='0';$('mart-scale').value='1';}
-function buttons(){const pending=busy||!!timer;for(const id of ['mart-dx','mart-dy','mart-rot','mart-scale'])$(id).disabled=!refining && $('mart-rescue-method').value!=='manual';
+function buttons(){if(reviewMode)return;const pending=busy||!!timer;for(const id of ['mart-dx','mart-dy','mart-rot','mart-scale'])$(id).disabled=!refining && $('mart-rescue-method').value!=='manual';
  $('mart-propose').disabled=pending||refining||!loaded;
  $('mart-refine').disabled=pending||!ecc||refining;
  $('mart-save-refine').disabled=pending||!refining;
@@ -90,6 +90,48 @@ async function decide(decision){if(!proposal||busy||timer)return;const id=propos
  if(decision==='ACCEPT'&&result.status==='NEEDS_REVIEW'){document.dispatchEvent(new CustomEvent('mart:rescue-accepted',{detail:{batch_id:b,page:p}}));$('psi-refresh')?.click();$('mart-rescue-dialog').close();await refresh();}
  else{invalidate();status('Decision recorded.');}}
  catch(e){report(e.message);}finally{busy=false;buttons();}}
+// Automatic SIFT/RANSAC registration review. Never proposes or commits ECC.
+function reviewUI(){
+ let panel=$('mart-auto-review');
+ if(!panel){
+  panel=document.createElement('section');panel.id='mart-auto-review';
+  panel.style.cssText='padding:12px;border:1px solid #aab7c5;background:#f5f8fc;margin:12px 0';
+  panel.innerHTML='<strong>Review existing SIFT/RANSAC alignment</strong><p id="mart-auto-summary"></p><label>Decision notes <input id="mart-auto-notes" type="text" minlength="5" style="width:65%" placeholder="Reason for decision"></label> <button id="mart-auto-accept" type="button">Accept existing registration</button> <button id="mart-auto-reject" type="button">Reject registration</button>';
+  $('mart-viewport').parentElement.insertBefore(panel,$('mart-viewport'));
+  $('mart-auto-accept').onclick=()=>reviewDecision(true);
+  $('mart-auto-reject').onclick=()=>reviewDecision(false);
+ }
+ panel.hidden=!reviewMode;
+ for(const id of ['mart-rescue-page','mart-rescue-method','mart-propose','mart-refine','mart-save-refine','mart-accept','mart-reject','mart-dx','mart-dy','mart-rot','mart-scale']){
+  const el=$(id);if(el)el.disabled=reviewMode;
+ }
+}
+async function startRegistrationReview(p){
+ invalidate();reviewMode=true;reviewPage=p;loaded=false;reviewUI();
+ const b=batch();open();status('Loading existing SIFT/RANSAC alignment...');
+ try{
+  const record=await json(`${api}/batches/${encodeURIComponent(b)}`);
+  const item=(record.pages||[]).find(x=>x.page===p);
+  if(!item||item.status!=='REGISTRATION_REVIEW')throw Error('Page is no longer awaiting registration review');
+  const images=await Promise.all(['clean','returned'].map(k=>img(url(b,p,'image/'+k+'?v='+Date.now()))));
+  $('mart-clean').src=images[0].src;$('mart-aligned').src=images[1].src;
+  $('mart-clean').hidden=false;$('mart-aligned').hidden=false;
+  $('mart-aligned').style.opacity=Number($('mart-alpha').value)/100;
+  $('mart-auto-summary').textContent=`${p} | Original automatic registration | Inliers: ${item.registration?.inlier_percentage ?? 'not available'}% | Gate: ${item.registration?.automatic_gate ?? 'review'}. No ECC recalculation.`;
+  loaded=true;fit();status('Inspect alignment and record your decision.');
+ }catch(e){report(e.message);status('Could not load existing registration.');}
+}
+async function reviewDecision(accepted){
+ if(busy||!loaded||!reviewPage)return;
+ const notes=$('mart-auto-notes').value.trim();if(notes.length<5){report('Enter at least 5 characters of decision notes.');return;}
+ busy=true;$('mart-auto-accept').disabled=true;$('mart-auto-reject').disabled=true;
+ try{
+  const result=await json(url(batch(),reviewPage,'registration-review'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({accepted,notes})});
+  if(accepted&&result.status!=='NEEDS_REVIEW')throw Error('Backend did not confirm NEEDS_REVIEW');
+  status(accepted?'Existing registration accepted.':'Rejection recorded; registration remains pending.');
+  $('psi-refresh')?.click();$('mart-rescue-dialog').close();reviewMode=false;reviewPage=null;reviewUI();await refresh();
+ }catch(e){report(e.message);}finally{busy=false;$('mart-auto-accept').disabled=false;$('mart-auto-reject').disabled=false;}
+}
 function open(){const d=$('mart-rescue-dialog');if(!d.open)d.showModal();fit();}
 window.addEventListener('DOMContentLoaded',()=>{
  const section=$('mart-rescue'),dialog=document.createElement('dialog');dialog.id='mart-rescue-dialog';dialog.setAttribute('aria-label','Registration rescue');
@@ -110,15 +152,10 @@ window.addEventListener('DOMContentLoaded',()=>{
  v.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,l:v.scrollLeft,t:v.scrollTop};v.setPointerCapture(e.pointerId);});
  v.addEventListener('pointermove',e=>{if(drag){v.scrollLeft=drag.l+drag.x-e.clientX;v.scrollTop=drag.t+drag.y-e.clientY;}});
  for(const name of ['pointerup','pointercancel'])v.addEventListener(name,()=>drag=null);
- const onRescue=e=>{const selected=e.detail?.page;refresh(selected).then(()=>open()).catch(err=>report(err.message));};
+ const onRescue=e=>{reviewMode=false;reviewPage=null;reviewUI();const selected=e.detail?.page;refresh(selected).then(()=>open()).catch(err=>report(err.message));};
  document.addEventListener('mart:rescue-page',onRescue);
  window.addEventListener('mart:rescue-page',onRescue);
- // Also handle row actions even when the main frontend does not emit a custom event.
- $('psi-rows').addEventListener('click',e=>{const button=e.target.closest('button');if(!button||!/rescue/i.test(button.textContent))return;
- const row=button.closest('tr');const name=row?.querySelector('td')?.textContent?.trim();if(!name)return;
- // Allow the main page handler to finish, then open the modal.
- setTimeout(()=>{refresh(name).then(open).catch(err=>report(err.message));},0);
- });
+ window.addEventListener('mart:registration-review-page',e=>startRegistrationReview(e.detail?.page));
  buttons();refresh();
 });
 })();
