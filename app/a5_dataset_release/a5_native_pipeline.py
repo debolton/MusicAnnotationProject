@@ -288,6 +288,24 @@ def releases():
 
 
 @router.get("/inspect")
+def registration_approval_label(m):
+    """Presentation only: never infer accepted provenance from the original gate."""
+    review = m.get("registration_review") or {}
+    registration = m.get("registration") or {}
+    # Explicit accepted method/evidence is authoritative; the automatic gate is not.
+    evidence = review.get("accepted_registration") or review.get("accepted_evidence") or {}
+    if not isinstance(evidence, dict):
+        evidence = {}
+    method = str(evidence.get("method") or review.get("accepted_method") or registration.get("accepted_method") or "").lower()
+    if not (review.get("accepted") or registration.get("accepted")):
+        return "Approval method not recorded"
+    if any(token in method for token in ("manual", "ecc", "affine_rescue", "euclidean")):
+        return "Manual alignment approved"
+    if any(token in method for token in ("sift", "ransac", "automatic", "original")):
+        return "Automatic alignment approved"
+    return "Alignment approved (method unverified)"
+
+
 def inspect(lock_id: str):
     s3, bucket = connection()
     commit = committed(s3, bucket, lock_id)
@@ -301,6 +319,7 @@ def inspect(lock_id: str):
                         "source_group": m.get("source_group"),
                         "approved": m.get("review", {}).get("approved"),
                         "registration_gate": m.get("registration", {}).get("automatic_gate"),
+                        "registration_approval": registration_approval_label(m),
                         "eligibility": m.get("training_eligibility"),
                         "warnings": page_gate(m)})
     return {"lock_id": lock_id, "commit": commit, "pages": records,

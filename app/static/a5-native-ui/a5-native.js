@@ -149,8 +149,8 @@
           page.page,
           page.source_group,
           page.approved ? 'Approved' : 'Not approved',
-          page.registration_gate,
-          page.eligibility
+          page.registration_approval || "Alignment approved (method unverified)",
+          page.approved ? "Ready for dataset creation" : "Not ready for dataset creation"
         ];
 
         for (const value of values) {
