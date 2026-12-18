@@ -74,6 +74,7 @@ def build_pprint_from_s3(req: Pages):
                 'source_lock': req.lock_id, 'selected_pages': sorted(req.pages),
                 'training_authorised': False}, sort_keys=True))
             selfserve.publish(s3, bucket, PREFIX + identity + '/', output)
+            selfserve._invalidate_inventory()
             return {'dataset_id': identity, 'pages': result['candidate_pages'],
                     'eligible': result['eligible'], 'status': result['status'],
                     'training_ready': False}

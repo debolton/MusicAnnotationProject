@@ -19,6 +19,7 @@ from . import a5_native_pipeline as native
 router = APIRouter(prefix='/api/a5-native', tags=['A5 self-serve'])
 N87 = 'music_annotation_evidence/a5_n87/releases/'
 N88 = 'music_annotation_evidence/a5_n88/datasets/'
+RECON = 'music_annotation_evidence/v89_p_print/reconciliation/v1/'
 
 
 class Pages(BaseModel):
@@ -345,6 +346,18 @@ def _inventory(s3, bucket):
             if identity and native.HEX.fullmatch(identity.get('source_lock') or '') and isinstance(identity.get('selected_pages'),list):
                 pprint[did]={'lock_id':identity['source_lock'],'pages':sorted(identity['selected_pages'])}
             else:
+                sidekey=RECON+did+'.json'
+                try:
+                    side=json.loads(native.read(s3,bucket,sidekey))
+                except Exception as exc:
+                    if 'NoSuchKey' not in str(exc) and '404' not in str(exc) and 'Not Found' not in str(exc):
+                        raise
+                    side=None
+                if side and side.get('schema')=='a5-pprint-reconciliation-v1' and side.get('dataset_id')==did and native.HEX.fullmatch(side.get('source_lock') or '') and isinstance(side.get('selected_pages'),list) and side.get('verified') is True:
+                    observable_check=_verified_json(s3,bucket,base,commit,'observable_lock.json')
+                    if observable_check and sha(json.dumps(observable_check,sort_keys=True).encode())==side.get('observable_semantic_json_sha256'):
+                        pprint[did]={'lock_id':side['source_lock'],'pages':sorted(side['selected_pages'])}
+                        continue
                 observable=_verified_json(s3,bucket,base,commit,'observable_lock.json')
                 if observable:
                     legacy.append({'dataset_id':did,'pages':observable.get('pages',[]),
@@ -376,7 +389,7 @@ def _stage_plan(s3,bucket,lock_id,pages,index=None):
              if row['lock_id']==lock_id and row['pages']==roster),None)
     return {'n87':{'status':'complete' if n87 else 'missing','id':n87[0] if n87 else None},
             'n88':{'status':'complete' if n88 else 'missing','id':n88[0] if n88 else None},
-            'pprint':{'status':'complete' if pp else 'unverified' if index['legacy'] else 'missing',
+            'pprint':{'status':'complete' if pp else 'unverified' if any(sorted(p.get('page') for p in row['pages'] if isinstance(p,dict))==roster for row in index['legacy']) else 'missing',
                       'id':pp[0] if pp else None}}
 
 
@@ -414,3 +427,83 @@ def stage_queues():
 def pending_build_releases():
     # Compatibility with earlier clients: stage 1 only, not every incomplete stage.
     return {'releases':stage_queues()['n87']}
+
+
+class ReconciliationCommit(BaseModel):
+    dataset_id: str
+    source_lock: str
+
+
+def _audit_legacy(s3,bucket,index):
+    from . import v89_p_print_dataset_builder as builder
+    from . import a5_pprint_routes as pp
+    operator_path=os.getenv('A5_N87_V89_OPERATOR','')
+    operator_hash=sha(Path(operator_path).read_bytes()) if operator_path and Path(operator_path).is_file() else None
+    operator=None
+    results=[]
+    for legacy in index['legacy']:
+        did=legacy['dataset_id']
+        base=pp.PREFIX+did+'/'
+        commit=native.json_at(s3,bucket,base+'COMMIT.json')
+        observable=_verified_json(s3,bucket,base,commit,'observable_lock.json')
+        roster=sorted(x['page'] for x in observable.get('pages',[]) if isinstance(x,dict) and isinstance(x.get('page'),str))
+        result={'dataset_id':did,'status':'unverified','candidates':[],'pages':roster}
+        if not roster or len(roster)!=len(observable.get('pages',[])):
+            result['reason']='Invalid page roster';results.append(result);continue
+        if operator_hash!=observable.get('operator_source_sha256'):
+            result['reason']='Frozen operator source hash differs or is unavailable';results.append(result);continue
+        if operator is None: operator=builder.frozen_module(operator_path)
+        for lock in index['paired']:
+            if not native.HEX.fullmatch(lock):continue
+            if sorted(native.list_pages(s3,bucket,lock))!=roster:continue
+            matched=True
+            for entry in observable['pages']:
+                page=entry['page']
+                m=native.metadata(s3,bucket,lock,page)
+                if m.get('source_group')!=entry.get('source_group'):
+                    matched=False;break
+                files=native.verified_files(s3,bucket,lock,page,m)
+                obs=cv2.imdecode(np.frombuffer(files['returned_aligned.png'],np.uint8),cv2.IMREAD_GRAYSCALE)
+                seed=cv2.imdecode(np.frombuffer(files['authoritative_mask.png'],np.uint8),cv2.IMREAD_GRAYSCALE)
+                if obs is None or seed is None:
+                    matched=False;break
+                hashes=entry.get('observable_semantic_hashes') or {}
+                prepared=(operator.prepare_mask(seed)>0).astype(np.uint8)
+                if builder.array_sha(obs)!=hashes.get('obs') or builder.array_sha(prepared)!=hashes.get('mask'):
+                    matched=False;break
+            if matched:result['candidates'].append(lock)
+        result['status']='matched' if len(result['candidates'])==1 else 'ambiguous' if result['candidates'] else 'unmatched'
+        result['observable_semantic_json_sha256']=sha(json.dumps(observable,sort_keys=True).encode())
+        results.append(result)
+    return results
+
+
+@router.get('/pprint-reconciliation-audit')
+def pprint_reconciliation_audit():
+    s3,bucket=native.connection()
+    rows=_audit_legacy(s3,bucket,_inventory(s3,bucket))
+    return {'read_only':True,'datasets':rows,'matched':sum(x['status']=='matched' for x in rows)}
+
+
+@router.post('/pprint-reconciliation-commit')
+def pprint_reconciliation_commit(req: ReconciliationCommit):
+    if not native.HEX.fullmatch(req.dataset_id) or not native.HEX.fullmatch(req.source_lock):
+        raise HTTPException(422,'Invalid identity')
+    s3,bucket=native.connection()
+    matches=[x for x in _audit_legacy(s3,bucket,_inventory(s3,bucket)) if x['dataset_id']==req.dataset_id]
+    if len(matches)!=1 or matches[0]['status']!='matched' or matches[0]['candidates']!=[req.source_lock]:
+        raise HTTPException(409,'Unique hash-verified source match required')
+    row=matches[0]
+    payload={'schema':'a5-pprint-reconciliation-v1','dataset_id':req.dataset_id,'source_lock':req.source_lock,
+             'selected_pages':row['pages'],'observable_semantic_json_sha256':row['observable_semantic_json_sha256'],
+             'verified':True,'method':'observed-and-prepared-mask-array-sha256'}
+    raw=json.dumps(payload,sort_keys=True,separators=(',',':')).encode()
+    key=RECON+req.dataset_id+'.json'
+    try:
+        s3.put_object(Bucket=bucket,Key=key,Body=raw,IfNoneMatch='*')
+    except Exception:
+        try: existing=native.read(s3,bucket,key)
+        except Exception: raise
+        if existing!=raw:raise HTTPException(409,'Conflicting reconciliation evidence already exists')
+    _invalidate_inventory()
+    return {'dataset_id':req.dataset_id,'source_lock':req.source_lock,'status':'reconciled'}
