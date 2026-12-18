@@ -19,7 +19,7 @@ def mount_pprint_training(app):
     root=Path(__file__).resolve().parent
     @app.get('/pprint-training',include_in_schema=False, response_class=HTMLResponse)
     def page(request: Request):return templates.TemplateResponse('pprint_training_ui.html', {"request": request}, media_type='text/html')
-    @app.get('/static/pprint-training/pprint_training.css',include_in_schema=False)
+    @app.get('/pprint-training/assets/pprint_training.css',include_in_schema=False)
     def css():return FileResponse(root/'pprint_training.css',media_type='text/css')
     @app.get('/static/pprint-training/pprint_training.js',include_in_schema=False)
     def js():return FileResponse(root/'pprint_training.js',media_type='application/javascript')
