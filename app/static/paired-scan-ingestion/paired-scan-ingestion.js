@@ -69,22 +69,8 @@
     }
   }
   async function inspect(page) {
-    state.page = page; $('psi-review').hidden = false; $('psi-current-page').textContent = `· ${page}`;
-    for (const kind of ['clean', 'returned', 'overlay', 'candidate']) $('psi-image-' + kind).src = url(page, kind);
-    $('psi-notes').value = '';
-    const record = state.batch.pages.find(p => p.page === page);
-    $('psi-registration-status').textContent = ['REGISTRATION_FAILED','RESCUE_REQUIRED'].includes(record.status) ? 'Registration requires operator rescue.' : record.registration?.automatic_gate === 'REVIEW' ? 'Alignment completed. Please check the comparison while reviewing the mask.' : 'Alignment completed.';
-    $('psi-retry').hidden = record.status !== 'REGISTRATION_FAILED';
-      if (!$('psi-qa').hidden) { $('psi-qa').hidden=true; qa=null; dirty=false; }
-    $('psi-review').scrollIntoView({behavior: 'smooth', block: 'start'});
-  }
-  async function review(approved) {
-    if (!state.page) throw new Error('Select a page first');
-    if (approved && dirty) await qaSave();
-    const notes = $('psi-notes').value.trim();
-    const reviewNotes = notes.length >= 5 ? notes : 'Mask visually reviewed in paired-scan editor';
-    await api(`/batches/${state.batch.batch_id}/pages/${encodeURIComponent(state.page)}/review`, json('POST', {approved, notes: reviewNotes}));
-    message(`${state.page}: ${approved ? 'approved' : 'returned for correction'}`); await loadBatch();
+    state.page = page;
+    await qaOpen();
   }
     // Whole-page QA editor. Mask coordinates always refer to source-image pixels.
     let dirty=false, qa=null, qaUndo=[], qaRedo=[], qaDrawing=false, qaLast=null, qaPanning=false, qaPanStart=null;
@@ -104,7 +90,7 @@
     const qaToolbar=$('psi-qa-tool')?.closest('.psi-qa-toolbar') || $('psi-qa-save')?.parentElement;
     if(qaToolbar)qaToolbar.append(zoomTools);else qaStage.parentElement.insertBefore(zoomTools,qaStage);
     function qaSnapshot(){if(!qa)return;qaUndo.push(qa.mask.slice());if(qaUndo.length>25)qaUndo.shift();qaRedo=[];}
-    function qaFit(){if(!qa)return;const width=Math.max(100,qaStage.clientWidth-32),height=Math.max(100,qaStage.clientHeight-32);qaSetZoom(Math.min(width/qa.w,height/qa.h,1),null);qaStage.scrollTop=0;qaStage.scrollLeft=0;}
+    function qaFit(){if(!qa)return;const width=Math.max(100,qaStage.clientWidth-32),height=Math.max(100,qaStage.clientHeight-32);qaSetZoom(Math.min(0.9*width/qa.w,1),null);qaStage.scrollTop=0;qaStage.scrollLeft=0;}
     function qaSetZoom(value,anchor){if(!qa)return;const old=qa.scale;const next=Math.max(.08,Math.min(8,value));
       let imageX=0,imageY=0;
       if(anchor){const rect=qaCanvas.getBoundingClientRect();imageX=(anchor.x-rect.left)/old;imageY=(anchor.y-rect.top)/old;}
@@ -167,8 +153,22 @@
     $('psi-qa-brush').addEventListener('input',()=>qaCursorUpdate());
     $('psi-qa-tool').addEventListener('change',()=>{qaCanvas.style.cursor=$('psi-qa-tool').value==='pan'?'grab':'none';qaCursorUpdate();});
     $('psi-qa-alpha').addEventListener('input',qaRender);
-    $('psi-open-qa').addEventListener('click',e=>busy(e.target,qaOpen));
-    $('psi-qa-close').addEventListener('click',()=>{if(dirty&&!confirm('Discard unsaved edits?'))return;$('psi-qa').hidden=true;qa=null;dirty=false;cursor.hidden=true;});
+    
+    function qaClose(){ $('psi-qa').hidden=true;qa=null;dirty=false;cursor.hidden=true; }
+    $('psi-qa-cancel').addEventListener('click',()=>{if(dirty&&!confirm('Discard unsaved edits?'))return;qaClose();});
+    $('psi-qa-approve').addEventListener('click',e=>busy(e.target,async()=>{
+      if(!qa || !state.batch || !state.page)throw Error('No mask is open');
+      const button=$('psi-qa-approve'),cancel=$('psi-qa-cancel');
+      button.disabled=true;cancel.disabled=true;
+      try {
+        const saved=await qaSave();
+        if(!saved || !saved.mask_sha256)throw Error('Mask save was not verified; approval cancelled');
+        const notes=$('psi-qa-notes').value.trim();
+        const result=await api(`/batches/${state.batch.batch_id}/pages/${encodeURIComponent(state.page)}/review`,json('POST',{approved:true,notes:notes.length>=5?notes:'Mask visually reviewed in paired-scan editor'}));
+        if(result.status!=='REVIEWED')throw Error('Approval not confirmed by server');
+        qaClose();await loadBatch();message(`${state.page}: mask saved and approved`);
+      }finally{button.disabled=false;cancel.disabled=false;}
+    }));
     $('psi-qa-undo').addEventListener('click',()=>{if(qa&&qaUndo.length){qaRedo.push(qa.mask.slice());qa.mask=qaUndo.pop();dirty=true;qaRender();}});
     $('psi-qa-redo').addEventListener('click',()=>{if(qa&&qaRedo.length){qaUndo.push(qa.mask.slice());qa.mask=qaRedo.pop();dirty=true;qaRender();}});
     $('psi-qa-reset').addEventListener('click',e=>busy(e.target,qaOpen));
@@ -176,7 +176,7 @@
     async function qaSave(){if(!qa)throw Error('Open mask editor first');const c=document.createElement('canvas');c.width=qa.w;c.height=qa.h;
       const cx=c.getContext('2d'),pixels=cx.createImageData(qa.w,qa.h);for(let i=0;i<qa.mask.length;i++){const k=i*4;pixels.data[k]=pixels.data[k+1]=pixels.data[k+2]=qa.mask[i];pixels.data[k+3]=255;}cx.putImageData(pixels,0,0);
       const blob=await new Promise(resolve=>c.toBlob(resolve,'image/png'));if(!blob)throw Error('PNG encoding failed');const form=new FormData();form.append('mask',blob,'reviewed-mask.png');
-      await api(`/batches/${state.batch.batch_id}/pages/${encodeURIComponent(state.page)}/mask`,{method:'PUT',body:form});dirty=false;qaUndo=[];qaRedo=[];qaStatus('Saved to batch manifest');qaRender();await loadBatch();
+      await api(`/batches/${state.batch.batch_id}/pages/${encodeURIComponent(state.page)}/mask`,{method:'PUT',body:form});dirty=false;qaUndo=[];qaRedo=[];qaStatus('Saved to batch manifest');qaRender();await loadBatch();return saved;
     }
     $('psi-qa-save').addEventListener('click',e=>busy(e.target,qaSave));
 $('psi-clean').addEventListener('change', e => $('psi-clean-count').textContent = `${e.target.files.length} clean file(s)`);
@@ -195,7 +195,7 @@ $('psi-clean').addEventListener('change', e => $('psi-clean-count').textContent 
   }));
   $('psi-refresh').addEventListener('click', e => busy(e.target, () => listBatches()));
   $('psi-batches').addEventListener('change', () => loadBatch().catch(e => message(e.message, true)));
-  $('psi-approve').addEventListener('click', e => busy(e.target, () => review(true)));
+
   $('psi-finish').addEventListener('click', e =>
     busy(e.target, async () => {
 

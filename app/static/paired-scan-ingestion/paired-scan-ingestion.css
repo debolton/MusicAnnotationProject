@@ -1202,3 +1202,8 @@
 .psi-qa #psi-qa-prev,.psi-qa #psi-qa-next,.psi-qa #psi-qa-tile,.psi-qa #psi-qa-position,.psi-qa #psi-qa-zoom{display:none!important}
 
 .psi-qa .psi-qa-whole-stage{align-items:initial!important;justify-content:initial!important}.psi-qa .psi-qa-whole-stage canvas{flex:none!important;object-fit:fill!important}
+
+/* Mask QA approval controls */
+#psi-qa-notes{width:100%;box-sizing:border-box;min-height:72px;margin:8px 0 14px;}
+#psi-qa-approve{background:#2b7059;color:white;font-weight:700;}
+#psi-qa-cancel{margin-left:auto;}

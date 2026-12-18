@@ -196,101 +196,7 @@
              Page review
              ================================================== -->
 <section id="mart-rescue" class="psi-panel" hidden aria-labelledby="mart-rescue-title"><div class="psi-heading"><h2 id="mart-rescue-title">3. Registration Rescue</h2></div><div class="mart-rescue-body"><p>Choose a failed page, propose an alignment, inspect the overlay and record your decision. Acceptance records your judgement. Operator acceptance commits this exact OpenCV preview and starts YOLO mask review. The original RANSAC gate remains unchanged.</p><label>Failed page <select id="mart-rescue-page"></select></label><label>Method <select id="mart-rescue-method"><option value="euclidean">ECC Euclidean</option><option value="translation">ECC translation</option><option value="affine">ECC affine</option><option value="staff_euclidean">Staff ECC Euclidean</option><option value="staff_affine">Staff ECC affine</option><option value="manual">Manual</option></select></label><div class="mart-rescue-controls"><label>X pixels <input id="mart-dx" type="number" value="0" step="1"></label><label>Y pixels <input id="mart-dy" type="number" value="0" step="1"></label><label>Rotation degrees <input id="mart-rot" type="number" value="0" step="0.1"></label><label>Scale <input id="mart-scale" type="number" value="1" step="0.001"></label><label>Overlay opacity <input id="mart-alpha" type="range" min="0" max="100" value="50"></label></div><button type="button" id="mart-propose">Propose alignment</button> <button type="button" id="mart-refine" disabled>Refine manually</button> <button type="button" id="mart-save-refine" disabled>Save refined proposal</button><span id="mart-refine-note" role="status">ECC proposal first, then adjust X/Y/rotation/scale live. Save before acceptance.</span><div class="mart-view-tools"><button type="button" id="mart-fit">Fit page</button><button type="button" id="mart-one">100%</button><button type="button" id="mart-minus">Zoom -</button><button type="button" id="mart-plus">Zoom +</button><button type="button" id="mart-full">Full screen</button><span id="mart-zoom-label" aria-live="polite"></span></div><div class="mart-rescue-preview" id="mart-viewport"><div class="mart-rescue-stage" id="mart-stage"><img id="mart-clean" alt="Clean source" hidden><img id="mart-aligned" alt="Returned source overlay" hidden></div></div><pre id="mart-rescue-diagnostics"></pre><label>Decision notes <input id="mart-notes" maxlength="2000"></label><button id="mart-accept" disabled>Record acceptance</button><button id="mart-reject" disabled>Reject proposal</button></div></section>
-<section aria-labelledby="psi-review-title" class="psi-panel" hidden="" id="psi-review">
-<div class="psi-heading">
-<h2 id="psi-review-title">4. Approve Page <span id="psi-current-page">
-</span>
-</h2>
-<p>
-                    Compare the clean reference with the aligned
-                    returned scan and inspect the proposed
-                    annotation differences.
-                </p>
-<p>
-                    The YOLO-generated draft mask
-                    is only a suggestion. A reviewed binary mask
-                    must be supplied before approval.
-                </p>
-</div>
-<!-- Page comparison images -->
-<div class="psi-images">
-<figure>
-<img alt="Clean reference page before distribution" id="psi-image-clean"/>
-<figcaption>
-                        Clean reference
-                    </figcaption>
-</figure>
-<figure>
-<img alt="Returned music page aligned to the clean reference" id="psi-image-returned"/>
-<figcaption>
-                        Aligned returned scan
-                    </figcaption>
-</figure>
-<figure>
-<img alt="Candidate annotation differences overlaid on the returned page" id="psi-image-overlay"/>
-<figcaption>
-                        YOLO draft overlay
-                        (not authoritative)
-                    </figcaption>
-</figure>
-<figure>
-<img alt="YOLO draft annotation mask" id="psi-image-candidate"/>
-<figcaption>
-                        YOLO draft mask
-                        (not authoritative)
-                    </figcaption>
-</figure>
-</div>
-<!-- Reviewed mask upload -->
-<!-- Registration review and in-browser mask editor -->
-<div class="psi-reviewform" id="psi-editor-panel">
 
-<p id="psi-registration-status" role="status"></p><button id="psi-registration-accept" type="button" hidden>Confirm registration alignment</button><button hidden="" id="psi-retry" type="button">Retry Alignment</button>
-<label>Registration notes
-                  
-</label>
-<div class="psi-actions">
-
-
-</div>
-<h3>2. Mask review</h3>
-<p class="psi-hint">Use the full-screen tile QA-style workspace to correct the mask. Changes are saved separately from approval.</p>
-<button class="psi-primary" id="psi-open-qa" type="button">Open full-screen mask QA</button>
-</div>
-<div class="psi-reviewform">
-<label>
-                    Reviewed binary mask
-
-                    
-</label>
-<p class="psi-hint">
-                    The reviewed mask must match the dimensions
-                    of the aligned clean reference.
-                    White pixels identify annotation;
-                    black pixels identify background.
-                </p>
-
-<!-- Review notes -->
-<label>
-                    Review notes
-
-                    <textarea id="psi-notes" placeholder="Describe alignment checks and mask corrections" rows="3"></textarea>
-</label>
-<!-- Review decisions -->
-<div class="psi-actions">
-<button class="psi-primary" id="psi-approve" type="button">
-                        Approve reviewed page
-                    </button>
-
-</div>
-<p class="psi-hint">
-                    Registration failures cannot be approved.
-                    Correct the source scans and create a new
-                    batch if reliable alignment cannot be
-                    established.
-                </p>
-</div>
-</section>
 <!-- ==================================================
              Prepare and publish
              ================================================== -->
@@ -349,7 +255,7 @@
          ====================================================== -->
 <script defer="" src="/static/paired-scan-ingestion/paired-scan-ingestion.js"></script>
 <section aria-label="Mask QA workspace" class="psi-qa" hidden="" id="psi-qa">
-<header class="psi-qa-header"><strong>Paired Scan | Mask QA</strong><span id="psi-qa-page"></span><span id="psi-qa-state" role="status"></span><button id="psi-qa-close" type="button">Close</button></header>
+<header class="psi-qa-header"><strong>Paired Scan | Mask QA</strong><span id="psi-qa-page"></span><span id="psi-qa-state" role="status"></span><button id="psi-qa-cancel" type="button">Cancel</button><button id="psi-qa-approve" type="button">Close and approve</button></header>
 <div class="psi-qa-toolbar">
 <label>Tool <select id="psi-qa-tool"><option value="paint">Add mask</option><option value="erase">Erase mask</option><option value="pan">Pan</option></select></label>
 <label>Brush <input id="psi-qa-brush" max="80" min="1" type="range" value="8"/></label>
@@ -359,7 +265,7 @@
 <button id="psi-qa-prev" type="button">Previous tile</button><button id="psi-qa-next" type="button">Next tile</button><span id="psi-qa-position"></span>
 <button id="psi-qa-undo" type="button">Undo</button><button id="psi-qa-redo" type="button">Redo</button><button id="psi-qa-reset" type="button">Reload saved</button><button class="psi-primary" id="psi-qa-save" type="button">Save reviewed mask</button>
 </div>
-<div class="psi-qa-body"><div class="psi-qa-stage"><canvas aria-label="Tile mask editor" id="psi-qa-canvas"></canvas></div><aside class="psi-qa-side"><h3>Review controls</h3><p>Red: annotation mask. Use add or erase; pan with the Pan tool. Tile navigation preserves edits.</p><p id="psi-qa-details"></p><p>Ctrl+Z: undo. Ctrl+Y: redo. Changes are not authoritative until saved.</p></aside></div>
+<div class="psi-qa-body"><div class="psi-qa-stage"><canvas aria-label="Tile mask editor" id="psi-qa-canvas"></canvas></div><aside class="psi-qa-side"><h3>Review controls</h3><label for="psi-qa-notes">Approval notes</label><textarea id="psi-qa-notes" rows="3" placeholder="Optional review notes"></textarea><p>Red: annotation mask. Use add or erase; pan with the Pan tool. Tile navigation preserves edits.</p><p id="psi-qa-details"></p><p>Ctrl+Z: undo. Ctrl+Y: redo. Changes are not authoritative until saved.</p></aside></div>
 </section>
 
 <script src="/static/paired-scan-ingestion/mart-rescue.js" defer></script>
