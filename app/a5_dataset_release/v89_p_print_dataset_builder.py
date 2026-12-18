@@ -148,6 +148,19 @@ def build(source,out,operator_path):
         candidate.extend({'page':page,'source_group':row['source_group'],'y':int(y),
                           'x':int(x),'label':int(labels[y,x])} for y,x in zip(ys,xs))
     frame=pd.DataFrame(candidate,columns=['page','source_group','y','x','label'])
+    if frame.empty:
+        # A valid terminal outcome, not an empty training dataset.
+        require(all(int(row['eligible']) == 0 for row in audit),
+                'Zero-pixel evidence inconsistent with per-page eligibility')
+        result = {'schema':'v89-pprint-dataset-v1',
+                  'status':'NO_ELIGIBLE_PRINT_PIXELS',
+                  'eligible':0, 'candidate_pages':len(audit),
+                  'training_authorised':False, 'model_training':False,
+                  'operator_source_sha256':lock['operator_source_sha256'],
+                  'observable_lock_sha256':sha(out/'observable_lock.json'),
+                  'per_page_eligible':{row['page']:int(row['eligible']) for row in audit}}
+        (out/'dataset_manifest.json').write_text(json.dumps(result,indent=2))
+        return result
     require(not frame.empty,'No eligible pixels')
     require(not frame.duplicated(['page','y','x']).any(),'Duplicate centres')
     frame=frame.sort_values(['source_group','page','y','x'],kind='mergesort').reset_index(drop=True)

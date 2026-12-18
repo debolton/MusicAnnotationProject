@@ -340,8 +340,18 @@ def _inventory(s3, bucket):
             if commit.get('schema')!='a5-build-only-v1':
                 continue
             manifest=_verified_json(s3,bucket,base,commit,'dataset_manifest.json')
-            if not manifest or manifest.get('status')!='BUILD_COMPLETE_TRAINING_BLOCKED':
+            if not manifest or manifest.get('status') not in ('BUILD_COMPLETE_TRAINING_BLOCKED','NO_ELIGIBLE_PRINT_PIXELS'):
                 continue
+            if manifest.get('status') == 'NO_ELIGIBLE_PRINT_PIXELS':
+                observable = _verified_json(s3,bucket,base,commit,'observable_lock.json')
+                rows = observable.get('pages') if isinstance(observable,dict) else None
+                if (not isinstance(rows,list) or not rows or
+                    manifest.get('eligible') != 0 or
+                    manifest.get('training_authorised') is not False or
+                    manifest.get('observable_lock_sha256') != commit.get('files',{}).get('observable_lock.json') or
+                    any(not isinstance(x,dict) or x.get('eligible') != 0 for x in rows)):
+                    raise HTTPException(409,'Invalid zero-pixel completion evidence: '+did)
+
             identity=_verified_json(s3,bucket,base,commit,'source_identity.json')
             if identity and native.HEX.fullmatch(identity.get('source_lock') or '') and isinstance(identity.get('selected_pages'),list):
                 pprint[did]={'lock_id':identity['source_lock'],'pages':sorted(identity['selected_pages'])}
@@ -418,7 +428,7 @@ def stage_queues():
             continue
         ready_pprint.append({'dataset_id':did,'lock_id':row['lock_id'],
                             'pages':row['pages'],
-                            'status':'reconciliation_required' if idx['legacy'] else 'ready'})
+                            'status':'reconciliation_required' if any(sorted(p.get('page') for p in legacy['pages'] if isinstance(p,dict))==row['pages'] for legacy in idx['legacy']) else 'ready'})
     return {'n87':ready_n87,'n88':ready_n88,'pprint':ready_pprint,
             'historical_unverified':len(idx['legacy'])}
 
