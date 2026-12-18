@@ -65,6 +65,9 @@ def build_pprint_from_s3(req: Pages):
                 raise RuntimeError('Unexpected training authorisation')
             identity = selfserve.sha((req.lock_id + json.dumps(sorted(req.pages)) +
                                       result['observable_lock_sha256']).encode())
+            (output / 'source_identity.json').write_text(json.dumps({
+                'source_lock': req.lock_id, 'selected_pages': sorted(req.pages),
+                'training_authorised': False}, sort_keys=True))
             selfserve.publish(s3, bucket, PREFIX + identity + '/', output)
             return {'dataset_id': identity, 'pages': result['candidate_pages'],
                     'eligible': result['eligible'], 'status': result['status'],

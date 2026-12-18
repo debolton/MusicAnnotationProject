@@ -153,28 +153,9 @@ No manual upload required.
    role="status" aria-live="polite"></p>
 </section>
 
-<section aria-labelledby="pprint-heading"><h2 id="pprint-heading">6. Build V8.9 p_print dataset</h2><p>Use the selected approved paired-scan pages. Clean truth is used only after observable evidence is locked. Development-only; no training.</p><button type="button" id="pprint-build" disabled>Build and save p_print</button><p id="pprint-status" class="status" role="status" aria-live="polite">Select approved pages first.</p><button type="button" id="pprint-refresh">Refresh p_print builds</button><div class="scroll"><table><thead><tr><th>Dataset ID</th><th>Pages</th><th>Eligible pixels</th><th>Status</th></tr></thead><tbody id="pprint-datasets"></tbody></table></div></section>
+<section aria-labelledby="pprint-heading"><h2 id="pprint-heading">6. Build V8.9 p_print dataset</h2><p>Use the selected approved paired-scan pages. Clean truth is used only after observable evidence is locked. Development-only; no training.</p><button type="button" id="pprint-build" disabled>Build and save p_print</button><p id="pprint-status" class="status" role="status" aria-live="polite">Select approved pages first.</p><button type="button" id="pprint-refresh">Refresh p_print builds</button><div class="scroll"><table><thead><tr><th>Dataset ID</th><th>Pages</th><th>Eligible pixels</th><th>Dataset status</th></tr></thead><tbody id="pprint-datasets"></tbody></table></div></section>
 
-<section id="pprint-validation" aria-labelledby="pprint-validation-title" style="background:#fff;border:1px solid #cbd7e5;border-radius:12px;padding:20px;margin:16px 0">
-  <h2 id="pprint-validation-title">7. Validate saved V8.9 p_print dataset</h2>
-  <p>Read-only integrity and schema audit of a saved S3 dataset. No raw files are downloaded to your browser. This does not establish numerical equivalence to V8.2F.</p>
-  <label for="pprint-validation-dataset">Saved p_print dataset</label>
-  <select id="pprint-validation-dataset" style="width:100%;padding:10px"><option value="">Loading saved datasets...</option></select>
-  <button type="button" id="pprint-validation-refresh">Refresh datasets</button>
-  <button type="button" id="pprint-validation-run" disabled>Validate selected dataset</button>
-  <p id="pprint-validation-status" role="status" aria-live="polite">Select a dataset.</p>
-  <pre id="pprint-validation-report" style="white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f7fb;padding:12px;max-height:360px;overflow:auto" aria-label="Validation report"></pre>
-</section>
 
-<section id="v82-equivalence" style="background:white;border:1px solid #cbd7e5;border-radius:12px;padding:20px;margin:16px 0" aria-labelledby="v82-equivalence-title">
-<h2 id="v82-equivalence-title">7B. Independent V8.2F numerical equivalence</h2>
-<p>Replay one page against the original S3 paired scans and Notebook 28 rules. Reports the first mismatch across 11 channels, eligible coordinates, labels and 33 x 33 patches. Does not train or promote.</p>
-<label for="v82-dataset">p_print dataset</label><select id="v82-dataset" style="width:100%;padding:8px"><option value="">Loading...</option></select>
-<label for="v82-source">Original paired-scan release</label><select id="v82-source" style="width:100%;padding:8px"><option value="">Loading...</option></select>
-<label for="v82-page">Page</label><select id="v82-page" style="width:100%;padding:8px"><option value="">Choose release first</option></select>
-<button type="button" id="v82-refresh">Refresh</button><button type="button" id="v82-run" disabled>Run V8.2F equivalence audit</button>
-<p id="v82-status" role="status" aria-live="polite"></p><pre id="v82-report" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:380px;overflow:auto;background:#f4f7fb;padding:12px"></pre>
-</section>
 
 </main>
 

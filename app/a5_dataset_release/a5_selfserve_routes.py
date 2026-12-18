@@ -184,7 +184,7 @@ def publish_n87(req: Pages):
                 if not cv2.imwrite(str(dest / 'ambiguous.png'), np.asarray(amb, np.uint8) * 255):
                     raise RuntimeError('Could not persist ambiguous map')
             (out / 'source_identity.json').write_text(json.dumps({
-                'source_lock': req.lock_id, 'post_lock_truth': False,
+                'source_lock': req.lock_id, 'selected_pages': sorted(req.pages), 'post_lock_truth': False,
                 'training_authorised': False,
             }))
             identity = sha((req.lock_id + uuid.uuid4().hex).encode())
@@ -249,3 +249,102 @@ def build_n88(req: Release):
         identity = sha((req.release_id + sha((out / 'channel_audit.json').read_bytes())).encode())
         publish(s3, bucket, N88 + identity + '/', out)
         return {'dataset_id': identity, **manifest}
+
+
+def _verified_file(s3, bucket, prefix, commit, filename):
+    expected = (commit.get('files') or {}).get(filename)
+    if not expected:
+        return None
+    try:
+        raw = native.read(s3, bucket, prefix + filename)
+        if sha(raw) != expected:
+            return None
+        return json.loads(raw)
+    except Exception:
+        return None
+
+
+def _stage_plan(s3, bucket, lock_id, pages):
+    selected = set(pages)
+    n87 = {'status': 'missing', 'id': None}
+    n88 = {'status': 'missing', 'id': None}
+    pprint = {'status': 'missing', 'id': None}
+    n88_sources = completed_n88_sources(s3, bucket)
+    for identity in list_commits(s3, bucket, N87):
+        prefix = N87 + identity + '/'
+        try:
+            commit = native.json_at(s3, bucket, prefix + 'COMMIT.json')
+            source = _verified_file(s3, bucket, prefix, commit, 'source_identity.json')
+            manifest = _verified_file(s3, bucket, prefix, commit, 'manifest.json')
+            if not source or source.get('source_lock') != lock_id or not manifest:
+                continue
+            # Legacy N87 releases did not record the selected-page roster in source_identity.
+            roster = source.get('selected_pages')
+            if roster is None:
+                # Only accept a legacy release if its committed manifest identifies the same pages.
+                roster = _manifest_pages(manifest)
+                if roster is None:
+                    roster = sorted({name.split('/')[0] for name in (commit.get('files') or {}) if name.startswith('Page') and '/' in name}) or None
+            if roster is None or set(roster) != selected:
+                continue
+            n87 = {'status': 'complete', 'id': identity}
+            if identity in n88_sources:
+                n88 = {'status': 'complete', 'id': identity}
+                break
+            # Prefer a source with completed N88 if multiple N87 builds exist.
+        except Exception:
+            continue
+    from . import a5_pprint_routes as pprint_routes
+    for identity in list_commits(s3, bucket, pprint_routes.PREFIX):
+        prefix = pprint_routes.PREFIX + identity + '/'
+        try:
+            commit = native.json_at(s3, bucket, prefix + 'COMMIT.json')
+            source = _verified_file(s3, bucket, prefix, commit, 'source_identity.json')
+            if source and source.get('source_lock') == lock_id and set(source.get('selected_pages', [])) == selected:
+                pprint = {'status': 'complete', 'id': identity}
+                break
+        except Exception:
+            continue
+    return {'n87': n87, 'n88': n88, 'pprint': pprint}
+
+
+def _manifest_pages(manifest):
+    # Fail closed for older schemas whose roster is not explicit.
+    for key in ('selected_pages', 'pages'):
+        value = manifest.get(key)
+        if isinstance(value, list):
+            if all(isinstance(x, str) for x in value):
+                return value
+            if all(isinstance(x, dict) and isinstance(x.get('page'), str) for x in value):
+                return [x['page'] for x in value]
+    return None
+
+
+@router.get('/build-plan')
+def build_plan(lock_id: str, pages: str):
+    if not native.HEX.fullmatch(lock_id):
+        raise HTTPException(422, 'Invalid release identity')
+    selected = [x for x in pages.split(',') if x]
+    if not selected or len(set(selected)) != len(selected):
+        raise HTTPException(422, 'Select valid pages')
+    s3, bucket = native.connection()
+    return _stage_plan(s3, bucket, lock_id, selected)
+
+
+@router.get('/pending-build-releases')
+def pending_build_releases():
+    s3, bucket = native.connection()
+    releases = []
+    for lock_id in list_commits(s3, bucket, native.PREFIX):
+        try:
+            # Published paired-scan COMMIT and metadata remain authoritative.
+            commit = native.json_at(s3, bucket, native.release_prefix(lock_id) + 'COMMIT.json')
+            if commit.get('schema') != 'paired-scans-v1':
+                continue
+            inspected = native.inspect(lock_id)
+            pages = [row['page'] for row in inspected.get('pages', []) if row.get('approved')]
+            if pages and not all(x['status'] == 'complete' for x in _stage_plan(s3, bucket, lock_id, pages).values()):
+                releases.append({'lock_id': lock_id})
+        except Exception:
+            continue
+    return {'releases': releases}

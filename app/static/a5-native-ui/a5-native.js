@@ -52,6 +52,13 @@
     };
   }
 
+  function friendlyStatus(value) {
+    if (value === 'BUILD_COMPLETE_TRAINING_BLOCKED') return 'Dataset created';
+    if (value === 'BUILDING') return 'Building dataset';
+    if (value === 'FAILED') return 'Dataset creation failed';
+    return String(value || 'Status unavailable').replaceAll('_', ' ');
+  }
+
   function enableButtons() {
     $('generate').disabled =
       busy || !lock || selected().length === 0;
@@ -59,6 +66,7 @@
     $('build').disabled =
       busy || !$('n87').value;
     $('pprint-build').disabled = busy || !lock || selected().length === 0;
+    $('build-all').disabled = busy || !lock || selected().length === 0;
   }
 
   function populateSelect(select, items, placeholder, mapper) {
@@ -74,12 +82,13 @@
     message('release-status', 'Checking published releases...');
 
     try {
-      const data = await api('releases');
+      const previous = lock;
+      const data = await api('pending-build-releases');
 
       populateSelect(
         $('release'),
         data.releases || [],
-        'Select a release awaiting N87 evidence',
+        'Select a release awaiting dataset creation',
         r => [
           r.lock_id.slice(0, 20) + '...',
           r.lock_id
@@ -88,6 +97,10 @@
 
       lock = '';
       $('pages').replaceChildren();
+      if (previous && (data.releases || []).some(r => r.lock_id === previous)) {
+        $('release').value = previous;
+        await inspectRelease();
+      }
 
       message(
         'release-status',
@@ -223,10 +236,10 @@
         const values = [
           dataset.dataset_id.slice(0, 20) + '...',
           dataset.pages,
-          dataset.status,
+          friendlyStatus(dataset.status),
           dataset.training_ready
-            ? 'Eligible'
-            : 'Blocked: more evidence required'
+            ? 'Ready for training'
+            : 'Further evidence required'
         ];
 
         for (const value of values) {
@@ -381,7 +394,7 @@
       $('pprint-datasets').replaceChildren();
       for (const item of (data.datasets || [])) {
         const row = document.createElement('tr');
-        for (const value of [item.dataset_id,item.pages,item.eligible,item.status]) {
+        for (const value of [item.dataset_id,item.pages,item.eligible,friendlyStatus(item.status)]) {
           const cell = document.createElement('td'); cell.textContent = String(value ?? 'Unknown'); row.append(cell);
         }
         $('pprint-datasets').append(row);
@@ -415,16 +428,31 @@
       }
       let n87 = '';
       try {
-        step('Creating N87 evidence...');
-        const evidence = await api('publish-n87', post({lock_id: sourceLock, pages}));
-        n87 = evidence.release_id;
-        step('N87 evidence saved: ' + n87);
-        step('Creating N88 observable-channel dataset...');
-        const n88 = await api('build-n88-from-s3', post({release_id: n87}));
-        step('N88 dataset created: ' + n88.dataset_id);
-        step('Creating V8.9 p_print dataset...');
-        const pprint = await api('build-pprint-from-s3', post({lock_id: sourceLock, pages}));
-        step('V8.9 p_print dataset created: ' + pprint.dataset_id);
+        const plan = await api('build-plan?lock_id=' + encodeURIComponent(sourceLock) +
+          '&pages=' + encodeURIComponent(pages.slice().sort().join(',')));
+        if (plan.n87.status === 'complete') {
+          n87 = plan.n87.id;
+          step('N87 evidence already committed; skipped.');
+        } else {
+          step('Creating N87 evidence...');
+          const evidence = await api('publish-n87', post({lock_id: sourceLock, pages}));
+          n87 = evidence.release_id;
+          step('N87 evidence saved: ' + n87);
+        }
+        if (plan.n88.status === 'complete' && plan.n87.id === n87) {
+          step('N88 dataset already committed; skipped.');
+        } else {
+          step('Creating N88 observable-channel dataset...');
+          const n88 = await api('build-n88-from-s3', post({release_id: n87}));
+          step('N88 dataset created: ' + n88.dataset_id);
+        }
+        if (plan.pprint.status === 'complete') {
+          step('V8.9 p_print dataset already committed; skipped.');
+        } else {
+          step('Creating V8.9 p_print dataset...');
+          const pprint = await api('build-pprint-from-s3', post({lock_id: sourceLock, pages}));
+          step('V8.9 p_print dataset created: ' + pprint.dataset_id);
+        }
         message('build-all-status', 'All three datasets created. Training approval is separate.');
         await Promise.all([loadReleases(), loadN87Releases(), loadDatasets(), loadPPrint()]);
       } catch (error) {
