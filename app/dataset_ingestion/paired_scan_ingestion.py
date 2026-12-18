@@ -750,6 +750,10 @@ def publish_batch(batch_id: str, request: Publish):
             meta = {'pair_id': pair_id, 'page': page, 'source_group': m['source_group'],
                     'edition': m['edition'], 'registration': entry['registration'],
                     'review': entry['review'],
+                    'registration_review': entry.get('registration_review'),
+                    'registration_path': entry.get('registration_path'),
+                    'rescue_method': entry.get('rescue_method'),
+                    'rescue_proposal_id': entry.get('rescue_proposal_id'),
                     'training_eligibility': 'PENDING_DATASET_BUILDER_AUDIT',
                     'role': 'paired_scan_evidence', 'files': files}
             metadata = canonical(meta)

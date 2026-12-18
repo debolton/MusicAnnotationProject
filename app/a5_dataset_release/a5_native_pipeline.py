@@ -289,21 +289,100 @@ def releases():
 
 
 def registration_approval_label(m):
-    """Presentation only: never infer accepted provenance from the original gate."""
+    """Only explicit accepted provenance determines the displayed method."""
     review = m.get("registration_review") or {}
-    registration = m.get("registration") or {}
-    # Explicit accepted method/evidence is authoritative; the automatic gate is not.
-    evidence = review.get("accepted_registration") or review.get("accepted_evidence") or {}
-    if not isinstance(evidence, dict):
-        evidence = {}
-    method = str(evidence.get("method") or review.get("accepted_method") or registration.get("accepted_method") or "").lower()
-    if not (review.get("accepted") or registration.get("accepted")):
+    if not isinstance(review, dict) or review.get("accepted") is not True:
         return "Approval method not recorded"
-    if any(token in method for token in ("manual", "ecc", "affine_rescue", "euclidean")):
-        return "Manual alignment approved"
-    if any(token in method for token in ("sift", "ransac", "automatic", "original")):
+    if review.get("automatic") is True:
         return "Automatic alignment approved"
+    if review.get("automatic") is False:
+        return "Manual alignment approved"
     return "Alignment approved (method unverified)"
+
+
+def provenance_key(lock):
+    return release_prefix(lock) + "provenance/registration-v1.json"
+
+
+def provenance(s3, bucket, lock):
+    key = provenance_key(lock)
+    try:
+        doc = json_at(s3, bucket, key)
+    except HTTPException as exc:
+        # A missing supplement is normal for older published releases.
+        if exc.status_code == 502 and any(x in str(exc.detail) for x in ("NoSuchKey", "404", "NotFound")):
+            return None
+        raise
+    if doc.get("schema") != "paired-registration-provenance-v1" or doc.get("lock_id") != lock:
+        raise HTTPException(409, "Invalid registration provenance supplement")
+    return doc
+
+
+class ReconcileRegistration(BaseModel):
+    lock_id: str
+    batch_id: str
+
+
+@router.post("/reconcile-registration")
+def reconcile_registration(request: ReconcileRegistration):
+    """Write-once supplementary provenance; never modify committed release evidence."""
+    import botocore.exceptions
+    s3, bucket = connection()
+    lock = request.lock_id
+    commit = committed(s3, bucket, lock)
+    if not re.fullmatch(r"[a-f0-9]{32}", request.batch_id):
+        raise HTTPException(422, "Invalid source batch ID")
+    source_key = ("paired_scan_evidence/v1/batches/"
+                  + request.batch_id + "/manifest.json")
+    source = json_at(s3, bucket, source_key)
+    if source.get("lock_id") != lock or source.get("state") != "PUBLISHED":
+        raise HTTPException(409, "Source batch is not the published release")
+    source_pages = source.get("pages") or {}
+    published_pages = list_pages(s3, bucket, lock)
+    if len(published_pages) != commit["pages"] or set(published_pages) != set(source_pages):
+        raise HTTPException(409, "Published pages do not match source batch")
+    verified = {}
+    for page in published_pages:
+        m = metadata(s3, bucket, lock, page)
+        original = source_pages[page]
+        review = original.get("registration_review") or {}
+        if review.get("accepted") is not True or type(review.get("automatic")) is not bool:
+            raise HTTPException(409, f"{page}: accepted registration provenance missing")
+        if original.get("review", {}).get("approved") is not True:
+            raise HTTPException(409, f"{page}: source mask not approved")
+        if m.get("review", {}).get("mask_sha256") != original.get("review", {}).get("mask_sha256"):
+            raise HTTPException(409, f"{page}: mask approval mismatch")
+        for name, field in (("returned_aligned.png", "aligned_sha256"), ("homography.json", "homography_sha256")):
+            expected = review.get(field)
+            if not isinstance(expected, str) or not HEX.fullmatch(expected):
+                raise HTTPException(409, f"{page}: invalid accepted {field}")
+            key = release_prefix(lock) + "pages/" + page + "/" + name
+            if hashlib.sha256(read(s3, bucket, key)).hexdigest() != expected or m["files"].get(name) != expected:
+                raise HTTPException(409, f"{page}: published alignment hash mismatch")
+        if m.get("pair_id") != hashlib.sha256(json.dumps({"page":page,"files":m["files"]},sort_keys=True,separators=(",",":")).encode()).hexdigest():
+            raise HTTPException(409, f"{page}: pair identity mismatch")
+        verified[page] = {"pair_id": m["pair_id"], "registration_review": review,
+                          "aligned_sha256": review["aligned_sha256"],
+                          "homography_sha256": review["homography_sha256"]}
+    doc = {"schema":"paired-registration-provenance-v1", "lock_id":lock,
+           "source_batch_id":request.batch_id,"pages":verified}
+    data = json.dumps(doc,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()
+    key = provenance_key(lock)
+    try:
+        existing = read(s3,bucket,key)
+    except HTTPException as exc:
+        if exc.status_code != 502 or not any(x in str(exc.detail) for x in ("NoSuchKey", "404", "NotFound")):
+            raise
+    else:
+        if existing != data:
+            raise HTTPException(409, "Existing provenance supplement differs")
+        return {"status":"already_verified", "pages":len(verified)}
+    try:
+        s3.put_object(Bucket=bucket,Key=key,Body=data,ContentType="application/json",IfNoneMatch="*")
+    except botocore.exceptions.ClientError as exc:
+        raise HTTPException(409, f"Provenance write conflict: {exc.response['Error']['Code']}") from exc
+    return {"status":"created", "pages":len(verified)}
+
 
 @router.get("/inspect")
 def inspect(lock_id: str):
@@ -312,14 +391,26 @@ def inspect(lock_id: str):
     pages = list_pages(s3, bucket, lock_id)
     if len(pages) != commit["pages"]:
         raise HTTPException(409, "COMMIT page count mismatch")
+    supplement = provenance(s3, bucket, lock_id)
     records = []
     for page in pages:
         m = metadata(s3, bucket, lock_id, page)
+        accepted = m
+        if supplement:
+            evidence = (supplement.get("pages") or {}).get(page) or {}
+            review = evidence.get("registration_review") or {}
+            if (evidence.get("pair_id") != m.get("pair_id") or
+                evidence.get("aligned_sha256") != m.get("files", {}).get("returned_aligned.png") or
+                evidence.get("homography_sha256") != m.get("files", {}).get("homography.json") or
+                review.get("aligned_sha256") != evidence.get("aligned_sha256") or
+                review.get("homography_sha256") != evidence.get("homography_sha256")):
+                raise HTTPException(409, f"{page}: provenance supplement mismatch")
+            accepted = dict(m, registration_review=review)
         records.append({"page": page, "edition": m.get("edition"),
                         "source_group": m.get("source_group"),
                         "approved": m.get("review", {}).get("approved"),
                         "registration_gate": m.get("registration", {}).get("automatic_gate"),
-                        "registration_approval": registration_approval_label(m),
+                        "registration_approval": registration_approval_label(accepted),
                         "eligibility": m.get("training_eligibility"),
                         "warnings": page_gate(m)})
     return {"lock_id": lock_id, "commit": commit, "pages": records,
