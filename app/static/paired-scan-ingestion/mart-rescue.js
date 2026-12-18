@@ -27,10 +27,10 @@ function methodReset(){invalidate();ecc=null;refining=false;resetInputs();$('mar
 async function sources(){methodReset();loaded=false;const n=++serial,b=batch(),p=page();if(!b||!p)return;
  try{status('Loading original scans...');const images=await Promise.all(['clean','returned'].map(k=>img(url(b,p,'rescue/source/'+k))));if(n!==serial)return;
  $('mart-clean').src=images[0].src;$('mart-aligned').src=images[1].src;loaded=true;fit();status('Original scans loaded. Run ECC affine to begin.');buttons();}catch(e){if(n===serial)report(e.message);}}
-async function refresh(preferred){invalidate();const b=batch();if(!b){$('mart-open-rescue').hidden=true;return;}
+async function refresh(preferred){invalidate();const b=batch();if(!b){$('mart-open-rescue') && ($('mart-open-rescue').hidden=true);return;}
  try{const data=await json(`${api}/batches/${encodeURIComponent(b)}/rescue`),sel=$('mart-rescue-page'),wanted=preferred||sel.value;
  sel.replaceChildren(...data.pages.map(p=>new Option(p.page,p.page)));if(data.pages.some(p=>p.page===wanted))sel.value=wanted;
- $('mart-open-rescue').hidden=!data.pages.length;if(data.pages.length)await sources();}catch(e){report(e.message);}}
+ $('mart-open-rescue') && ($('mart-open-rescue').hidden=!data.pages.length);if(data.pages.length)await sources();}catch(e){report(e.message);}}
 async function proposalRequest(refine=false){const b=batch(),p=page(),n=++serial;
  if(!loaded||!b||!p)return;
  const body=refine?{method:'refine',base_proposal_id:ecc,dx:Number($('mart-dx').value),dy:Number($('mart-dy').value),rotation:Number($('mart-rot').value),scale:Number($('mart-scale').value)}:{method:$('mart-rescue-method').value,dx:0,dy:0,rotation:0,scale:1};
@@ -56,7 +56,7 @@ window.addEventListener('DOMContentLoaded',()=>{
  const section=$('mart-rescue'),dialog=document.createElement('dialog');dialog.id='mart-rescue-dialog';dialog.setAttribute('aria-label','Registration rescue');
  const head=document.createElement('header');head.id='mart-modal-head';head.innerHTML='<strong>Registration rescue | OpenCV alignment</strong><button id="mart-close" type="button">Close</button>';
  dialog.append(head);section.hidden=false;dialog.append(section);document.body.append(dialog);
- $('mart-close').onclick=()=>dialog.close();$('mart-open-rescue').onclick=open;
+ $('mart-close').onclick=()=>dialog.close();const launch=$('mart-open-rescue');if(launch)launch.onclick=open;
  dialog.addEventListener('close',()=>{invalidate();refining=false;buttons();});
  $('psi-batches').addEventListener('change',()=>refresh());$('mart-rescue-page').addEventListener('change',sources);
  $('mart-rescue-method').addEventListener('change',()=>{invalidate();ecc=null;refining=false;resetInputs();buttons();status('Method changed. Unsaved adjustments discarded.');});
@@ -71,7 +71,15 @@ window.addEventListener('DOMContentLoaded',()=>{
  v.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,l:v.scrollLeft,t:v.scrollTop};v.setPointerCapture(e.pointerId);});
  v.addEventListener('pointermove',e=>{if(drag){v.scrollLeft=drag.l+drag.x-e.clientX;v.scrollTop=drag.t+drag.y-e.clientY;}});
  for(const name of ['pointerup','pointercancel'])v.addEventListener(name,()=>drag=null);
- document.addEventListener('mart:rescue-page',e=>{refresh(e.detail.page).then(open);});
+ const onRescue=e=>{const selected=e.detail?.page;refresh(selected).then(()=>open()).catch(err=>report(err.message));};
+ document.addEventListener('mart:rescue-page',onRescue);
+ window.addEventListener('mart:rescue-page',onRescue);
+ // Also handle row actions even when the main frontend does not emit a custom event.
+ $('psi-rows').addEventListener('click',e=>{const button=e.target.closest('button');if(!button||!/rescue/i.test(button.textContent))return;
+ const row=button.closest('tr');const name=row?.querySelector('td')?.textContent?.trim();if(!name)return;
+ // Allow the main page handler to finish, then open the modal.
+ setTimeout(()=>{refresh(name).then(open).catch(err=>report(err.message));},0);
+ });
  buttons();refresh();
 });
 })();
