@@ -823,6 +823,7 @@ class RescueProposal(BaseModel):
     dy: float = 0
     rotation: float = 0
     scale: float = 1
+    base_proposal_id: str | None = None
 
 class RescueDecision(BaseModel):
     proposal_id: str
@@ -850,15 +851,26 @@ def rescue_proposal(batch_id: str, page: str, request: RescueProposal):
     raw_clean=read_obj(page_path(batch_id,page,'clean_original.bin'))
     raw_returned=read_obj(page_path(batch_id,page,'returned_original.bin'))
     clean=grayscale(raw_clean); returned=grayscale(raw_returned)
+    base_matrix=None
+    if request.method == 'refine':
+        if not request.base_proposal_id: raise HTTPException(422,'Select an ECC proposal first')
+        ident(request.base_proposal_id)
+        previous=json.loads(read_obj(page_path(batch_id,page,f'rescue/{request.base_proposal_id}/proposal.json')))
+        if previous.get('method') not in ('affine','euclidean','translation','staff_affine','staff_euclidean'):
+            raise HTTPException(422,'Refinement must start from an ECC proposal')
+        if previous['source_sha256'] != {'clean':digest(raw_clean),'returned':digest(raw_returned)}:
+            raise HTTPException(409,'ECC proposal source hashes differ')
+        base_matrix=previous['matrix']
     try:
-        matrix,aligned,diagnostics=rescue_propose(clean,returned,**request.model_dump())
+        args=request.model_dump(exclude={'base_proposal_id'})
+        matrix,aligned,diagnostics=rescue_propose(clean,returned,**args,base_matrix=base_matrix)
     except (ValueError,cv2.error) as exc:raise HTTPException(422,str(exc)) from exc
     proposal_id=uuid4().hex
     base=f'rescue/{proposal_id}'
     evidence={'proposal_id':proposal_id,'batch_id':batch_id,'page':page,'created_utc':utc(),
               'source_sha256':{'clean':digest(raw_clean),'returned':digest(raw_returned)},
               'method':request.method,'parameters':request.model_dump(),
-              'matrix':matrix.tolist(),'diagnostics':diagnostics,'aligned_sha256':digest(png(aligned)),
+              'matrix':matrix.tolist(),'base_proposal_id':request.base_proposal_id,'base_matrix':base_matrix,'manual_adjustments':{'dx':request.dx,'dy':request.dy,'rotation':request.rotation,'scale':request.scale},'diagnostics':diagnostics,'aligned_sha256':digest(png(aligned)),
               'decision':'PENDING','scientific_acceptance':'NOT_VALIDATED'}
     write_verified(page_path(batch_id,page,base+'/proposal.json'),canonical(evidence),if_none=True)
     write_verified(page_path(batch_id,page,base+'/preview.png'),png(aligned),if_none=True)

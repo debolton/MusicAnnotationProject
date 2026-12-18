@@ -2,7 +2,7 @@
 import cv2
 import numpy as np
 
-METHODS = ('translation','euclidean','affine','staff_euclidean','staff_affine','manual')
+METHODS = ('translation','euclidean','affine','staff_euclidean','staff_affine','manual','refine')
 
 def staff_mask(gray):
     # Long horizontal dark lines; only used to weight ECC, never modify source pixels.
@@ -15,18 +15,25 @@ def staff_mask(gray):
     return cv2.bitwise_and(lines,margin)
 
 def manual_matrix(dx,dy,rotation,scale,shape):
-    if not all(np.isfinite(v) for v in (dx,dy,rotation,scale)) or not .7<=scale<=1.3 or abs(rotation)>15 or abs(dx)>shape[1] or abs(dy)>shape[0]:
+    if not all(np.isfinite(v) for v in (dx,dy,rotation,scale)) or not 0.1<=scale<=3.0 or abs(rotation)>15 or abs(dx)>shape[1] or abs(dy)>shape[0]:
         raise ValueError('Manual adjustment outside allowed bounds')
     h,w=shape
     m=cv2.getRotationMatrix2D((w/2,h/2),rotation,scale)
     m[0,2]+=dx; m[1,2]+=dy
     return m.astype(np.float32)
 
-def propose(clean,returned,method,dx=0,dy=0,rotation=0,scale=1):
+def propose(clean,returned,method,dx=0,dy=0,rotation=0,scale=1,base_matrix=None):
     if method not in METHODS:raise ValueError('Unknown rescue method')
     if clean.ndim!=2 or returned.ndim!=2:raise ValueError('Grayscale images required')
     h,w=clean.shape
-    if method=='manual':
+    if method=='refine':
+        if base_matrix is None: raise ValueError('ECC base proposal required')
+        base=np.asarray(base_matrix,dtype=np.float64)
+        if base.shape!=(2,3) or not np.isfinite(base).all(): raise ValueError('Invalid ECC base matrix')
+        adjustment=manual_matrix(dx,dy,rotation,scale,clean.shape)
+        matrix=(np.vstack((adjustment,[0,0,1])) @ np.vstack((base,[0,0,1])))[:2,:]
+        score=None
+    elif method=='manual':
         matrix=manual_matrix(dx,dy,rotation,scale,clean.shape)
         score=None
     else:
@@ -50,5 +57,6 @@ def propose(clean,returned,method,dx=0,dy=0,rotation=0,scale=1):
     aligned=cv2.warpAffine(returned,matrix,(w,h),flags=cv2.INTER_LINEAR,borderValue=255)
     valid=cv2.warpAffine(np.ones(returned.shape,np.uint8)*255,matrix,(w,h),flags=cv2.INTER_NEAREST,borderValue=0)>0
     overlap=float(valid.mean())
-    if not np.isfinite(matrix).all() or overlap<.5:raise ValueError('Proposed transform has insufficient overlap')
+    if not np.isfinite(matrix).all():raise ValueError('Invalid transformation')
+    if overlap<.5:raise ValueError(f'Only {overlap:.1%} page overlap; at least 50% required to save a proposal')
     return matrix,aligned,{'ecc_correlation':None if score is None else float(score),'overlap_fraction':overlap,'method':method,'gate':'HUMAN_REVIEW_ONLY'}
