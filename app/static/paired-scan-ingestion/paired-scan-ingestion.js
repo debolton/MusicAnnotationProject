@@ -262,6 +262,7 @@
       action.append(reviewButton);
 
       if ([
+        'REGISTRATION_REVIEW',
         'RESCUE_REQUIRED',
         'REGISTRATION_FAILED'
       ].includes(page.status)) {

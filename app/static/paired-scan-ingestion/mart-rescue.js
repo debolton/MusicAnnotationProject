@@ -27,10 +27,49 @@ function methodReset(){invalidate();ecc=null;refining=false;resetInputs();$('mar
 async function sources(){methodReset();loaded=false;const n=++serial,b=batch(),p=page();if(!b||!p)return;
  try{status('Loading original scans...');const images=await Promise.all(['clean','returned'].map(k=>img(url(b,p,'rescue/source/'+k))));if(n!==serial)return;
  $('mart-clean').src=images[0].src;$('mart-aligned').src=images[1].src;$('mart-clean').hidden=false;$('mart-aligned').hidden=false;loaded=true;fit();status('Original scans loaded. Run ECC affine to begin.');buttons();}catch(e){if(n===serial)report(e.message);}}
-async function refresh(preferred){invalidate();const b=batch();if(!b){$('mart-open-rescue') && ($('mart-open-rescue').hidden=true);return;}
- try{const data=await json(`${api}/batches/${encodeURIComponent(b)}/rescue`),sel=$('mart-rescue-page'),wanted=preferred||sel.value;
- sel.replaceChildren(...data.pages.map(p=>new Option(p.page,p.page)));if(data.pages.some(p=>p.page===wanted))sel.value=wanted;
- $('mart-open-rescue') && ($('mart-open-rescue').hidden=!data.pages.length);if(data.pages.length)await sources();}catch(e){report(e.message);}}
+async function refresh(preferred) {
+  invalidate();
+
+  const b = batch();
+
+  // The standalone button is redundant.
+  // Rescue is launched from the individual page row.
+  const openButton = $('mart-open-rescue');
+  if (openButton) {
+    openButton.hidden = true;
+  }
+
+  if (!b) {
+    return;
+  }
+
+  try {
+    const data = await json(
+      `${api}/batches/${encodeURIComponent(b)}/rescue`
+    );
+
+    const sel = $('mart-rescue-page');
+    const wanted = preferred || sel.value;
+
+    sel.replaceChildren(
+      ...data.pages.map(
+        p => new Option(p.page, p.page)
+      )
+    );
+
+    if (data.pages.some(p => p.page === wanted)) {
+      sel.value = wanted;
+    }
+
+    if (data.pages.length) {
+      await sources();
+    }
+
+  } catch (e) {
+    report(e.message);
+  }
+}
+
 async function proposalRequest(refine=false){const b=batch(),p=page(),n=++serial;
  if(!loaded||!b||!p)return;
  const body=refine?{method:'refine',base_proposal_id:ecc,dx:Number($('mart-dx').value),dy:Number($('mart-dy').value),rotation:Number($('mart-rot').value),scale:Number($('mart-scale').value)}:{method:$('mart-rescue-method').value,dx:0,dy:0,rotation:0,scale:1};
