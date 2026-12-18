@@ -210,6 +210,56 @@ def make_zip(entries, filename):
     })
 
 
+def n87_completed_sources(s3, bucket):
+      """Return source release IDs only for verified committed N87 evidence.
+
+      Fail closed on storage/listing errors: never offer potentially completed
+      releases for another run when completion cannot be established.
+      """
+      prefix = "music_annotation_evidence/a5_n87/releases/"
+      identities = set()
+      token = None
+      while True:
+          kw = {"Bucket": bucket, "Prefix": prefix, "MaxKeys": 1000}
+          if token:
+              kw["ContinuationToken"] = token
+          try:
+              result = s3.list_objects_v2(**kw)
+          except Exception as exc:
+              raise HTTPException(502, f"N87 evidence listing failed: {exc}") from exc
+          for obj in result.get("Contents", []):
+              key = obj["Key"]
+              if not key.endswith("/COMMIT.json"):
+                  continue
+              release_id = key[len(prefix):-len("/COMMIT.json")]
+              if not HEX.fullmatch(release_id):
+                  continue
+              base = prefix + release_id + "/"
+              commit = json_at(s3, bucket, base + "COMMIT.json")
+              if commit.get("schema") != "a5-build-only-v1" or not isinstance(commit.get("files"), dict):
+                  continue
+              inventory = commit["files"]
+              if not inventory or "source_identity.json" not in inventory or "manifest.json" not in inventory:
+                  continue
+              source_bytes = read(s3, bucket, base + "source_identity.json")
+              manifest_bytes = read(s3, bucket, base + "manifest.json")
+              if (hashlib.sha256(source_bytes).hexdigest() != inventory["source_identity.json"]
+                      or hashlib.sha256(manifest_bytes).hexdigest() != inventory["manifest.json"]):
+                  raise HTTPException(409, "N87 committed evidence hash mismatch")
+              identity = json.loads(source_bytes)
+              manifest = json.loads(manifest_bytes)
+              source = identity.get("source_lock")
+              if (HEX.fullmatch(source or "") and identity.get("post_lock_truth") is False
+                      and manifest.get("schema") == "a5-n87-a1-evidence-v3"
+                      and manifest.get("model_training") is False):
+                  identities.add(source)
+          if not result.get("IsTruncated"):
+              break
+          token = result.get("NextContinuationToken")
+          if not token:
+              raise HTTPException(502, "Incomplete N87 evidence listing")
+      return identities
+
 @router.get("/releases")
 def releases():
     s3, bucket = connection()
@@ -233,7 +283,8 @@ def releases():
         token = response.get("NextContinuationToken")
         if not token:
             raise HTTPException(502, "Incomplete S3 listing")
-    return {"releases": [{"lock_id": lock} for lock in sorted(found)]}
+    completed = n87_completed_sources(s3, bucket)
+    return {"releases": [{"lock_id": lock} for lock in sorted(found - completed)]}
 
 
 @router.get("/inspect")

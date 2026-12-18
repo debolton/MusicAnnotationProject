@@ -1,256 +1,3 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>A5 Native Dataset Creation</title>
-
-<link href="/static/icons/favicon.ico" rel="icon" type="image/x-icon"/>
-<!-- Global application styling -->
-<link href="/static/style.css" rel="stylesheet"/>
-<!-- Shared Control Centre navigation -->
-<link href="/static/control-centre/suite-nav.css" rel="stylesheet"/>
-
-<style>
-:root {
-  font-family: system-ui, sans-serif;
-  color: #20344d;
-  background: #eef3f9;
-}
-body { margin: 0; }
-main {
-  max-width: 1000px;
-  margin: auto;
-  padding: 20px;
-}
-section {
-  background: white;
-  border: 1px solid #cbd7e5;
-  border-radius: 12px;
-  padding: 20px;
-  margin: 16px 0;
-}
-h1 { margin-bottom: 4px; }
-h2 { margin-top: 0; }
-p { line-height: 1.5; }
-.notice {
-  background: #fff2d8;
-  border-left: 4px solid #bb850d;
-  padding: 12px;
-  border-radius: 5px;
-}
-select, button {
-  font: inherit;
-  padding: 10px;
-  border-radius: 7px;
-  border: 1px solid #839bb9;
-}
-select {
-  width: 100%;
-  max-width: 100%;
-}
-button {
-  background: #1858a5;
-  color: white;
-  cursor: pointer;
-  margin: 8px 8px 8px 0;
-}
-button:disabled {
-  opacity: .45;
-  cursor: not-allowed;
-}
-table {
-  border-collapse: collapse;
-  width: 100%;
-}
-th, td {
-  border-bottom: 1px solid #e4eaf1;
-  padding: 9px;
-  text-align: left;
-}
-th { background: #f4f7fb; }
-.scroll { overflow: auto; }
-.status {
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-small { color: #52637a; }
-button:focus-visible,
-select:focus-visible,
-input:focus-visible {
-  outline: 3px solid #ed9d25;
-}
-</style>
-</head>
-
-<body>
-<!-- ======================================================
-         Shared application header
-         ====================================================== -->
-
-    {% include '/templates/partials/header.html' %}
-
-<main id="workspace">
-
-<!-- ==================================================
-             Shared workflow navigation
-             ================================================== -->
-
-        {% include '/templates/partials/control_centre_nav.html' %}
-
-<h1>A5 Native Dataset Centre</h1>
-
-<p>
-Build N87, N88 and V8.9 p_print evidence directly from published
-paired-scan releases.
-All processing and storage are handled by Hugging Face
-and S3.
-</p>
-
-<p class="notice">
-<strong>Build-only mode.</strong>
-Doyen currently provides sufficient evidence to test
-dataset construction, but not to complete CNN training.
-Training remains blocked until the required labels,
-source groups and validation checks are available.
-</p>
-
-<section>
-<h2>1. Select published paired-scan release</h2>
-
-<label for="release">Committed release</label>
-<select id="release">
-  <option value="">Loading releases...</option>
-</select>
-
-<button type="button" id="refresh">
-  Refresh releases
-</button>
-
-<p id="release-status" class="status" role="status"></p>
-</section>
-
-<section>
-<h2>2. Select approved pages</h2>
-
-<div class="scroll">
-<table>
-<thead>
-<tr>
-  <th>Include</th>
-  <th>Page</th>
-  <th>Source group</th>
-  <th>Review</th>
-  <th>Registration</th>
-  <th>Training eligibility</th>
-</tr>
-</thead>
-<tbody id="pages"></tbody>
-</table>
-</div>
-
-<p>
-<small>
-Only human-approved pages are selectable.
-Existing registration and training-eligibility
-statuses remain unchanged.
-</small>
-</p>
-</section>
-
-<section>
-<h2>3. Generate and save N87 evidence</h2>
-
-<p>
-Runs the installed YOLO detector and frozen V8.9 operator
-against the selected pages.
-Generated evidence is saved directly to S3.
-</p>
-
-<button type="button" id="generate" disabled>
-  Generate and save N87
-</button>
-
-<p id="n87-status" class="status" role="status"
-   aria-live="polite">
-Select approved pages first.
-</p>
-</section>
-
-<section>
-<h2>4. Build N88 observable channels</h2>
-
-<label for="n87">Saved N87 evidence release</label>
-
-<select id="n87">
-  <option value="">Loading saved N87 releases...</option>
-</select>
-
-<button type="button" id="n87-refresh">
-  Refresh saved N87 releases
-</button>
-
-<button type="button" id="build" disabled>
-  Build and save N88
-</button>
-
-<p id="n88-status" class="status" role="status"
-   aria-live="polite">
-No manual upload required.
-</p>
-</section>
-
-<section>
-<h2>5. Saved N88 dataset builds</h2>
-
-<button type="button" id="dataset-refresh">
-  Refresh builds
-</button>
-
-<div class="scroll">
-<table>
-<thead>
-<tr>
-  <th>Dataset ID</th>
-  <th>Pages</th>
-  <th>Build status</th>
-  <th>Training readiness</th>
-</tr>
-</thead>
-<tbody id="datasets"></tbody>
-</table>
-</div>
-
-<p id="dataset-status" class="status"
-   role="status" aria-live="polite"></p>
-</section>
-
-<section aria-labelledby="pprint-heading"><h2 id="pprint-heading">6. Build V8.9 p_print dataset</h2><p>Use the selected approved paired-scan pages. Clean truth is used only after observable evidence is locked. Development-only; no training.</p><button type="button" id="pprint-build" disabled>Build and save p_print</button><p id="pprint-status" class="status" role="status" aria-live="polite">Select approved pages first.</p><button type="button" id="pprint-refresh">Refresh p_print builds</button><div class="scroll"><table><thead><tr><th>Dataset ID</th><th>Pages</th><th>Eligible pixels</th><th>Status</th></tr></thead><tbody id="pprint-datasets"></tbody></table></div></section>
-
-<section id="pprint-validation" aria-labelledby="pprint-validation-title" style="background:#fff;border:1px solid #cbd7e5;border-radius:12px;padding:20px;margin:16px 0">
-  <h2 id="pprint-validation-title">7. Validate saved V8.9 p_print dataset</h2>
-  <p>Read-only integrity and schema audit of a saved S3 dataset. No raw files are downloaded to your browser. This does not establish numerical equivalence to V8.2F.</p>
-  <label for="pprint-validation-dataset">Saved p_print dataset</label>
-  <select id="pprint-validation-dataset" style="width:100%;padding:10px"><option value="">Loading saved datasets...</option></select>
-  <button type="button" id="pprint-validation-refresh">Refresh datasets</button>
-  <button type="button" id="pprint-validation-run" disabled>Validate selected dataset</button>
-  <p id="pprint-validation-status" role="status" aria-live="polite">Select a dataset.</p>
-  <pre id="pprint-validation-report" style="white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f7fb;padding:12px;max-height:360px;overflow:auto" aria-label="Validation report"></pre>
-</section>
-
-<section id="v82-equivalence" style="background:white;border:1px solid #cbd7e5;border-radius:12px;padding:20px;margin:16px 0" aria-labelledby="v82-equivalence-title">
-<h2 id="v82-equivalence-title">7B. Independent V8.2F numerical equivalence</h2>
-<p>Replay one page against the original S3 paired scans and Notebook 28 rules. Reports the first mismatch across 11 channels, eligible coordinates, labels and 33 x 33 patches. Does not train or promote.</p>
-<label for="v82-dataset">p_print dataset</label><select id="v82-dataset" style="width:100%;padding:8px"><option value="">Loading...</option></select>
-<label for="v82-source">Original paired-scan release</label><select id="v82-source" style="width:100%;padding:8px"><option value="">Loading...</option></select>
-<label for="v82-page">Page</label><select id="v82-page" style="width:100%;padding:8px"><option value="">Choose release first</option></select>
-<button type="button" id="v82-refresh">Refresh</button><button type="button" id="v82-run" disabled>Run V8.2F equivalence audit</button>
-<p id="v82-status" role="status" aria-live="polite"></p><pre id="v82-report" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:380px;overflow:auto;background:#f4f7fb;padding:12px"></pre>
-</section>
-
-</main>
-
-<script>
 (() => {
   'use strict';
 
@@ -332,7 +79,7 @@ No manual upload required.
       populateSelect(
         $('release'),
         data.releases || [],
-        'Select a release',
+        'Select a release awaiting N87 evidence',
         r => [
           r.lock_id.slice(0, 20) + '...',
           r.lock_id
@@ -344,7 +91,7 @@ No manual upload required.
 
       message(
         'release-status',
-        `${data.releases.length} committed release(s) available.`
+        `${data.releases.length} published release(s) awaiting N87 evidence.`
       );
 
       enableButtons();
@@ -535,6 +282,7 @@ No manual upload required.
       );
 
       await loadN87Releases(result.release_id);
+        await loadReleases();
 
     } catch (error) {
       message(
@@ -671,8 +419,3 @@ No manual upload required.
 
 
 })();
-
-
-</script>
-</body>
-</html>

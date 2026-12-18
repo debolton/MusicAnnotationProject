@@ -116,6 +116,9 @@ def publish_n87(req: Pages):
     if missing:
         raise HTTPException(503, 'N87 runtime assets missing: ' + ', '.join(missing))
     s3, bucket, commit = native.selected(req)
+    # Server-side duplicate guard; the dropdown is not an authority boundary.
+    if req.lock_id in native.n87_completed_sources(s3, bucket):
+        raise HTTPException(409, 'N87 evidence already committed for this published release')
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         roster = []
