@@ -870,21 +870,85 @@ def rescue_preview(batch_id:str,page:str,proposal_id:str):
     return Response(read_obj(page_path(batch_id,page,f'rescue/{proposal_id}/preview.png')),
                     media_type='image/png',headers={'Cache-Control':'no-store'})
 
+def _rescue_commit(batch_id, page, proposal):
+    """Idempotent promotion of an explicitly accepted proposal; never alter SIFT gate."""
+    source = proposal['source_sha256']
+    raw_clean = read_obj(page_path(batch_id, page, 'clean_original.bin'))
+    raw_returned = read_obj(page_path(batch_id, page, 'returned_original.bin'))
+    if digest(raw_clean) != source['clean'] or digest(raw_returned) != source['returned']:
+        raise HTTPException(409, 'Rescue source images changed')
+    clean, returned = grayscale(raw_clean), grayscale(raw_returned)
+    matrix = np.asarray(proposal['matrix'], dtype=np.float64)
+    if matrix.shape != (2, 3) or not np.isfinite(matrix).all():
+        raise HTTPException(409, 'Invalid rescue affine matrix')
+    aligned = cv2.warpAffine(returned, matrix, (clean.shape[1], clean.shape[0]),
+                             flags=cv2.INTER_LINEAR, borderValue=255)
+    aligned_bytes = png(aligned)
+    if digest(aligned_bytes) != proposal['aligned_sha256']:
+        raise HTTPException(409, 'Rescue preview does not match recorded transformation')
+    H = np.vstack([matrix, [0., 0., 1.]])
+    objects = {'clean.png': png(clean), 'returned_aligned.png': aligned_bytes,
+               'homography.json': canonical(H.tolist())}
+    for name, data in objects.items():
+        _immutable_page_object(batch_id, page, name, data)
+    return clean, aligned, objects
+
+
 @router.post('/batches/{batch_id}/pages/{page}/rescue/decision')
-def rescue_decision(batch_id:str,page:str,request:RescueDecision):
+def rescue_decision(batch_id: str, page: str, request: RescueDecision):
     ident(request.proposal_id)
-    if request.decision not in ('ACCEPT','REJECT'):raise HTTPException(422,'Invalid decision')
+    if request.decision not in ('ACCEPT', 'REJECT'):
+        raise HTTPException(422, 'Invalid decision')
     with GUARD:
-        m,_=load_manifest(batch_id);r=page_record(m,page)
-        if m['state']!='DRAFT' or r['status'] not in ('RESCUE_REQUIRED','REGISTRATION_FAILED'):
-            raise HTTPException(409,'Rescue no longer eligible')
-        proposal=json.loads(read_obj(page_path(batch_id,page,f'rescue/{request.proposal_id}/proposal.json')))
-        if proposal['batch_id']!=batch_id or proposal['page']!=page:raise HTTPException(409,'Proposal mismatch')
-        # Record the human judgement immutably, but do not equate visual approval with
-        # independently validated scientific registration acceptance.
-        decision={'proposal_id':request.proposal_id,'decision':request.decision,
-                  'notes':request.notes[:2000],'decided_utc':utc(),
-                  'scientific_acceptance':'NOT_VALIDATED',
-                  'publication_eligible':False, 'next_step':'Scientific validation required before mask review'}
-        write_verified(page_path(batch_id,page,f'rescue/{request.proposal_id}/decision.json'),canonical(decision),if_none=True)
-    return decision
+        m, etag = load_manifest(batch_id)
+        r = page_record(m, page)
+        if m['state'] != 'DRAFT' or r['status'] not in ('RESCUE_REQUIRED', 'REGISTRATION_FAILED', 'NEEDS_REVIEW'):
+            raise HTTPException(409, 'Rescue no longer eligible')
+        if m.get('processing_state') in ('RUNNING', 'QUEUED'):
+            raise HTTPException(409, 'Wait for the background worker to stop')
+        proposal = json.loads(read_obj(page_path(batch_id, page, f'rescue/{request.proposal_id}/proposal.json')))
+        if proposal.get('batch_id') != batch_id or proposal.get('page') != page:
+            raise HTTPException(409, 'Proposal mismatch')
+        decision_path = page_path(batch_id, page, f'rescue/{request.proposal_id}/decision.json')
+        prior = _optional_object(decision_path)
+        if prior is None:
+            if r['status'] == 'NEEDS_REVIEW':
+                raise HTTPException(409, 'Page already registered')
+            decision = {'proposal_id': request.proposal_id, 'decision': request.decision,
+                        'notes': request.notes[:2000], 'decided_utc': utc(),
+                        'registration_path': 'REGISTERED_MANUAL_RESCUE' if request.decision == 'ACCEPT' else None,
+                        'acceptance_basis': 'EXPLICIT_OPERATOR_VISUAL_ACCEPTANCE',
+                        'original_ransac_gate': 'UNCHANGED'}
+            write_verified(decision_path, canonical(decision), if_none=True)
+        else:
+            decision = json.loads(prior)
+            if decision.get('decision') != request.decision:
+                raise HTTPException(409, 'Conflicting immutable rescue decision')
+        if request.decision == 'REJECT':
+            return {**decision, 'status': r['status']}
+        if r['status'] == 'NEEDS_REVIEW':
+            if r.get('rescue_proposal_id') != request.proposal_id:
+                raise HTTPException(409, 'Another rescue was already committed')
+            return {**decision, 'status': 'NEEDS_REVIEW', 'candidate_version': r.get('candidate_version')}
+        # A recorded ACCEPT may be safely resumed if YOLO or manifest persistence failed.
+        # Refuse promotion if a different proposal has already been accepted.
+        for other in (r.get('rescue_proposal_id'),):
+            if other and other != request.proposal_id:
+                raise HTTPException(409, 'Another rescue is in progress')
+        clean, aligned, objects = _rescue_commit(batch_id, page, proposal)
+        version = _resume_candidate(batch_id, page, clean, aligned, r)
+        old_failure = r.get('failure')
+        r.update(status='NEEDS_REVIEW', rescue_proposal_id=request.proposal_id,
+                 registration_path='REGISTERED_MANUAL_RESCUE',
+                 registration={'automatic_gate': 'FAIL', 'rescue_method': proposal['method'],
+                               'rescue_proposal_id': request.proposal_id,
+                               'rescue_diagnostics': proposal['diagnostics'],
+                               'original_failure': old_failure},
+                 registration_review={'accepted': True, 'automatic': False,
+                                      'notes': decision['notes'], 'reviewed_utc': decision['decided_utc'],
+                                      'acceptance_basis': 'EXPLICIT_OPERATOR_VISUAL_ACCEPTANCE',
+                                      'aligned_sha256': digest(objects['returned_aligned.png']),
+                                      'homography_sha256': digest(objects['homography.json'])},
+                 review=None, mask_revision=None, candidate_version=version)
+        save_manifest(batch_id, m, etag)
+        return {**decision, 'status': 'NEEDS_REVIEW', 'candidate_version': version}
