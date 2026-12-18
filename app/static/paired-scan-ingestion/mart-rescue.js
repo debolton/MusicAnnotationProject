@@ -71,7 +71,7 @@ window.addEventListener('DOMContentLoaded',()=>{
  v.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,l:v.scrollLeft,t:v.scrollTop};v.setPointerCapture(e.pointerId);});
  v.addEventListener('pointermove',e=>{if(drag){v.scrollLeft=drag.l+drag.x-e.clientX;v.scrollTop=drag.t+drag.y-e.clientY;}});
  for(const name of ['pointerup','pointercancel'])v.addEventListener(name,()=>drag=null);
- window.addEventListener('mart:rescue-page',e=>{refresh(e.detail.page).then(open);});
+ document.addEventListener('mart:rescue-page',e=>{refresh(e.detail.page).then(open);});
  buttons();refresh();
 });
 })();
