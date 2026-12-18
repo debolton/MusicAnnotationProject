@@ -395,18 +395,32 @@ def build_plan(lock_id: str, pages: str):
     return _stage_plan(s3, bucket, lock_id, selected)
 
 
+def _classify_releases(index):
+    """Fail closed when historical p_print provenance cannot be established.
+
+    A release without N87 evidence is a genuinely new build. Once N87 exists,
+    legacy p_print evidence without source identity makes completion ambiguous.
+    """
+    ready, reconciliation, complete = [], [], []
+    legacy = index.get('legacy_pprint_count', 0) > 0
+    for lock_id in index['paired']:
+        n87 = index['n87'].get(lock_id, [])
+        if not n87:
+            ready.append({'lock_id': lock_id, 'reason': 'No N87 evidence recorded'})
+            continue
+        finished = any(identity in index['n88'] and roster in index['pprint'].get(lock_id, set())
+                       for identity, roster in n87)
+        if finished:
+            complete.append({'lock_id': lock_id})
+        elif legacy:
+            reconciliation.append({'lock_id': lock_id,
+                'reason': 'Historical p_print source identity unverified'})
+        else:
+            ready.append({'lock_id': lock_id, 'reason': 'One or more datasets not committed'})
+    return {'releases': ready, 'reconciliation': reconciliation, 'complete_count': len(complete)}
+
+
 @router.get('/pending-build-releases')
 def pending_build_releases():
     s3, bucket = native.connection()
-    index = _inventory(s3, bucket)
-    releases = []
-    for lock_id in index['paired']:
-        # A fully built release must have matching committed N87, N88 and p_print.
-        # Otherwise leave it selectable; do not inspect every page during listing.
-        completed = any(
-            identity in index['n88'] and roster in index['pprint'].get(lock_id, set())
-            for identity, roster in index['n87'].get(lock_id, [])
-        )
-        if not completed:
-            releases.append({'lock_id': lock_id})
-    return {'releases': releases}
+    return _classify_releases(_inventory(s3, bucket))
