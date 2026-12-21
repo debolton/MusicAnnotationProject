@@ -1,1 +1,11 @@
 :root{font-family:system-ui,sans-serif;color:#16334d;background:#eef3f8}body{margin:0}main{max-width:980px;margin:auto;padding:24px}section{background:#fff;border:1px solid #c9d7e5;border-radius:12px;padding:20px;margin:18px 0}h1{margin-bottom:4px}p{line-height:1.5}button{border:0;background:#16599d;color:white;padding:10px 14px;border-radius:7px;margin:7px 8px 7px 0;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}input[type=text]{padding:10px;width:min(100%,560px);box-sizing:border-box;display:block}label{display:block;margin:8px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f7fb;padding:12px;max-height:380px;overflow:auto}#dataset-list{max-height:280px;overflow:auto;border:1px solid #dae3ec;border-radius:7px;padding:8px}#dataset-list label{overflow-wrap:anywhere;display:flex;gap:9px;align-items:flex-start}button:focus-visible,input:focus-visible{outline:3px solid #e5a122}a{color:#16599d}@media(max-width:480px){main{padding:10px}section{padding:14px}}
+
+/* Prepared cohort selector */
+.training-cohort-panel{max-width:900px;margin:20px 0;padding:20px;border:1px solid #c8d6e6;border-radius:12px;background:#f7fafd;box-sizing:border-box}
+.training-cohort-panel label{display:block;font-weight:650;margin-bottom:9px}
+.training-cohort-picker{display:flex;gap:12px;align-items:stretch;flex-wrap:wrap}
+.training-cohort-picker select{flex:1 1 440px;min-width:0;width:100%;padding:12px;border:1px solid #9cb2c9;border-radius:7px;background:white;color:#14283d;font-size:15px}
+.training-cohort-picker button{flex:0 0 auto}
+.cohort-summary{margin:14px 0;padding:12px;background:#eaf2fa;border-radius:7px;overflow-wrap:anywhere;font-size:14px;line-height:1.6}
+.training-actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:16px}
+@media(max-width:640px){.training-cohort-panel{padding:14px}.training-cohort-picker button{width:100%}}

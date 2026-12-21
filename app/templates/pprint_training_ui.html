@@ -14,7 +14,7 @@
         
         
         
-        <link rel="stylesheet" href="/pprint-training/assets/pprint_training.css">
+        <link rel="stylesheet" href="/static/pprint-training/pprint_training.css">
     </head>
     
     <body>
@@ -63,8 +63,7 @@
 <section>
                 <h2>4. Development OOF training (GPU)</h2>
                 <p>Requires CUDA GPU. Runs source-group held-out CNNs and cross-fitted isotonic calibration. Not a validated production model.</p>
-                <label for="training-cohort">Prepared cohort</label><select id="training-cohort"><option value="">Select prepared cohort</option></select><button id="refresh-cohorts" type="button">Refresh cohorts</button><button id="train" type="button">Start background OOF training</button>
-                <button id="cancel" type="button" disabled>Request cancellation</button>
+                <div class="training-cohort-panel"><label for="training-cohort">Select prepared cohort</label><div class="training-cohort-picker"><select id="training-cohort"><option value="">Select prepared cohort</option></select><button id="refresh-cohorts" type="button">Refresh cohorts</button></div><div id="cohort-summary" class="cohort-summary" aria-live="polite">Choose a cohort to see its details.</div><div class="training-actions"><button id="train" type="button">Start development training</button><button id="cancel" type="button" disabled>Request cancellation</button></div></div>
                 <label for="job-id">Current job ID</label>
                 <input id="job-id" type="text" spellcheck="false" placeholder="Job ID">
                 <button id="check-job" type="button">Check status</button>

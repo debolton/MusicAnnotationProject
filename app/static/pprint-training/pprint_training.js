@@ -1,4 +1,4 @@
-(()=>{'use strict';const $=id=>document.getElementById(id);let busy=false;
+(()=>{if(window.__pprintTrainerInitialised)return;window.__pprintTrainerInitialised=true;'use strict';const $=id=>document.getElementById(id);let busy=false;
 async function api(path,options={}){const r=await fetch('/api/pprint-training/'+path,{cache:'no-store',...options});if(!r.ok){let d;try{d=await r.json()}catch{}throw Error(d?.detail||'HTTP '+r.status)}return r.json()}
 function chosen(){return [...document.querySelectorAll('#dataset-list input:checked')].map(x=>x.value)}
 function update(){const count=document.querySelectorAll('#dataset-list input[type=checkbox]').length;$('select-all').disabled=busy||!count;$('clear-selection').disabled=busy||!count;const n=chosen().length;$('inspect').disabled=busy||n!==1;$('smoke').disabled=busy||n!==1;$('create-cohort').disabled=busy||n<2;$('train').disabled=busy}
@@ -18,49 +18,44 @@ try{const d=await api('jobs/'+id);$('progress').value=Math.max(0,Math.min(100,Nu
 catch(e){$('train-status').textContent='Status unavailable: '+e.message;stopPoll()}}
 function startPoll(){stopPoll();checkJob();poll=setInterval(checkJob,5000)}
 $('check-job').addEventListener('click',startPoll);
-async function checkPrepare(){const id=$('cohort-id').value.trim();if(!/^[0-9a-f]{64}$/.test(id)){$('prepare-status').textContent='Enter a valid cohort ID';return}try{const v=await api('prepare/'+id);$('prepare-report').textContent=JSON.stringify(v,null,2);$('prepare-progress').value=Number(v.progress_percent)||0;$('prepare-status').textContent=v.ready?'READY for GPU training':((v.state||'NOT_PREPARED')+' · '+(v.pages_completed||0)+' / '+(v.pages_total||'?')+' pages');if(['COMPLETED','FAILED','CANCELLED'].includes(v.state)){stopPreparePoll();refreshCohorts()}}catch(e){$('prepare-status').textContent=e.message}}
+async function checkPrepare(){const id=$('cohort-id').value.trim();if(!/^[0-9a-f]{64}$/.test(id)){$('prepare-status').textContent='Enter a valid cohort ID';return}try{const v=await api('prepare/'+id);$('prepare-report').textContent=JSON.stringify(v,null,2);$('prepare-progress').value=Number(v.progress_percent)||0;$('prepare-status').textContent=v.ready?'READY for GPU training':((v.state||'NOT_PREPARED')+' · '+(v.pages_completed||0)+' / '+(v.pages_total||'?')+' pages');if(['COMPLETED','FAILED','CANCELLED'].includes(v.state)){stopPreparePoll();if(lastPreparedRefresh!==id+':'+v.state){lastPreparedRefresh=id+':'+v.state;refreshCohorts()}}}catch(e){$('prepare-status').textContent=e.message}}
 $('prepare').addEventListener('click',async()=>{const id=$('cohort-id').value.trim();if(!/^[0-9a-f]{64}$/.test(id))return;await execute('prepare','prepare-status','prepare-report',()=>api('prepare',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cohort_id:id})}));checkPrepare();startPreparePoll()});
 $('check-prepare').addEventListener('click',checkPrepare);
  let prepTimer=null,prepBusy=false;
  function stopPreparePoll(){if(prepTimer)clearInterval(prepTimer);prepTimer=null}
  function startPreparePoll(){stopPreparePoll();prepTimer=setInterval(async()=>{if(prepBusy)return;prepBusy=true;try{await checkPrepare()}finally{prepBusy=false}},3000)}
- async function refreshCohorts(){
-  const select=$('training-cohort'),previous=select.value;
-  select.replaceChildren(new Option('Select prepared cohort',''));
-  let rows=[];
-  try{
-   const d=await api('cohorts');rows=Array.isArray(d.cohorts)?d.cohorts:[];
-  }catch(e){$('train-status').textContent='Cohort discovery unavailable: '+e.message;return}
-  // Discovery can miss older committed cohorts. Inspect the selected cohort by ID
-  // through the existing authoritative endpoints, without bypassing readiness.
-  const current=$('cohort-id').value.trim();
-  if(/^[0-9a-f]{64}$/.test(current)&&!rows.some(c=>c.cohort_id===current)){
-   try{
-    const [info,prep]=await Promise.all([api('cohorts/'+current),api('prepare/'+current)]);
-    rows.push({...info,cohort_id:current,ready:prep.ready===true,
-      trainable:prep.ready===true&&info.trainable!==false&&info.training_eligible!==false,
-      pages:info.pages??prep.pages_total,source_groups:info.source_groups??'unknown',
-      state:prep.state||'NOT_PREPARED'});
-   }catch(e){rows.push({cohort_id:current,ready:false,trainable:false,state:'UNVERIFIED',error:e.message})}
-  }
-  let available=0;
-  for(const c of rows){
-   if(!/^[0-9a-f]{64}$/.test(c.cohort_id||''))continue;
+ let cohortRequest=null, cohortRows=new Map(), lastPreparedRefresh='';
+ function renderCohorts(rows){
+  const select=$('training-cohort'),previous=select.value,current=$('cohort-id').value.trim();
+  cohortRows=new Map();for(const c of rows){if(/^[a-f0-9]{64}$/.test(c.cohort_id||''))cohortRows.set(c.cohort_id,c)}
+  const options=[new Option('Select a prepared cohort','')];
+  for(const c of [...cohortRows.values()].sort((a,b)=>a.cohort_id.localeCompare(b.cohort_id))){
    const ready=c.ready===true&&c.trainable===true;
-   const pages=typeof c.pages==='number'?c.pages:(Array.isArray(c.pages)?c.pages.length:'?');
-   const groups=Array.isArray(c.source_groups)?c.source_groups.length:(c.source_groups??'?');
-   const label='Cohort '+c.cohort_id.slice(0,10)+' · '+pages+' pages · '+groups+' groups · '+(ready?'Ready':(c.error||c.state||'Not ready'));
-   const opt=new Option(label,c.cohort_id);opt.disabled=!ready;select.add(opt);
-   if(ready)available++;
+   const pages=Array.isArray(c.pages)?c.pages.length:(c.pages??'?');
+   const groups=Array.isArray(c.source_groups)?c.source_groups.length:(c.source_groups||'?');
+   const label=`${pages} pages · ${groups} groups · ${ready?'Ready for training':(c.state||'Unavailable')} · ${c.cohort_id.slice(0,10)}`;
+   const option=new Option(label,c.cohort_id);option.disabled=!ready;options.push(option);
   }
-  if([...select.options].some(o=>o.value===previous&&!o.disabled))select.value=previous;
-  else if([...select.options].some(o=>o.value===current&&!o.disabled))select.value=current;
-  $('train-status').textContent=available?available+' prepared cohort(s) available for training':
-    'No verified training-ready cohorts. Check the cohort discovery response and any unavailable entries.';
-  window.dispatchEvent(new Event('pprint-cohort-changed'));
+  select.replaceChildren(...options);
+  const choice=[previous,current].find(id=>cohortRows.has(id)&&cohortRows.get(id).ready===true&&cohortRows.get(id).trainable===true);
+  if(choice)select.value=choice;
+  updateCohortSummary();window.dispatchEvent(new Event('pprint-cohort-changed'));
+ }
+ function updateCohortSummary(){
+  const c=cohortRows.get($('training-cohort').value),summary=$('cohort-summary');
+  if(!summary)return;
+  summary.textContent=c?`Pages: ${Array.isArray(c.pages)?c.pages.length:(c.pages??'?')}  |  Source groups: ${Array.isArray(c.source_groups)?c.source_groups.length:(c.source_groups||'?')}  |  Status: ${c.ready&&c.trainable?'Ready for training':'Unavailable'}  |  ID: ${c.cohort_id}`:'Choose a cohort to see its details.';
+ }
+ function refreshCohorts(){
+  if(cohortRequest)return cohortRequest;
+  $('refresh-cohorts').disabled=true;
+  cohortRequest=(async()=>{try{const d=await api('cohorts');renderCohorts(Array.isArray(d.cohorts)?d.cohorts:[])}
+   catch(e){$('train-status').textContent='Cohort discovery unavailable: '+e.message}
+   finally{$('refresh-cohorts').disabled=false;cohortRequest=null}})();
+  return cohortRequest;
  }
  $('refresh-cohorts').addEventListener('click',refreshCohorts);
- $('training-cohort').addEventListener('change',()=>window.dispatchEvent(new Event('pprint-cohort-changed')));
+ $('training-cohort').addEventListener('change',()=>{updateCohortSummary();window.dispatchEvent(new Event('pprint-cohort-changed'))});
  refreshCohorts();
  const saved=localStorage.getItem('pprint-preparing-cohort');if(saved&&/^[a-f0-9]{64}$/.test(saved)){$('cohort-id').value=saved;checkPrepare().then(()=>{if(!['COMPLETED','FAILED','CANCELLED'].includes(($('prepare-report').textContent&&JSON.parse($('prepare-report').textContent).state)||''))startPreparePoll()}).catch(()=>{})}
  $('prepare').addEventListener('click',()=>{const id=$('cohort-id').value.trim();if(/^[a-f0-9]{64}$/.test(id))localStorage.setItem('pprint-preparing-cohort',id)});

@@ -1,5 +1,8 @@
 """p_print trainer API with asynchronous OOF jobs and S3-backed status."""
 import re
+import json
+import time
+import threading
 from fastapi import APIRouter,HTTPException
 from pydantic import BaseModel
 from app.dataset_ingestion import storage as store
@@ -55,7 +58,9 @@ def create_cohort(req:Cohort):
     if len(req.dataset_ids)<2 or len(set(req.dataset_ids))!=len(req.dataset_ids):
         raise HTTPException(422,'Select at least two distinct datasets')
     for id in req.dataset_ids:check(id)
-    return invoke(service.create_cohort,req.dataset_ids)
+    result=invoke(service.create_cohort,req.dataset_ids)
+    _invalidate_cohort_inventory()
+    return result
 @router.get('/cohorts/{cohort_id}')
 def inspect_cohort(cohort_id:str):check(cohort_id);return invoke(service.inspect_cohort,cohort_id)
 @router.post('/train-oof',status_code=202)
@@ -63,6 +68,10 @@ def train_oof(req:CohortRun):
     check(req.cohort_id)
     try:
         s3,bucket=connection()
+        verified=preparation.ready(s3,bucket,req.cohort_id)
+        if verified.get('ready') is not True:raise ValueError('Prepared evidence not verified')
+        info=service.inspect_cohort(s3,bucket,req.cohort_id)
+        if info.get('trainable') is False or info.get('training_eligible') is False:raise ValueError('Cohort is not training eligible')
         return jobs.start(s3,bucket,req.cohort_id,service.train_oof)
     except Exception as exc:raise HTTPException(409,f'Training launch blocked: {type(exc).__name__}: {exc}') from exc
 @router.get('/jobs')
@@ -75,54 +84,73 @@ def cancel(job_id:str):check(job_id);return invoke(jobs.request_cancel,job_id)
 @router.post('/prepare',status_code=202)
 def prepare(req:CohortRun):
     check(req.cohort_id)
-    return invoke(preparation.start,req.cohort_id)
+    result=invoke(preparation.start,req.cohort_id)
+    _invalidate_cohort_inventory()
+    return result
 @router.get('/prepare/{cohort_id}')
 def preparation_status(cohort_id:str):
     check(cohort_id)
     return invoke(preparation.ready,cohort_id)
 
+# Listing is advisory. Never use this cache to authorise GPU training.
+_inventory_lock=threading.Lock()
+_inventory_cache={}
+
+def _invalidate_cohort_inventory():
+    with _inventory_lock:
+        _inventory_cache.clear()
+
+def _list_ids(s3,bucket,prefix,suffix):
+    ids=set(); token=None
+    while True:
+        kw={'Bucket':bucket,'Prefix':prefix,'MaxKeys':1000}
+        if token:kw['ContinuationToken']=token
+        response=s3.list_objects_v2(**kw)
+        for obj in response.get('Contents',[]):
+            path=obj['Key']
+            if path.startswith(prefix) and path.endswith(suffix):
+                cid=path[len(prefix):-len(suffix)]
+                if HEX.fullmatch(cid):ids.add(cid)
+        if not response.get('IsTruncated'):break
+        token=response.get('NextContinuationToken')
+        if not token:raise HTTPException(502,'Incomplete cohort inventory')
+    return ids
+
+def _small_json(s3,bucket,key):
+    try:return json.loads(s3.get_object(Bucket=bucket,Key=key)['Body'].read())
+    except s3.exceptions.NoSuchKey:return None
+    except Exception as exc:
+        if getattr(exc,'response',{}).get('Error',{}).get('Code') in ('NoSuchKey','404','NotFound'):return None
+        raise
+
 @router.get('/cohorts')
 def list_cohorts():
-    """Discover committed definitions AND prepared cohorts; never infer eligibility from READY alone."""
     s3,bucket=connection()
+    with _inventory_lock:
+        cached=_inventory_cache.get(bucket)
+        if cached and time.monotonic()-cached[0]<30:return {'cohorts':cached[1]}
     from . import pprint_cohorts as cohorts
-    # Derive the preparation location from the same function that writes READY.json.
     probe='0'*64
-    ready_key=preparation.key(probe,'READY.json')
-    ready_prefix=ready_key[:ready_key.index(probe)]
-    prefixes=((cohorts.COHORTS,'/COMMIT.json'),(ready_prefix,'/READY.json'))
-    ids=set()
-    for prefix,suffix in prefixes:
-        token=None
-        while True:
-            kw={'Bucket':bucket,'Prefix':prefix,'MaxKeys':1000}
-            if token:kw['ContinuationToken']=token
-            try:response=s3.list_objects_v2(**kw)
-            except Exception as exc:raise HTTPException(502,f'Cohort inventory unavailable: {exc}') from exc
-            for obj in response.get('Contents',[]):
-                path=obj['Key']
-                if path.startswith(prefix) and path.endswith(suffix):
-                    cid=path[len(prefix):-len(suffix)]
-                    if HEX.fullmatch(cid):ids.add(cid)
-            if not response.get('IsTruncated'):break
-            token=response.get('NextContinuationToken')
-            if not token:raise HTTPException(502,'Incomplete cohort inventory')
+    ready_prefix=preparation.key(probe,'READY.json').split(probe,1)[0]
+    ids=_list_ids(s3,bucket,cohorts.COHORTS,'/COMMIT.json') | _list_ids(s3,bucket,ready_prefix,'/READY.json')
     found=[]
     for cid in sorted(ids):
         try:
-            # inspect_cohort validates the committed definition, not merely its ID.
-            info=service.inspect_cohort(s3,bucket,cid)
-            prep=preparation.ready(s3,bucket,cid)
-            is_ready=prep.get('ready') is True
-            allowed=info.get('trainable') is not False and info.get('training_eligible') is not False
-            found.append({**info,'cohort_id':cid,'ready':is_ready,
-                          'trainable':bool(is_ready and allowed),
-                          'state':prep.get('state','NOT_PREPARED'),
-                          'pages':info.get('pages',prep.get('pages_total',0)),
-                          'source_groups':info.get('source_groups',0)})
+            # Lightweight metadata only; do not hash or download prepared page archives.
+            commit=_small_json(s3,bucket,cohorts.COHORTS+cid+'/COMMIT.json')
+            ready=_small_json(s3,bucket,preparation.key(cid,'READY.json'))
+            if not isinstance(commit,dict):
+                found.append({'cohort_id':cid,'ready':False,'trainable':False,'state':'DEFINITION_MISSING'});continue
+            if not isinstance(ready,dict):
+                found.append({'cohort_id':cid,'ready':False,'trainable':False,'state':'NOT_PREPARED'});continue
+            # This is an inventory hint only. The training endpoint verifies authoritatively.
+            pages=ready.get('pages_total',ready.get('pages',0))
+            groups=ready.get('source_groups',0)
+            found.append({'cohort_id':cid,'ready':True,'trainable':True,'state':'READY_RECORDED',
+                          'pages':pages,'source_groups':groups,'verification':'required_at_training'})
         except Exception as exc:
-            found.append({'cohort_id':cid,'ready':False,'trainable':False,
-                          'state':'UNVERIFIED','error':str(exc)})
+            found.append({'cohort_id':cid,'ready':False,'trainable':False,'state':'UNVERIFIED','error':str(exc)})
+    with _inventory_lock:_inventory_cache[bucket]=(time.monotonic(),found)
     return {'cohorts':found}
 
 @router.get('/runs/details')
