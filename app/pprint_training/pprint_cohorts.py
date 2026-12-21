@@ -21,6 +21,8 @@ def committed(s3,bucket,id):
     names=['dataset_manifest.json','observable_lock.json','stable_training_sample.parquet','eligible_pixel_manifest.parquet']
     if any(n not in files for n in names):raise ValueError('Missing committed inputs')
     manifest=json.loads(get(s3,bucket,base+names[0],files[names[0]]))
+    if manifest.get('status')!='BUILD_COMPLETE_TRAINING_BLOCKED':raise ValueError('Dataset is not a trainable p_print build')
+    if manifest.get('eligible',0)<=0:raise ValueError('Dataset has no eligible print pixels')
     lock=json.loads(get(s3,bucket,base+names[1],files[names[1]]))
     if manifest.get('development_only') is not True or lock.get('patch')!=33:raise ValueError('Ineligible schema')
     from .pprint_trainer import CHANNELS
@@ -38,6 +40,22 @@ def committed(s3,bucket,id):
     for page in eligible.page.unique():
         if f'observable_channel_cache/{page}/observable_channels.npz' not in files:raise ValueError('Missing page archive')
     return {'dataset_id':id,'commit_sha256':sha(raw),'lock_sha256':files['observable_lock.json'],'manifest':manifest,'files':files,'stable':stable,'eligible':eligible}
+def discoverable(s3,bucket,id):
+    if not HEX.fullmatch(id):return False
+    base=DATASETS+id+'/'
+    raw=get(s3,bucket,base+'COMMIT.json')
+    commit=json.loads(raw)
+    if commit.get('schema')!='a5-build-only-v1':return False
+    files=commit.get('files',{})
+    required=('dataset_manifest.json','observable_lock.json','stable_training_sample.parquet','eligible_pixel_manifest.parquet')
+    if not all(name in files for name in required):return False
+    manifest=json.loads(get(s3,bucket,base+'dataset_manifest.json',files['dataset_manifest.json']))
+    if manifest.get('status')!='BUILD_COMPLETE_TRAINING_BLOCKED':return False
+    if manifest.get('eligible',0)<=0 or manifest.get('development_only') is not True:return False
+    lock=json.loads(get(s3,bucket,base+'observable_lock.json',files['observable_lock.json']))
+    from .pprint_trainer import CHANNELS
+    return lock.get('patch')==33 and tuple(lock.get('channels',[]))==CHANNELS
+
 def assemble(s3,bucket,ids):
     if not isinstance(ids,list) or not 1<=len(ids)<=100 or len(ids)!=len(set(ids)):raise ValueError('Distinct releases required')
     releases=[committed(s3,bucket,id) for id in sorted(ids)]
