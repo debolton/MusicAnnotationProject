@@ -83,28 +83,46 @@ def preparation_status(cohort_id:str):
 
 @router.get('/cohorts')
 def list_cohorts():
+    """Discover committed definitions AND prepared cohorts; never infer eligibility from READY alone."""
     s3,bucket=connection()
     from . import pprint_cohorts as cohorts
-    prefix=cohorts.COHORTS
-    found=[];token=None
-    while True:
-        kw={'Bucket':bucket,'Prefix':prefix,'MaxKeys':1000}
-        if token:kw['ContinuationToken']=token
-        response=s3.list_objects_v2(**kw)
-        for obj in response.get('Contents',[]):
-            path=obj['Key']
-            if not path.endswith('/COMMIT.json'):continue
-            cid=path[len(prefix):-len('/COMMIT.json')]
-            if not HEX.fullmatch(cid):continue
-            try:
-                info=service.inspect_cohort(s3,bucket,cid)
-                prep=preparation.ready(s3,bucket,cid)
-                found.append({**info,'ready':bool(prep.get('ready')),'state':prep.get('state','NOT_PREPARED')})
-            except Exception as exc:
-                found.append({'cohort_id':cid,'ready':False,'state':'UNVERIFIED','error':str(exc)})
-        if not response.get('IsTruncated'):break
-        token=response.get('NextContinuationToken')
-        if not token:raise HTTPException(502,'Incomplete cohort inventory')
+    # Derive the preparation location from the same function that writes READY.json.
+    probe='0'*64
+    ready_key=preparation.key(probe,'READY.json')
+    ready_prefix=ready_key[:ready_key.index(probe)]
+    prefixes=((cohorts.COHORTS,'/COMMIT.json'),(ready_prefix,'/READY.json'))
+    ids=set()
+    for prefix,suffix in prefixes:
+        token=None
+        while True:
+            kw={'Bucket':bucket,'Prefix':prefix,'MaxKeys':1000}
+            if token:kw['ContinuationToken']=token
+            try:response=s3.list_objects_v2(**kw)
+            except Exception as exc:raise HTTPException(502,f'Cohort inventory unavailable: {exc}') from exc
+            for obj in response.get('Contents',[]):
+                path=obj['Key']
+                if path.startswith(prefix) and path.endswith(suffix):
+                    cid=path[len(prefix):-len(suffix)]
+                    if HEX.fullmatch(cid):ids.add(cid)
+            if not response.get('IsTruncated'):break
+            token=response.get('NextContinuationToken')
+            if not token:raise HTTPException(502,'Incomplete cohort inventory')
+    found=[]
+    for cid in sorted(ids):
+        try:
+            # inspect_cohort validates the committed definition, not merely its ID.
+            info=service.inspect_cohort(s3,bucket,cid)
+            prep=preparation.ready(s3,bucket,cid)
+            is_ready=prep.get('ready') is True
+            allowed=info.get('trainable') is not False and info.get('training_eligible') is not False
+            found.append({**info,'cohort_id':cid,'ready':is_ready,
+                          'trainable':bool(is_ready and allowed),
+                          'state':prep.get('state','NOT_PREPARED'),
+                          'pages':info.get('pages',prep.get('pages_total',0)),
+                          'source_groups':info.get('source_groups',0)})
+        except Exception as exc:
+            found.append({'cohort_id':cid,'ready':False,'trainable':False,
+                          'state':'UNVERIFIED','error':str(exc)})
     return {'cohorts':found}
 
 @router.get('/runs/details')
