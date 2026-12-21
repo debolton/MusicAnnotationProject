@@ -93,7 +93,8 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel
     check_cancel()
     if not pprint_prepare.ready(s3,bucket,cohort_id).get('ready'):raise RuntimeError('CPU preparation is not READY for this cohort')
     if not torch.cuda.is_available():raise RuntimeError('Full OOF training requires a CUDA GPU')
-    if not 1<=epochs<=12 or not 16<=batch<=512:raise ValueError('Unapproved training settings')
+    from .pprint_jobs import training_profile
+    profile_name, fixed_batch = training_profile(batch,epochs)
     definition,releases,stable,eligible=cohort.load(s3,bucket,cohort_id)
     stable=stable.sort_values(['source_group','dataset_id','page','y','x']).reset_index(drop=True)
     eligible=eligible.sort_values(['source_group','dataset_id','page','y','x']).reset_index(drop=True)
@@ -114,7 +115,7 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel
         if not isinstance(data,bytes):data=json.dumps(data,indent=2).encode()
         s3.put_object(Bucket=bucket,Key=prefix+name,Body=data)
         inventory[name]=sha(data)
-    put('run_started.json',{'cohort_id':cohort_id,'status':'RUNNING_DEVELOPMENT','training_authorised':False})
+    put('run_started.json',{'cohort_id':cohort_id,'status':'RUNNING_DEVELOPMENT','training_authorised':False,'training_profile':profile_name,'requested_batch_size':int(batch),'epochs':int(epochs),'fixed_batch':fixed_batch,'optimizer':'AdamW','learning_rate':0.001,'weight_decay':0.0001,'seed':42,'sampler':'PageBatchSampler'})
     total_folds=len(foldmap)
 
     cache_counts={'local_hit':0,'remote_hit':0,'built':0}
@@ -137,7 +138,11 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel
                        epoch_completed=int(epoch-1),batch_completed=int(done),batches_total=int(total),
                        progress_percent=int(75*((fold-1)+(epoch-1+done/max(total,1))/epochs)/total_folds),
                          memory_cache_bytes=provider.cache_bytes,archive_downloads=provider.downloads)
-            selected_batch,bench=choose_fold_batch(tr,training_provider,'cuda',maximum=batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),report=lambda **f:report(**f))
+            if fixed_batch:
+                selected_batch,bench=int(batch),[]
+                report(selected_batch_size=selected_batch,batch_benchmark=[],training_profile=profile_name,batch_selection='fixed_comparison')
+            else:
+                selected_batch,bench=choose_fold_batch(tr,training_provider,'cuda',maximum=batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),report=lambda **f:report(**f))
             model,history=train_fold(tr,training_provider,'cuda',epochs,selected_batch,on_epoch=on_epoch,on_batch=on_batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)
             check_cancel()
             report(cache_stats=dict(cache_counts),stage='scoring_heldout',phase='scoring_heldout',fold=int(fold),epoch=epochs,batch_completed=0,batches_total=0)
@@ -159,7 +164,7 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel
             put(f'fold_evidence/fold{fold}_COMMIT.json',{
                 'schema':'pprint-fold-evidence-v1','cohort_id':cohort_id,'run_id':run_id,
                 'fold':int(fold),'heldout_source_group':str(te.source_group.iloc[0]),
-                'epochs':int(epochs),'batch_size':int(selected_batch),
+                'epochs':int(epochs),'batch_size':int(selected_batch),'training_profile':profile_name,'batch_selection':('fixed' if fixed_batch else 'adaptive'),'optimizer_updates_per_epoch':int(sum((len(g)+selected_batch-1)//selected_batch for _,g in tr.groupby(['dataset_id','page'],sort=False))),
                 'stable_rows':int(len(te)),'eligible_rows':int(len(allheld)),
                 'files':{name:inventory[name] for name in fold_files},
                 'training_authorised':False,'complete_run':False})
@@ -186,7 +191,7 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel
         eligible.loc[calibrated>=.995,'decision']='PRINT_CANDIDATE'
         buffer=io.BytesIO();eligible.to_parquet(buffer,index=False);put('tables/oof_predictions.parquet',buffer.getvalue())
         summary={'schema':'pprint-oof-development-v1','run_id':run_id,'cohort_id':cohort_id,
-                 'folds':len(foldmap),'eligible':len(eligible),'status':'DEVELOPMENT_OOF_SCORED',
+                 'folds':len(foldmap),'eligible':len(eligible),'status':'DEVELOPMENT_OOF_SCORED','training_profile':profile_name,'epochs':int(epochs),'requested_batch_size':int(batch),
                  'policy_replay':'NOT_VALIDATED','catastrophic_safety':'NOT_TESTED',
                  'independent_validation':'NOT_TESTED','training_authorised':False,
                  'model_promotion_authorised':False}

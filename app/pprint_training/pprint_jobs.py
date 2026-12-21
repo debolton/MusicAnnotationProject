@@ -33,16 +33,30 @@ def request_cancel(s3,bucket,jid):
     s3.put_object(Bucket=bucket,Key=key(jid,'cancel.json'),Body=json.dumps({'cancel_requested':True,'requested_utc':utc()}).encode())
     return {**status,'cancel_requested':True}
 
+# Explicit comparison profiles. All other previously permitted 12-epoch jobs remain adaptive.
+COMPARISON_PROFILES = {
+    (32, 12): 'baseline_b32_e12',
+    (128, 12): 'intermediate_b128_e12',
+    (256, 24): 'extended_b256_e24',
+}
+def training_profile(batch, epochs):
+    batch=int(batch); epochs=int(epochs)
+    if (batch,epochs) in COMPARISON_PROFILES:
+        return COMPARISON_PROFILES[(batch,epochs)], True
+    if 1 <= epochs <= 12 and 16 <= batch <= 512:
+        return 'adaptive_legacy', False
+    raise ValueError('Unapproved training settings; 24 epochs requires batch 256')
+
 def start(s3,bucket,cohort_id,runner,epochs=12,batch=256):
     if not cohort.HEX.fullmatch(cohort_id):raise ValueError('Invalid cohort ID')
     # Validate cohort before scheduling; Doyen's one group is blocked.
     definition,_,_,_=cohort.load(s3,bucket,cohort_id)
     jid=uuid.uuid4().hex+uuid.uuid4().hex
-    if not 1<=epochs<=12 or not 16<=batch<=512:raise ValueError('Unapproved training settings')
+    profile_name, fixed_batch = training_profile(batch,epochs)
     initial={'job_id':jid,'cohort_id':cohort_id,'state':'QUEUED','stage':'queued',
              'progress_percent':0,'fold':0,'folds_total':definition['source_groups'],
              'epoch':0,'epochs_total':epochs,'cancel_requested':False,
-             'run_id':None,'error':None,'started_utc':utc(),'worker_generation':uuid.uuid4().hex}
+             'run_id':None,'error':None,'training_profile':profile_name,'fixed_batch':fixed_batch,'requested_batch_size':int(batch),'started_utc':utc(),'worker_generation':uuid.uuid4().hex}
     # An in-process job is not durable across Space restarts. State persists to S3.
     with _LOCK:
         active=[x for x,t in _ACTIVE.items() if t.is_alive()]

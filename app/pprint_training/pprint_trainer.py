@@ -140,6 +140,7 @@ def train_fold(
     cache_event=None
 ):
  seed();dataset=IndexDataset(frame);counts=np.bincount(dataset.labels,minlength=2)
+ if len(dataset)==0:raise ValueError('Empty training fold')
  if np.any(counts==0):raise ValueError('Training fold lacks class')
  model=TopologyCNN().to(device);opt=torch.optim.AdamW(model.parameters(),lr=.001,weight_decay=.0001)
  weight=torch.tensor(counts.sum()/counts,dtype=torch.float32,device=device)
@@ -147,8 +148,10 @@ def train_fold(
  sampler=PageBatchSampler(dataset,batch,seed=42)
  loader=DataLoader(dataset,batch_sampler=sampler,num_workers=0,
                    collate_fn=batch_collator(dataset,provider,cache_enabled,cache_upload,cache_event),pin_memory=False)
+ import time
  history=[]
  for epoch in range(epochs):
+  epoch_started=time.perf_counter()
   model.train();total=0.;done=0
   if on_batch:on_batch(epoch+1,0,len(loader),'preparing_batches')
   with prefetch_cpu_batches(loader,max_prefetch=1) as prepared:
@@ -160,7 +163,7 @@ def train_fold(
     total+=float(loss.detach().cpu())*len(y);done+=len(y)
     if on_batch and (step==1 or step%10==0 or step==len(loader)):
      on_batch(epoch+1,step,len(loader),'gpu_training')
-  history.append({'epoch':epoch+1,'mean_loss':total/done})
+  history.append({'epoch':epoch+1,'mean_loss':total/done,'batch_size':int(batch),'optimizer_steps':int(step),'samples_seen':int(done),'epoch_seconds':round(time.perf_counter()-epoch_started,3)})
   if on_epoch:on_epoch(epoch+1,history[-1]['mean_loss'])
  return model,history
 
