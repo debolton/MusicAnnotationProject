@@ -2,7 +2,7 @@
 One worker per Space process; S3 conditional lease prevents duplicate active jobs.
 """
 from __future__ import annotations
-import json, threading, uuid
+import json, threading, uuid, time
 from datetime import datetime,timezone
 from botocore.exceptions import ClientError
 from . import pprint_cohorts as cohort
@@ -33,7 +33,7 @@ def request_cancel(s3,bucket,jid):
     s3.put_object(Bucket=bucket,Key=key(jid,'cancel.json'),Body=json.dumps({'cancel_requested':True,'requested_utc':utc()}).encode())
     return {**status,'cancel_requested':True}
 
-def start(s3,bucket,cohort_id,runner,epochs=12,batch=512):
+def start(s3,bucket,cohort_id,runner,epochs=12,batch=32):
     if not cohort.HEX.fullmatch(cohort_id):raise ValueError('Invalid cohort ID')
     # Validate cohort before scheduling; Doyen's one group is blocked.
     definition,_,_,_=cohort.load(s3,bucket,cohort_id)

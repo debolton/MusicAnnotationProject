@@ -4,7 +4,7 @@ Same existing S3 bucket; frozen V8.9 remains untouched.
 import hashlib, io, json, uuid, os
 from .pprint_gpu_lane import gpu_lane
 from .pprint_channel_cache import ChannelProvider
-from .pprint_run_tensor_cache import RunTensorCache, InsufficientDisk
+from .pprint_streaming_provider import StreamingPageProvider
 from . import pprint_prepare
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -84,7 +84,7 @@ def inspect_cohort(s3,bucket,cohort_id):
             'trainable':stable.source_group.nunique()>=3 and set(stable.label.unique())=={0,1},
             'training_authorised':False}
 
-def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cancel=None,job_id=None):
+def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel=None,job_id=None):
     from .pprint_jobs import TrainingCancelled
     def check_cancel():
         if should_cancel and should_cancel():raise TrainingCancelled('User requested cancellation')
@@ -99,14 +99,11 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
     eligible=eligible.sort_values(['source_group','dataset_id','page','y','x']).reset_index(drop=True)
     if stable.source_group.nunique()<3:raise ValueError('Three independent groups required')
     lookup={r['dataset_id']:r for r in releases}
-    @lru_cache(maxsize=2)
-    def provider(ds,page):
-        name=f'observable_channel_cache/{page}/observable_channels.npz';r=lookup[ds]
-        raw=read(s3,bucket,DATASETS+ds+'/'+name,r['files'][name])
-        with np.load(io.BytesIO(raw),allow_pickle=False) as z:
-            if set(z.files)!=set(CHANNELS):raise ValueError('Channel schema mismatch')
-            arrays={k:z[k] for k in CHANNELS}
-        return padded(arrays)
+    # Archive identity and SHA-256 come from the committed dataset manifest.
+    # The job owns a bounded local disk cache; no full patch tensor is allocated.
+    provider=StreamingPageProvider(s3,bucket,DATASETS,lookup,CHANNELS,padded,patches,
+                                   job_id=job_id,should_cancel=should_cancel,
+                                   progress=lambda **fields: report(**fields))
     foldmap={g:i+1 for i,g in enumerate(sorted(stable.source_group.unique()))}
     stable['fold']=stable.source_group.map(foldmap)
     eligible['fold']=eligible.source_group.map(foldmap)
@@ -120,37 +117,11 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
     put('run_started.json',{'cohort_id':cohort_id,'status':'RUNNING_DEVELOPMENT','training_authorised':False})
     total_folds=len(foldmap)
 
-    cache_enabled = os.getenv("PPRINT_CACHE_ENABLED", "0") == "1"
-    cache_upload = os.getenv("PPRINT_CACHE_UPLOAD", "0") == "1"
-    
-    cache_counts = {
-        "local_hit": 0,
-        "remote_hit": 0,
-        "built": 0,
-    }
-    
-    def cache_event(status, count):
-        cache_counts[status] += int(count)
-
-    if cache_enabled:
-        report(stage='building_cache',phase='building_cache',cache_stats=dict(cache_counts))
-        cached_provider=ChannelProvider(provider,stable,eligible,
-            progress=lambda status,n,size: (cache_event(status,n), report(stage='staging_page_channels',phase='staging_page_channels',cache_stats=dict(cache_counts),cache_bytes=size)),cancel=should_cancel,upload=False)
-        report(stage='cache_ready',phase='cache_ready',cache_stats=dict(cache_counts))
-    else:
-        cached_provider=provider
-
-    tensor_cache=None
-    training_provider=cached_provider
-    if os.getenv('PPRINT_TENSOR_CACHE','1')=='1':
-        try:
-            report(stage='building_training_tensors',phase='building_training_tensors',tensor_completed=0)
-            tensor_cache=RunTensorCache(cached_provider,stable,eligible,patches,cancel=should_cancel,
-                progress=lambda done,total,required: report(stage='building_training_tensors',phase='building_training_tensors',tensor_completed=done,tensor_total=total,tensor_bytes_required=required))
-            training_provider=tensor_cache
-            report(stage='training_tensors_ready',phase='training_tensors_ready',tensor_total=tensor_cache.total_patches,tensor_build_seconds=tensor_cache.build_seconds,tensor_bytes_required=tensor_cache.required_bytes)
-        except InsufficientDisk as e:
-            report(stage='tensor_cache_disk_fallback',phase='tensor_cache_disk_fallback',tensor_cache_warning=str(e))
+    cache_counts={'local_hit':0,'remote_hit':0,'built':0}
+    training_provider=provider
+    report(stage='streaming_training_ready',phase='streaming_training_ready',
+           tensor_cache_mode='disabled',tensor_bytes_required=0,
+           page_cache_limit_bytes=provider.memory_limit)
     try:
         for fold in sorted(stable.fold.unique()):
             check_cancel()
@@ -164,7 +135,8 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
                 check_cancel()
                 report(stage=phase,phase=phase,fold=int(fold),epoch=int(epoch),
                        epoch_completed=int(epoch-1),batch_completed=int(done),batches_total=int(total),
-                       progress_percent=int(75*((fold-1)+(epoch-1+done/max(total,1))/epochs)/total_folds))
+                       progress_percent=int(75*((fold-1)+(epoch-1+done/max(total,1))/epochs)/total_folds),
+                         memory_cache_bytes=provider.cache_bytes,archive_downloads=provider.downloads)
             model,history=train_fold(tr,training_provider,'cuda',epochs,batch,on_epoch=on_epoch,on_batch=on_batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)
             check_cancel()
             report(cache_stats=dict(cache_counts),stage='scoring_heldout',phase='scoring_heldout',fold=int(fold),epoch=epochs,batch_completed=0,batches_total=0)
@@ -204,4 +176,4 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
         return summary
 
     finally:
-        if tensor_cache is not None:tensor_cache.close()
+        provider.close()

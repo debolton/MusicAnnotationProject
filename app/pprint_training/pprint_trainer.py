@@ -73,13 +73,13 @@ def train_fold(
  weight=torch.tensor(counts.sum()/counts,dtype=torch.float32,device=device)
  loss_fn=nn.CrossEntropyLoss(weight=weight)
  loader=DataLoader(dataset,batch_size=batch,shuffle=True,num_workers=0,
-                   collate_fn=batch_collator(dataset,provider,cache_enabled,cache_upload,cache_event),pin_memory=str(device).startswith('cuda'),
+                   collate_fn=batch_collator(dataset,provider,cache_enabled,cache_upload,cache_event),pin_memory=False,
                    generator=torch.Generator().manual_seed(42))
  history=[]
  for epoch in range(epochs):
   model.train();total=0.;done=0
   if on_batch:on_batch(epoch+1,0,len(loader),'preparing_batches')
-  with prefetch_cpu_batches(loader,max_prefetch=2) as prepared:
+  with prefetch_cpu_batches(loader,max_prefetch=1) as prepared:
    for step,(x,y) in enumerate(prepared,1):
     if on_batch and step==1:on_batch(epoch+1,0,len(loader),'gpu_training')
     with (gpu_guard() if gpu_guard else nullcontext()):
