@@ -82,6 +82,54 @@ class PageBatchSampler:
    for start in range(0,len(order),self.batch_size):
     yield order[start:start+self.batch_size].tolist()
 
+
+def choose_fold_batch(frame,provider,device,maximum=512,gpu_guard=None,report=None):
+ """Disposable warm-up: fixed batch per fold, chosen by measured samples/second.
+ Does not touch the real training model or optimiser. OOM candidates are rejected.
+ """
+ import time
+ dataset=IndexDataset(frame)
+ candidates=[n for n in (32,64,128,256,512) if n<=maximum]
+ if maximum not in candidates and maximum>=16:candidates.insert(0,maximum)
+ candidates=sorted(set(candidates))
+ if not candidates:raise ValueError('No admissible batch size')
+ results=[]
+ for size in candidates:
+  model=None;opt=None;loss_fn=None
+  try:
+   sampler=PageBatchSampler(dataset,size,seed=42)
+   loader=DataLoader(dataset,batch_sampler=sampler,num_workers=0,collate_fn=batch_collator(dataset,provider))
+   model=TopologyCNN().to(device);model.train()
+   opt=torch.optim.AdamW(model.parameters(),lr=.001,weight_decay=.0001)
+   counts=np.bincount(dataset.labels,minlength=2)
+   loss_fn=nn.CrossEntropyLoss(weight=torch.tensor(counts.sum()/counts,dtype=torch.float32,device=device))
+   torch.cuda.reset_peak_memory_stats(device)
+   start=time.perf_counter();seen=0
+   # At most 8 real batches per candidate; timing includes patch preparation.
+   for step,(x,y) in enumerate(loader):
+    if step>=8:break
+    with (gpu_guard() if gpu_guard else nullcontext()):
+     x=x.to(device);y=y.to(device)
+     opt.zero_grad(set_to_none=True);loss=loss_fn(model(x),y);loss.backward();opt.step()
+     torch.cuda.synchronize(device)
+    seen+=len(y)
+   seconds=time.perf_counter()-start
+   peak=torch.cuda.max_memory_allocated(device)
+   capacity=torch.cuda.get_device_properties(device).total_memory
+   if peak>capacity*.70:raise RuntimeError('GPU memory safety threshold exceeded')
+   results.append({'batch':size,'samples_per_second':round(seen/max(seconds,1e-6),2),'peak_vram_bytes':int(peak),'tested_samples':int(seen)})
+  except (torch.cuda.OutOfMemoryError,RuntimeError) as exc:
+   if isinstance(exc,RuntimeError) and 'out of memory' not in str(exc).lower() and 'memory safety threshold' not in str(exc).lower():raise
+   results.append({'batch':size,'rejected':str(exc)[:160]})
+  finally:
+   del model,opt,loss_fn
+   torch.cuda.empty_cache()
+ viable=[r for r in results if 'samples_per_second' in r]
+ if not viable:raise RuntimeError('All benchmark batch sizes failed')
+ winner=max(viable,key=lambda r:r['samples_per_second'])['batch']
+ if report:report(selected_batch_size=int(winner),batch_benchmark=results)
+ return int(winner),results
+
 def train_fold(
     frame, provider, device, epochs, batch,
     on_epoch=None,

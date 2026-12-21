@@ -14,7 +14,7 @@ import torch
 from sklearn.model_selection import LeaveOneGroupOut
 from sklearn.isotonic import IsotonicRegression
 from . import pprint_cohorts as cohort
-from .pprint_trainer import CHANNELS, TopologyCNN, patches, smoke, train_fold, predict, save_model, padded
+from .pprint_trainer import CHANNELS, TopologyCNN, patches, smoke, train_fold, predict, save_model, padded, choose_fold_batch
 
 DATASETS=cohort.DATASETS
 RUNS=cohort.RUNS
@@ -137,14 +137,34 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel
                        epoch_completed=int(epoch-1),batch_completed=int(done),batches_total=int(total),
                        progress_percent=int(75*((fold-1)+(epoch-1+done/max(total,1))/epochs)/total_folds),
                          memory_cache_bytes=provider.cache_bytes,archive_downloads=provider.downloads)
-            model,history=train_fold(tr,training_provider,'cuda',epochs,batch,on_epoch=on_epoch,on_batch=on_batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)
+            selected_batch,bench=choose_fold_batch(tr,training_provider,'cuda',maximum=batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),report=lambda **f:report(**f))
+            model,history=train_fold(tr,training_provider,'cuda',epochs,selected_batch,on_epoch=on_epoch,on_batch=on_batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)
             check_cancel()
             report(cache_stats=dict(cache_counts),stage='scoring_heldout',phase='scoring_heldout',fold=int(fold),epoch=epochs,batch_completed=0,batches_total=0)
-            raw_stable[te.index]=predict(model,te,training_provider,'cuda',batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)
+            raw_stable[te.index]=predict(model,te,training_provider,'cuda',selected_batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)
             check_cancel()
-            raw_eligible[allheld.index]=predict(model,allheld,training_provider,'cuda',batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)
+            raw_eligible[allheld.index]=predict(model,allheld,training_provider,'cuda',selected_batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)
             put(f'models/fold{fold}.pt',save_model(model))
             put(f'history/fold{fold}.csv',pd.DataFrame(history).to_csv(index=False).encode())
+            # Persist raw held-out predictions and their row identities before fold commit.
+            stable_part=te.copy();stable_part['raw_print']=raw_stable[te.index]
+            eligible_part=allheld.copy();eligible_part['raw_print']=raw_eligible[allheld.index]
+            if not np.isfinite(stable_part.raw_print).all() or not np.isfinite(eligible_part.raw_print).all():
+                raise RuntimeError('Nonfinite fold held-out predictions')
+            for kind,table in [('stable',stable_part),('eligible',eligible_part)]:
+                b=io.BytesIO();table.to_parquet(b,index=False)
+                put(f'fold_evidence/fold{fold}_{kind}.parquet',b.getvalue())
+            fold_files=[f'models/fold{fold}.pt',f'history/fold{fold}.csv',
+                        f'fold_evidence/fold{fold}_stable.parquet',f'fold_evidence/fold{fold}_eligible.parquet']
+            put(f'fold_evidence/fold{fold}_COMMIT.json',{
+                'schema':'pprint-fold-evidence-v1','cohort_id':cohort_id,'run_id':run_id,
+                'fold':int(fold),'heldout_source_group':str(te.source_group.iloc[0]),
+                'epochs':int(epochs),'batch_size':int(selected_batch),
+                'stable_rows':int(len(te)),'eligible_rows':int(len(allheld)),
+                'files':{name:inventory[name] for name in fold_files},
+                'training_authorised':False,'complete_run':False})
+            report(last_completed_fold=int(fold),last_fold_evidence_saved=True)
+
             del model;torch.cuda.empty_cache()
         if not np.isfinite(raw_stable).all() or not np.isfinite(raw_eligible).all():raise RuntimeError('Incomplete OOF scores')
         check_cancel()

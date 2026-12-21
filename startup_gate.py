@@ -36,7 +36,7 @@ def write_json(path: Path, value: Any) -> None:
 # ---------------------------------------------------------------------------
 
 def validate_hf_storage_visibility() -> dict:
-    """Verify read-only access using the same client/configuration as uploads."""
+    #Verify read-only access using the same client/configuration as uploads.
     try:
         from app.final_evidence_upload import (
             HF_EVIDENCE_BUCKET,
@@ -261,3 +261,4 @@ write_json(STARTUP_EVIDENCE / "startup_verdict.json", STARTUP_VERDICT)
 if __name__ == "__main__":
     f"{HF_VERSION} startup verdict:",
     print(json.dumps(STARTUP_VERDICT, indent=2, default=str))
+

@@ -11,7 +11,7 @@ class StreamingPageProvider:
         self.cancel=should_cancel;self.progress=progress
         self.memory_limit=int(os.getenv('PPRINT_PAGE_MEMORY_LIMIT_MB','1024'))*1024*1024
         self.max_pages=max(1,int(os.getenv('PPRINT_MAX_RESIDENT_PAGES','2')))
-        self.pages=OrderedDict();self.cache_bytes=0;self.downloads=0
+        self.pages=OrderedDict();self.cache_bytes=0;self.downloads=0;self._verified_paths=set()
         self.folder=Path(tempfile.mkdtemp(prefix='pprint-pages-'))
     def _check(self):
         if self.cancel and self.cancel():
@@ -26,7 +26,9 @@ class StreamingPageProvider:
         key,expected=self._source(ds,page)
         path=self.folder/(hashlib.sha256(key.encode()).hexdigest()+'.npz')
         if path.exists():
-            if hashlib.sha256(path.read_bytes()).hexdigest()==expected:return path
+            if (str(path),expected) in self._verified_paths:return path
+            if hashlib.sha256(path.read_bytes()).hexdigest()==expected:
+                self._verified_paths.add((str(path),expected));return path
             path.unlink()
         self._check()
         started=time.monotonic()
@@ -42,7 +44,7 @@ class StreamingPageProvider:
                     if not block:break
                     h.update(block);f.write(block)
             if h.hexdigest()!=expected:raise RuntimeError('Committed archive SHA-256 mismatch: '+key)
-            tmp.replace(path);self.downloads+=1
+            tmp.replace(path);self._verified_paths.add((str(path),expected));self.downloads+=1
             if self.progress:self.progress(archive_downloads=self.downloads,last_archive_seconds=round(time.monotonic()-started,2))
         finally:tmp.unlink(missing_ok=True)
         return path
