@@ -80,3 +80,47 @@ def prepare(req:CohortRun):
 def preparation_status(cohort_id:str):
     check(cohort_id)
     return invoke(preparation.ready,cohort_id)
+
+@router.get('/cohorts')
+def list_cohorts():
+    s3,bucket=connection()
+    from . import pprint_cohorts as cohorts
+    prefix=cohorts.COHORTS
+    found=[];token=None
+    while True:
+        kw={'Bucket':bucket,'Prefix':prefix,'MaxKeys':1000}
+        if token:kw['ContinuationToken']=token
+        response=s3.list_objects_v2(**kw)
+        for obj in response.get('Contents',[]):
+            path=obj['Key']
+            if not path.endswith('/COMMIT.json'):continue
+            cid=path[len(prefix):-len('/COMMIT.json')]
+            if not HEX.fullmatch(cid):continue
+            try:
+                info=service.inspect_cohort(s3,bucket,cid)
+                prep=preparation.ready(s3,bucket,cid)
+                found.append({**info,'ready':bool(prep.get('ready')),'state':prep.get('state','NOT_PREPARED')})
+            except Exception as exc:
+                found.append({'cohort_id':cid,'ready':False,'state':'UNVERIFIED','error':str(exc)})
+        if not response.get('IsTruncated'):break
+        token=response.get('NextContinuationToken')
+        if not token:raise HTTPException(502,'Incomplete cohort inventory')
+    return {'cohorts':found}
+
+@router.get('/runs/details')
+def run_details():
+    s3,bucket=connection()
+    results=[]
+    for rid in service.runs(s3,bucket):
+        try:
+            base=service.RUNS+rid+'/'
+            commit=__import__('json').loads(service.read(s3,bucket,base+'COMMIT.json'))
+            if commit.get('schema')!='pprint-development-run-v1':continue
+            files=commit.get('files',{})
+            if 'development_summary.json' not in files:continue
+            summary=__import__('json').loads(service.read(s3,bucket,base+'development_summary.json',files['development_summary.json']))
+            if summary.get('status')!='DEVELOPMENT_OOF_SCORED':continue
+            results.append({'run_id':rid,'cohort_id':summary.get('cohort_id'),'folds':summary.get('folds'),'eligible':summary.get('eligible'),'status':summary.get('status')})
+        except Exception:
+            continue
+    return {'runs':results}

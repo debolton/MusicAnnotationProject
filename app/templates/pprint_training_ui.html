@@ -63,7 +63,7 @@
 <section>
                 <h2>4. Development OOF training (GPU)</h2>
                 <p>Requires CUDA GPU. Runs source-group held-out CNNs and cross-fitted isotonic calibration. Not a validated production model.</p>
-                <button id="train" type="button">Start background OOF training</button>
+                <label for="training-cohort">Prepared cohort</label><select id="training-cohort"><option value="">Select prepared cohort</option></select><button id="refresh-cohorts" type="button">Refresh cohorts</button><button id="train" type="button">Start background OOF training</button>
                 <button id="cancel" type="button" disabled>Request cancellation</button>
                 <label for="job-id">Current job ID</label>
                 <input id="job-id" type="text" spellcheck="false" placeholder="Job ID">
@@ -85,7 +85,7 @@
                 <h2>Step 6: Challenger versus frozen V8.2f</h2>
                 <p>Read-only paired assessment. No automatic promotion. Missing evidence is reported explicitly.</p>
                 <label for="v82f-run">Challenger run ID</label>
-                <input id="v82f-run" maxlength="64" size="65" value="42296f5afc32ad3311b8543b859bc479043d45b89e7fc6c3a750a83679ff62c8">
+                <select id="v82f-run"><option value="">Select completed challenger run</option></select><label><input type="checkbox" id="v82f-all-runs"> Show all historical runs</label><button id="v82f-refresh-runs" type="button">Refresh challenger runs</button>
                 <button type="button" id="v82f-assess">Compare with frozen V8.2f</button>
                 <p id="v82f-status" role="status" aria-live="polite"></p>
                 <div id="v82f-progress" hidden aria-label="Assessment activity" style="margin:12px 0 18px;padding:15px;border:1px solid #b7cce1;border-radius:9px;background:#f5f9fd;color:#10233e;max-width:900px">

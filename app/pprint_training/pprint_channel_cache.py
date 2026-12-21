@@ -12,7 +12,7 @@ def identity(arrays):
  for k in CHANNELS:
   a=np.ascontiguousarray(arrays[k]);h.update(k.encode());h.update(a.dtype.str.encode());h.update(str(a.shape).encode());h.update(a.tobytes())
  return h.hexdigest()
-def load_page(arrays,upload=False,token=None):
+def load_page(arrays,upload=False,token=None,s3=None,bucket=None):
  key=identity(arrays);folder=ROOT/key[:2];folder.mkdir(parents=True,exist_ok=True)
  path=folder/(key+'.npz');manifest=folder/(key+'.json');remote=f'{VERSION}/{key[:2]}/{key}'
  token=token or os.getenv('HF_TOKEN')
@@ -28,7 +28,7 @@ def load_page(arrays,upload=False,token=None):
  status='local_hit'
  if not (path.exists() and manifest.exists()):
   status='built'
-  if token:
+  if token and not (s3 is not None and bucket):
    from huggingface_hub import hf_hub_download
    from huggingface_hub.utils import EntryNotFoundError
    try:
@@ -45,11 +45,32 @@ def load_page(arrays,upload=False,token=None):
    manifest.write_text(json.dumps({'identity':key,'sha256':digest(path.read_bytes()),'version':VERSION,'channels':CHANNELS},sort_keys=True))
  loaded=validate()
  if upload:
-  if not token:raise RuntimeError('HF_TOKEN required for V3 uploads')
-  from huggingface_hub import HfApi,CommitOperationAdd
-  api=HfApi(token=token)
-  if not api.file_exists(repo_id=REPO,repo_type='dataset',filename=remote+'.json'):
-   api.create_commit(repo_id=REPO,repo_type='dataset',commit_message='P_PRINT lossless page channels '+key[:12],operations=[CommitOperationAdd(path_in_repo=remote+'.npz',path_or_fileobj=str(path)),CommitOperationAdd(path_in_repo=remote+'.json',path_or_fileobj=str(manifest))])
+  if s3 is None or not bucket:
+   raise RuntimeError('S3 client and bucket required for verified V3 publication')
+  remote_key='music_annotation_evidence/v89_p_print/page_channels/v3/'+key[:2]+'/'+key+'.npz'
+  meta_key=remote_key+'.json'
+  content=path.read_bytes();checksum=digest(content)
+  metadata={'identity':key,'sha256':checksum,'version':VERSION,'channels':list(CHANNELS),'bytes':len(content)}
+  try:
+   existing=s3.get_object(Bucket=bucket,Key=meta_key)['Body'].read()
+   old=json.loads(existing)
+   if old!=metadata:raise RuntimeError('Existing V3 object metadata conflicts with local evidence')
+   saved=s3.get_object(Bucket=bucket,Key=remote_key)['Body'].read()
+   if digest(saved)!=checksum:raise RuntimeError('Existing V3 archive hash mismatch')
+  except Exception as e:
+   code=getattr(e,'response',{}).get('Error',{}).get('Code')
+   if code not in ('NoSuchKey','404','NotFound'):raise
+   # Content-addressed object; metadata is written only after archive verification.
+   for attempt in range(4):
+    try:
+     s3.put_object(Bucket=bucket,Key=remote_key,Body=content,ContentType='application/octet-stream')
+     saved=s3.get_object(Bucket=bucket,Key=remote_key)['Body'].read()
+     if digest(saved)!=checksum:raise RuntimeError('V3 remote SHA-256 mismatch')
+     s3.put_object(Bucket=bucket,Key=meta_key,Body=json.dumps(metadata,sort_keys=True).encode(),ContentType='application/json')
+     break
+    except Exception:
+     if attempt==3:raise
+     time.sleep(min(8,2**attempt))
  return loaded,status,path.stat().st_size
 class ChannelProvider:
  def __init__(self,original,stable,eligible,progress=None,cancel=None,upload=False):
