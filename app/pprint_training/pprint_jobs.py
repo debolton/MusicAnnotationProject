@@ -2,7 +2,7 @@
 One worker per Space process; S3 conditional lease prevents duplicate active jobs.
 """
 from __future__ import annotations
-import json, threading, uuid, time
+import json, threading, uuid, time, os
 from datetime import datetime,timezone
 from botocore.exceptions import ClientError
 from . import pprint_cohorts as cohort
@@ -47,22 +47,30 @@ def training_profile(batch, epochs):
         return 'adaptive_legacy', False
     raise ValueError('Unapproved training settings; 24 epochs requires batch 256')
 
-def start(s3,bucket,cohort_id,runner,epochs=12,batch=256,max_folds=None):
+def start(s3,bucket,cohort_id,runner,epochs=12,batch=256,max_folds=None,resume_run_id=None,fold_mode='logo'):
     if not cohort.HEX.fullmatch(cohort_id):raise ValueError('Invalid cohort ID')
     # Validate cohort before scheduling; Doyen's one group is blocked.
     definition,_,_,_=cohort.load(s3,bucket,cohort_id)
+    if fold_mode not in ('logo','grouped10'):raise ValueError('Invalid fold mode')
+    if resume_run_id and not cohort.HEX.fullmatch(resume_run_id):raise ValueError('Invalid resume run')
     jid=uuid.uuid4().hex+uuid.uuid4().hex
     profile_name, fixed_batch = training_profile(batch,epochs)
     if max_folds not in (None,1):raise ValueError("Only one-fold development tests are supported")
     initial={'job_id':jid,'cohort_id':cohort_id,'state':'QUEUED','stage':'queued',
-             'progress_percent':0,'fold':0,'folds_total':definition['source_groups'],
+             'progress_percent':0,'fold':0,'folds_total':(10 if fold_mode=='grouped10' else definition['source_groups']),
              'epoch':0,'epochs_total':epochs,'cancel_requested':False,
-             'run_id':None,'error':None,'training_profile':profile_name,'fixed_batch':fixed_batch,'requested_batch_size':int(batch),'development_test':max_folds==1,'max_folds':max_folds,'started_utc':utc(),'worker_generation':uuid.uuid4().hex}
+             'run_id':resume_run_id,'resume_run_id':resume_run_id,'fold_mode':fold_mode,'error':None,'training_profile':profile_name,'fixed_batch':fixed_batch,'requested_batch_size':int(batch),'development_test':max_folds==1,'max_folds':max_folds,'started_utc':utc(),'worker_generation':uuid.uuid4().hex}
     # An in-process job is not durable across Space restarts. State persists to S3.
     with _LOCK:
         active=[x for x,t in _ACTIVE.items() if t.is_alive()]
         if active:raise RuntimeError('A training job is already active in this Space process')
-        put(s3,bucket,jid,initial)
+        # Fail closed: a single cohort lease; stale leases require manual investigation.
+        lease_key=PREFIX+'leases/'+cohort_id+'.json'
+        s3.put_object(Bucket=bucket,Key=lease_key,Body=json.dumps({'job_id':jid,'cohort_id':cohort_id}).encode(),IfNoneMatch='*')
+        try:put(s3,bucket,jid,initial)
+        except BaseException:
+            s3.delete_object(Bucket=bucket,Key=lease_key)
+            raise
         def worker():
             current=dict(initial)
             def report(**fields):
@@ -71,7 +79,7 @@ def start(s3,bucket,cohort_id,runner,epochs=12,batch=256,max_folds=None):
             try:
                 report(state='RUNNING',stage='loading_cohort')
                 result=runner(s3,bucket,cohort_id,epochs=epochs,batch=batch,
-                              progress=report,should_cancel=lambda:cancelled(s3,bucket,jid),job_id=jid,max_folds=max_folds)
+                              progress=report,should_cancel=lambda:cancelled(s3,bucket,jid),job_id=jid,max_folds=max_folds,resume_run_id=resume_run_id,fold_mode=fold_mode)
                 if cancelled(s3,bucket,jid):
                     report(state='CANCELLED',stage='cancelled',cancel_requested=True)
                 elif max_folds==1:
@@ -85,7 +93,13 @@ def start(s3,bucket,cohort_id,runner,epochs=12,batch=256,max_folds=None):
             except Exception as exc:
                 report(state='FAILED',stage='failed',error=f'{type(exc).__name__}: {exc}')
             finally:
-                with _LOCK:_ACTIVE.pop(jid,None)
+                # The lease cannot expire or be taken over. Only its original worker releases it.
+                try:
+                    lease=json.loads(cohort.get(s3,bucket,lease_key))
+                    if lease.get('job_id')==jid:
+                        s3.delete_object(Bucket=bucket,Key=lease_key)
+                finally:
+                    with _LOCK:_ACTIVE.pop(jid,None)
         t=threading.Thread(target=worker,name='pprint-oof-'+jid[:8],daemon=True)
         _ACTIVE[jid]=t;t.start()
     return initial

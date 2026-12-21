@@ -212,3 +212,23 @@ def start_one_fold(req:OneFoldRequest):
     except Exception as exc:
         raise HTTPException(409,f'Development test launch blocked: {type(exc).__name__}: {exc}') from exc
 
+
+class ResumeRequest(BaseModel):
+    cohort_id: str
+    run_id: str
+    fold_mode: str = 'logo'
+    epochs: int = 12
+    batch: int = 256
+
+@router.post('/development/resume',status_code=202)
+def resume_development(req:ResumeRequest):
+    check(req.cohort_id);check(req.run_id)
+    if req.fold_mode not in ('logo','grouped10'):
+        raise HTTPException(422,'Invalid fold mode')
+    try:
+        s3,bucket=connection()
+        if preparation.ready(s3,bucket,req.cohort_id).get('ready') is not True:
+            raise ValueError('Prepared evidence not verified')
+        return jobs.start(s3,bucket,req.cohort_id,service.train_oof,epochs=req.epochs,batch=req.batch,resume_run_id=req.run_id,fold_mode=req.fold_mode)
+    except Exception as exc:
+        raise HTTPException(409,f'Resume blocked: {type(exc).__name__}: {exc}') from exc

@@ -11,7 +11,8 @@ from functools import lru_cache
 import numpy as np
 import pandas as pd
 import torch
-from sklearn.model_selection import LeaveOneGroupOut
+from .pprint_fold_plan import build as build_fold_plan
+from .pprint_resume import committed_fold
 from sklearn.isotonic import IsotonicRegression
 from . import pprint_cohorts as cohort
 from .pprint_trainer import CHANNELS, TopologyCNN, patches, smoke, train_fold, predict, save_model, padded, choose_fold_batch
@@ -84,7 +85,7 @@ def inspect_cohort(s3,bucket,cohort_id):
             'trainable':stable.source_group.nunique()>=3 and set(stable.label.unique())=={0,1},
             'training_authorised':False}
 
-def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel=None,job_id=None,max_folds=None):
+def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel=None,job_id=None,max_folds=None,resume_run_id=None,fold_mode="logo"):
     from .pprint_jobs import TrainingCancelled
     def check_cancel():
         if should_cancel and should_cancel():raise TrainingCancelled('User requested cancellation')
@@ -106,18 +107,32 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel
     provider=StreamingPageProvider(s3,bucket,DATASETS,lookup,CHANNELS,padded,patches,
                                    job_id=job_id,should_cancel=should_cancel,
                                    progress=lambda **fields: report(**fields))
-    foldmap={g:i+1 for i,g in enumerate(sorted(stable.source_group.unique()))}
+    foldmap,fold_plan=build_fold_plan(stable,fold_mode)
     stable['fold']=stable.source_group.map(foldmap)
     eligible['fold']=eligible.source_group.map(foldmap)
     raw_stable=np.full(len(stable),np.nan);raw_eligible=np.full(len(eligible),np.nan)
-    run_id=sha((cohort_id+uuid.uuid4().hex).encode());prefix=RUNS+run_id+'/'
+    run_id=resume_run_id or sha((cohort_id+uuid.uuid4().hex).encode());prefix=RUNS+run_id+'/'
     inventory={}
+    if resume_run_id:
+        inventory['run_started.json']=sha(read(s3,bucket,prefix+'run_started.json'))
+        inventory['fold_plan.json']=sha(read(s3,bucket,prefix+'fold_plan.json'))
     def put(name,data):
         if not isinstance(data,bytes):data=json.dumps(data,indent=2).encode()
         s3.put_object(Bucket=bucket,Key=prefix+name,Body=data)
         inventory[name]=sha(data)
-    put('run_started.json',{'cohort_id':cohort_id,'status':'RUNNING_DEVELOPMENT','training_authorised':False,'training_profile':profile_name,'requested_batch_size':int(batch),'epochs':int(epochs),'fixed_batch':fixed_batch,'max_folds':max_folds,'optimizer':'AdamW','learning_rate':0.001,'weight_decay':0.0001,'seed':42,'sampler':'PageBatchSampler'})
-    total_folds=len(foldmap)
+    if resume_run_id:
+        from botocore.exceptions import ClientError
+        try:
+            s3.head_object(Bucket=bucket,Key=prefix+'COMMIT.json')
+        except ClientError as exc:
+            if exc.response.get('Error',{}).get('Code') not in ('404','NoSuchKey','NotFound'):raise
+        else:raise ValueError('Already completed; cannot resume')
+        started=json.loads(read(s3,bucket,prefix+'run_started.json'))
+        if (started.get('cohort_id')!=cohort_id or started.get('epochs')!=epochs or started.get('requested_batch_size')!=batch or started.get('training_profile')!=profile_name or started.get('fold_plan_sha256')!=fold_plan['sha256'] or started.get('max_folds')!=max_folds):raise ValueError('Resume configuration mismatch')
+    else:
+        put('fold_plan.json',fold_plan)
+        put('run_started.json',{'fold_plan_sha256':fold_plan['sha256'],'cohort_id':cohort_id,'status':'RUNNING_DEVELOPMENT','training_authorised':False,'training_profile':profile_name,'requested_batch_size':int(batch),'epochs':int(epochs),'fixed_batch':fixed_batch,'max_folds':max_folds,'optimizer':'AdamW','learning_rate':0.001,'weight_decay':0.0001,'seed':42,'sampler':'PageBatchSampler'})
+    total_folds=len(set(foldmap.values()))
 
     cache_counts={'local_hit':0,'remote_hit':0,'built':0}
     training_provider=provider
@@ -129,6 +144,15 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel
             check_cancel()
             report(stage='preparing_fold',phase='preparing_fold',fold=int(fold),folds_total=total_folds,epoch=0,epochs_total=epochs,progress_percent=int(75*(fold-1)/total_folds))
             tr=stable[stable.fold!=fold];te=stable[stable.fold==fold];allheld=eligible[eligible.fold==fold]
+            if resume_run_id:
+                recovered=committed_fold(s3,bucket,prefix,int(fold),cohort_id,run_id,te,allheld,fold_plan,epochs,profile_name,fixed_batch,int(batch))
+                if recovered is not None:
+                    raw_stable[te.index],raw_eligible[allheld.index],_,saved=recovered
+                    inventory.update(saved)
+                    commit_name=f'fold_evidence/fold{fold}_COMMIT.json'
+                    inventory[commit_name]=sha(read(s3,bucket,prefix+commit_name))
+                    report(last_completed_fold=int(fold),last_fold_evidence_saved=True,stage='verified_fold_reused')
+                    continue
             if set(tr.label.unique())!={0,1}:raise ValueError('Training fold lacks class')
             def on_epoch(epoch,loss):
                 check_cancel()
@@ -164,7 +188,7 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel
                         f'fold_evidence/fold{fold}_stable.parquet',f'fold_evidence/fold{fold}_eligible.parquet']
             put(f'fold_evidence/fold{fold}_COMMIT.json',{
                 'schema':'pprint-fold-evidence-v1','cohort_id':cohort_id,'run_id':run_id,
-                'fold':int(fold),'heldout_source_group':str(te.source_group.iloc[0]),
+                'fold':int(fold),'heldout_source_groups':sorted(str(g) for g in te.source_group.unique()),'fold_plan_sha256':fold_plan['sha256'],
                 'epochs':int(epochs),'batch_size':int(selected_batch),'training_profile':profile_name,'batch_selection':('fixed' if fixed_batch else 'adaptive'),'optimizer_updates_per_epoch':int(sum((len(g)+selected_batch-1)//selected_batch for _,g in tr.groupby(['dataset_id','page'],sort=False))),
                 'stable_rows':int(len(te)),'eligible_rows':int(len(allheld)),
                 'files':{name:inventory[name] for name in fold_files},
@@ -175,7 +199,7 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel
                 check_cancel()
                 result={'schema':'pprint-one-fold-development-test-v1','status':'COMPLETED_DEVELOPMENT_TEST',
                         'run_id':run_id,'cohort_id':cohort_id,'training_profile':profile_name,
-                        'fold':int(fold),'heldout_source_group':str(te.source_group.iloc[0]),
+                        'fold':int(fold),'heldout_source_groups':sorted(str(g) for g in te.source_group.unique()),'fold_plan_sha256':fold_plan['sha256'],
                         'epochs':int(epochs),'batch_size':int(selected_batch),
                         'fold_commit':f'fold_evidence/fold{fold}_COMMIT.json',
                         'training_authorised':False,'model_promotion_authorised':False,
@@ -204,7 +228,7 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel
         eligible.loc[calibrated>=.995,'decision']='PRINT_CANDIDATE'
         buffer=io.BytesIO();eligible.to_parquet(buffer,index=False);put('tables/oof_predictions.parquet',buffer.getvalue())
         summary={'schema':'pprint-oof-development-v1','run_id':run_id,'cohort_id':cohort_id,
-                 'folds':len(foldmap),'eligible':len(eligible),'status':'DEVELOPMENT_OOF_SCORED','training_profile':profile_name,'epochs':int(epochs),'requested_batch_size':int(batch),
+                 'folds':total_folds,'fold_plan_sha256':fold_plan['sha256'],'eligible':len(eligible),'status':'DEVELOPMENT_OOF_SCORED','training_profile':profile_name,'epochs':int(epochs),'requested_batch_size':int(batch),
                  'policy_replay':'NOT_VALIDATED','catastrophic_safety':'NOT_TESTED',
                  'independent_validation':'NOT_TESTED','training_authorised':False,
                  'model_promotion_authorised':False}
