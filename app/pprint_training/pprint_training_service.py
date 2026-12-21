@@ -84,7 +84,7 @@ def inspect_cohort(s3,bucket,cohort_id):
             'trainable':stable.source_group.nunique()>=3 and set(stable.label.unique())=={0,1},
             'training_authorised':False}
 
-def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel=None,job_id=None):
+def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel=None,job_id=None,max_folds=None):
     from .pprint_jobs import TrainingCancelled
     def check_cancel():
         if should_cancel and should_cancel():raise TrainingCancelled('User requested cancellation')
@@ -95,6 +95,7 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel
     if not torch.cuda.is_available():raise RuntimeError('Full OOF training requires a CUDA GPU')
     from .pprint_jobs import training_profile
     profile_name, fixed_batch = training_profile(batch,epochs)
+    if max_folds not in (None,1):raise ValueError("Only one-fold development tests are supported")
     definition,releases,stable,eligible=cohort.load(s3,bucket,cohort_id)
     stable=stable.sort_values(['source_group','dataset_id','page','y','x']).reset_index(drop=True)
     eligible=eligible.sort_values(['source_group','dataset_id','page','y','x']).reset_index(drop=True)
@@ -115,7 +116,7 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel
         if not isinstance(data,bytes):data=json.dumps(data,indent=2).encode()
         s3.put_object(Bucket=bucket,Key=prefix+name,Body=data)
         inventory[name]=sha(data)
-    put('run_started.json',{'cohort_id':cohort_id,'status':'RUNNING_DEVELOPMENT','training_authorised':False,'training_profile':profile_name,'requested_batch_size':int(batch),'epochs':int(epochs),'fixed_batch':fixed_batch,'optimizer':'AdamW','learning_rate':0.001,'weight_decay':0.0001,'seed':42,'sampler':'PageBatchSampler'})
+    put('run_started.json',{'cohort_id':cohort_id,'status':'RUNNING_DEVELOPMENT','training_authorised':False,'training_profile':profile_name,'requested_batch_size':int(batch),'epochs':int(epochs),'fixed_batch':fixed_batch,'max_folds':max_folds,'optimizer':'AdamW','learning_rate':0.001,'weight_decay':0.0001,'seed':42,'sampler':'PageBatchSampler'})
     total_folds=len(foldmap)
 
     cache_counts={'local_hit':0,'remote_hit':0,'built':0}
@@ -170,6 +171,18 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel
                 'training_authorised':False,'complete_run':False})
             report(last_completed_fold=int(fold),last_fold_evidence_saved=True)
 
+            if max_folds==1:
+                check_cancel()
+                result={'schema':'pprint-one-fold-development-test-v1','status':'COMPLETED_DEVELOPMENT_TEST',
+                        'run_id':run_id,'cohort_id':cohort_id,'training_profile':profile_name,
+                        'fold':int(fold),'heldout_source_group':str(te.source_group.iloc[0]),
+                        'epochs':int(epochs),'batch_size':int(selected_batch),
+                        'fold_commit':f'fold_evidence/fold{fold}_COMMIT.json',
+                        'training_authorised':False,'model_promotion_authorised':False,
+                        'full_oof':False,'calibration_performed':False}
+                put('development_test_summary.json',result)
+                report(stage='completed_development_test',phase='completed_development_test',last_completed_fold=int(fold))
+                return result
             del model;torch.cuda.empty_cache()
         if not np.isfinite(raw_stable).all() or not np.isfinite(raw_eligible).all():raise RuntimeError('Incomplete OOF scores')
         check_cancel()

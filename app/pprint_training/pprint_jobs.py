@@ -47,16 +47,17 @@ def training_profile(batch, epochs):
         return 'adaptive_legacy', False
     raise ValueError('Unapproved training settings; 24 epochs requires batch 256')
 
-def start(s3,bucket,cohort_id,runner,epochs=12,batch=256):
+def start(s3,bucket,cohort_id,runner,epochs=12,batch=256,max_folds=None):
     if not cohort.HEX.fullmatch(cohort_id):raise ValueError('Invalid cohort ID')
     # Validate cohort before scheduling; Doyen's one group is blocked.
     definition,_,_,_=cohort.load(s3,bucket,cohort_id)
     jid=uuid.uuid4().hex+uuid.uuid4().hex
     profile_name, fixed_batch = training_profile(batch,epochs)
+    if max_folds not in (None,1):raise ValueError("Only one-fold development tests are supported")
     initial={'job_id':jid,'cohort_id':cohort_id,'state':'QUEUED','stage':'queued',
              'progress_percent':0,'fold':0,'folds_total':definition['source_groups'],
              'epoch':0,'epochs_total':epochs,'cancel_requested':False,
-             'run_id':None,'error':None,'training_profile':profile_name,'fixed_batch':fixed_batch,'requested_batch_size':int(batch),'started_utc':utc(),'worker_generation':uuid.uuid4().hex}
+             'run_id':None,'error':None,'training_profile':profile_name,'fixed_batch':fixed_batch,'requested_batch_size':int(batch),'development_test':max_folds==1,'max_folds':max_folds,'started_utc':utc(),'worker_generation':uuid.uuid4().hex}
     # An in-process job is not durable across Space restarts. State persists to S3.
     with _LOCK:
         active=[x for x,t in _ACTIVE.items() if t.is_alive()]
@@ -70,9 +71,12 @@ def start(s3,bucket,cohort_id,runner,epochs=12,batch=256):
             try:
                 report(state='RUNNING',stage='loading_cohort')
                 result=runner(s3,bucket,cohort_id,epochs=epochs,batch=batch,
-                              progress=report,should_cancel=lambda:cancelled(s3,bucket,jid),job_id=jid)
+                              progress=report,should_cancel=lambda:cancelled(s3,bucket,jid),job_id=jid,max_folds=max_folds)
                 if cancelled(s3,bucket,jid):
                     report(state='CANCELLED',stage='cancelled',cancel_requested=True)
+                elif max_folds==1:
+                    report(state='COMPLETED',stage='completed_development_test',development_result='COMPLETED_DEVELOPMENT_TEST',progress_percent=100,
+                           run_id=result.get('run_id'))
                 else:
                     report(state='COMPLETED',stage='completed',progress_percent=100,
                            run_id=result.get('run_id'))

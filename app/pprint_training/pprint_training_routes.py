@@ -179,3 +179,36 @@ def run_details():
         except Exception:
             continue
     return {'runs':results}
+
+# Temporary Swagger-accessible development test. Never produces a full OOF COMMIT.
+from typing import Literal
+class OneFoldRequest(BaseModel):
+    cohort_id: str
+    profile: Literal['baseline_b32_e12','intermediate_b128_e12','extended_b256_e24']
+
+@router.post('/development-test/one-fold',status_code=202,
+             summary='Start a one-fold p_print training comparison')
+def start_one_fold(req:OneFoldRequest):
+    check(req.cohort_id)
+    configurations={
+        'baseline_b32_e12':(32,12),
+        'intermediate_b128_e12':(128,12),
+        'extended_b256_e24':(256,24),
+    }
+    batch,epochs=configurations[req.profile]
+    try:
+        s3,bucket=connection()
+        verified=preparation.ready(s3,bucket,req.cohort_id)
+        if verified.get('ready') is not True:
+            raise ValueError('Prepared evidence not verified')
+        info=service.inspect_cohort(s3,bucket,req.cohort_id)
+        if info.get('trainable') is False or info.get('training_eligible') is False:
+            raise ValueError('Cohort is not training eligible')
+        result=jobs.start(s3,bucket,req.cohort_id,service.train_oof,
+                          epochs=epochs,batch=batch,max_folds=1)
+        return {**result,'profile':req.profile,'development_test':True}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(409,f'Development test launch blocked: {type(exc).__name__}: {exc}') from exc
+
