@@ -24,7 +24,41 @@ $('check-prepare').addEventListener('click',checkPrepare);
  let prepTimer=null,prepBusy=false;
  function stopPreparePoll(){if(prepTimer)clearInterval(prepTimer);prepTimer=null}
  function startPreparePoll(){stopPreparePoll();prepTimer=setInterval(async()=>{if(prepBusy)return;prepBusy=true;try{await checkPrepare()}finally{prepBusy=false}},3000)}
- async function refreshCohorts(){try{const d=await api('cohorts');const select=$('training-cohort'),previous=select.value;select.replaceChildren(new Option('Select prepared cohort',''));for(const c of d.cohorts){if(!c.ready||!c.trainable)continue;const label='Cohort '+c.cohort_id.slice(0,10)+' · '+c.pages+' pages · '+c.source_groups+' groups · Ready';select.add(new Option(label,c.cohort_id))}if([...select.options].some(o=>o.value===previous))select.value=previous;window.dispatchEvent(new Event('pprint-cohort-changed'))}catch(e){$('train-status').textContent='Cohort listing unavailable: '+e.message}}
+ async function refreshCohorts(){
+  const select=$('training-cohort'),previous=select.value;
+  select.replaceChildren(new Option('Select prepared cohort',''));
+  let rows=[];
+  try{
+   const d=await api('cohorts');rows=Array.isArray(d.cohorts)?d.cohorts:[];
+  }catch(e){$('train-status').textContent='Cohort discovery unavailable: '+e.message;return}
+  // Discovery can miss older committed cohorts. Inspect the selected cohort by ID
+  // through the existing authoritative endpoints, without bypassing readiness.
+  const current=$('cohort-id').value.trim();
+  if(/^[0-9a-f]{64}$/.test(current)&&!rows.some(c=>c.cohort_id===current)){
+   try{
+    const [info,prep]=await Promise.all([api('cohorts/'+current),api('prepare/'+current)]);
+    rows.push({...info,cohort_id:current,ready:prep.ready===true,
+      trainable:prep.ready===true&&info.trainable!==false&&info.training_eligible!==false,
+      pages:info.pages??prep.pages_total,source_groups:info.source_groups??'unknown',
+      state:prep.state||'NOT_PREPARED'});
+   }catch(e){rows.push({cohort_id:current,ready:false,trainable:false,state:'UNVERIFIED',error:e.message})}
+  }
+  let available=0;
+  for(const c of rows){
+   if(!/^[0-9a-f]{64}$/.test(c.cohort_id||''))continue;
+   const ready=c.ready===true&&c.trainable===true;
+   const pages=typeof c.pages==='number'?c.pages:(Array.isArray(c.pages)?c.pages.length:'?');
+   const groups=Array.isArray(c.source_groups)?c.source_groups.length:(c.source_groups??'?');
+   const label='Cohort '+c.cohort_id.slice(0,10)+' · '+pages+' pages · '+groups+' groups · '+(ready?'Ready':(c.error||c.state||'Not ready'));
+   const opt=new Option(label,c.cohort_id);opt.disabled=!ready;select.add(opt);
+   if(ready)available++;
+  }
+  if([...select.options].some(o=>o.value===previous&&!o.disabled))select.value=previous;
+  else if([...select.options].some(o=>o.value===current&&!o.disabled))select.value=current;
+  $('train-status').textContent=available?available+' prepared cohort(s) available for training':
+    'No verified training-ready cohorts. Check the cohort discovery response and any unavailable entries.';
+  window.dispatchEvent(new Event('pprint-cohort-changed'));
+ }
  $('refresh-cohorts').addEventListener('click',refreshCohorts);
  $('training-cohort').addEventListener('change',()=>window.dispatchEvent(new Event('pprint-cohort-changed')));
  refreshCohorts();
