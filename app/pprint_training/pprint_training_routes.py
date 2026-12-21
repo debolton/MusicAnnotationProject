@@ -139,15 +139,24 @@ def list_cohorts():
             # Lightweight metadata only; do not hash or download prepared page archives.
             commit=_small_json(s3,bucket,cohorts.COHORTS+cid+'/COMMIT.json')
             ready=_small_json(s3,bucket,preparation.key(cid,'READY.json'))
+            # Historical cohort layouts may not use this guessed COMMIT path.
+            # Reuse the proven inspector for those cases, once per 30-second cache window.
             if not isinstance(commit,dict):
-                found.append({'cohort_id':cid,'ready':False,'trainable':False,'state':'DEFINITION_MISSING'});continue
+                info=service.inspect_cohort(s3,bucket,cid)
+            else:
+                # The compact COMMIT record alone does not prove training eligibility.
+                info=service.inspect_cohort(s3,bucket,cid)
             if not isinstance(ready,dict):
-                found.append({'cohort_id':cid,'ready':False,'trainable':False,'state':'NOT_PREPARED'});continue
-            # This is an inventory hint only. The training endpoint verifies authoritatively.
-            pages=ready.get('pages_total',ready.get('pages',0))
-            groups=ready.get('source_groups',0)
-            found.append({'cohort_id':cid,'ready':True,'trainable':True,'state':'READY_RECORDED',
-                          'pages':pages,'source_groups':groups,'verification':'required_at_training'})
+                found.append({**info,'cohort_id':cid,'ready':False,'trainable':False,
+                              'state':'NOT_PREPARED'});continue
+            # The READY record is a display hint. Do not promote a cohort when
+            # its authoritative definition explicitly rejects training.
+            allowed=info.get('trainable') is not False and info.get('training_eligible') is not False
+            found.append({**info,'cohort_id':cid,'ready':bool(allowed),
+                          'trainable':bool(allowed),'state':'READY_RECORDED' if allowed else 'NOT_ELIGIBLE',
+                          'pages':info.get('pages',ready.get('pages_total',ready.get('pages',0))),
+                          'source_groups':info.get('source_groups',ready.get('source_groups',0)),
+                          'verification':'required_at_training'})
         except Exception as exc:
             found.append({'cohort_id':cid,'ready':False,'trainable':False,'state':'UNVERIFIED','error':str(exc)})
     with _inventory_lock:_inventory_cache[bucket]=(time.monotonic(),found)
