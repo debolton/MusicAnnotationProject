@@ -58,6 +58,30 @@ def batch_collator(dataset,provider,cache_enabled=False,cache_upload=False,cache
   return out,torch.from_numpy(dataset.labels[indices].copy())
  return collate
 
+class PageBatchSampler:
+ """One pass through each training row per epoch, grouped by page.
+
+ Shuffling is seeded and reproducible. Page locality changes SGD ordering,
+ so this is a new development training configuration, not a bitwise replay.
+ """
+ def __init__(self,dataset,batch_size,seed=42):
+  if batch_size<=0:raise ValueError('batch_size must be positive')
+  self.batch_size=int(batch_size);self.seed=int(seed);self.epoch=0
+  groups={}
+  for i,(ds,page) in enumerate(zip(dataset.ds,dataset.pg)):
+   groups.setdefault((str(ds),str(page)),[]).append(i)
+  self.groups=tuple(np.asarray(v,dtype=np.int64) for v in groups.values())
+  self.length=sum((len(v)+self.batch_size-1)//self.batch_size for v in self.groups)
+ def __len__(self):return self.length
+ def __iter__(self):
+  rng=np.random.default_rng(self.seed+self.epoch)
+  self.epoch+=1
+  for gi in rng.permutation(len(self.groups)):
+   group=self.groups[int(gi)]
+   order=rng.permutation(group)
+   for start in range(0,len(order),self.batch_size):
+    yield order[start:start+self.batch_size].tolist()
+
 def train_fold(
     frame, provider, device, epochs, batch,
     on_epoch=None,
@@ -72,9 +96,9 @@ def train_fold(
  model=TopologyCNN().to(device);opt=torch.optim.AdamW(model.parameters(),lr=.001,weight_decay=.0001)
  weight=torch.tensor(counts.sum()/counts,dtype=torch.float32,device=device)
  loss_fn=nn.CrossEntropyLoss(weight=weight)
- loader=DataLoader(dataset,batch_size=batch,shuffle=True,num_workers=0,
-                   collate_fn=batch_collator(dataset,provider,cache_enabled,cache_upload,cache_event),pin_memory=False,
-                   generator=torch.Generator().manual_seed(42))
+ sampler=PageBatchSampler(dataset,batch,seed=42)
+ loader=DataLoader(dataset,batch_sampler=sampler,num_workers=0,
+                   collate_fn=batch_collator(dataset,provider,cache_enabled,cache_upload,cache_event),pin_memory=False)
  history=[]
  for epoch in range(epochs):
   model.train();total=0.;done=0

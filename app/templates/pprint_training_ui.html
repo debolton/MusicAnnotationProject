@@ -59,8 +59,17 @@
                 <pre id="cohort-report"></pre>
             </section>
             
-            <section><h2>3. Prepare P_PRINT data (CPU)</h2><p>Run on a CPU-only Space. Publishes verified V3 channels and a cohort readiness record to S3.</p><button id="prepare" type="button">Prepare cohort on CPU</button><button id="check-prepare" type="button">Check preparation</button><p id="prepare-status" role="status"></p><progress id="prepare-progress" max="100" value="0" style="width:100%"></progress><pre id="prepare-report"></pre></section>
-<section>
+            <section>
+                <h2>3. Prepare P_PRINT data (CPU)</h2>
+                <p>Run on a CPU-only Space. Publishes verified V3 channels and a cohort readiness record to S3.</p>
+                <button id="prepare" type="button">Prepare cohort on CPU</button>
+                <button id="check-prepare" type="button">Check preparation</button>
+                <p id="prepare-status" role="status"></p>
+                <progress id="prepare-progress" max="100" value="0" style="width:100%"></progress>
+                <pre id="prepare-report"></pre>
+            </section>
+            
+            <section>
                 <h2>4. Development OOF training (GPU)</h2>
                 <p>Requires CUDA GPU. Runs source-group held-out CNNs and cross-fitted isotonic calibration. Not a validated production model.</p>
                 <div class="training-cohort-panel"><label for="training-cohort">Select prepared cohort</label><div class="training-cohort-picker"><select id="training-cohort"><option value="">Select prepared cohort</option></select><button id="refresh-cohorts" type="button">Refresh cohorts</button></div><div id="cohort-summary" class="cohort-summary" aria-live="polite">Choose a cohort to see its details.</div><div class="training-actions"><button id="train" type="button">Start development training</button><button id="cancel" type="button" disabled>Request cancellation</button></div></div>
@@ -81,7 +90,7 @@
             </section>
 
             <section id="pprint-assessment-v82f">
-                <h2>Step 6: Challenger versus frozen V8.2f</h2>
+                <h2>6. Challenger versus frozen V8.2f</h2>
                 <p>Read-only paired assessment. No automatic promotion. Missing evidence is reported explicitly.</p>
                 <label for="v82f-run">Challenger run ID</label>
                 <select id="v82f-run"><option value="">Select completed challenger run</option></select><label><input type="checkbox" id="v82f-all-runs"> Show all historical runs</label><button id="v82f-refresh-runs" type="button">Refresh challenger runs</button>
