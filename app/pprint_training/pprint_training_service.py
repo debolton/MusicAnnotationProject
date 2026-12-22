@@ -85,7 +85,7 @@ def inspect_cohort(s3,bucket,cohort_id):
             'trainable':stable.source_group.nunique()>=3 and set(stable.label.unique())=={0,1},
             'training_authorised':False}
 
-def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel=None,job_id=None,max_folds=None,resume_run_id=None,fold_mode="logo"):
+def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel=None,job_id=None,max_folds=None,resume_run_id=None,fold_mode="c1_grouped10"):
     from .pprint_jobs import TrainingCancelled
     def check_cancel():
         if should_cancel and should_cancel():raise TrainingCancelled('User requested cancellation')

@@ -216,14 +216,14 @@ def start_one_fold(req:OneFoldRequest):
 class ResumeRequest(BaseModel):
     cohort_id: str
     run_id: str
-    fold_mode: str = 'logo'
+    fold_mode: str = 'c1_grouped10'
     epochs: int = 12
     batch: int = 256
 
 @router.post('/development/resume',status_code=202)
 def resume_development(req:ResumeRequest):
     check(req.cohort_id);check(req.run_id)
-    if req.fold_mode not in ('logo','grouped10'):
+    if req.fold_mode not in ('logo','grouped10','c1_grouped10'):
         raise HTTPException(422,'Invalid fold mode')
     try:
         s3,bucket=connection()

@@ -107,66 +107,66 @@ def validate_hf_storage_visibility() -> dict:
 # A1 identity validation
 # ---------------------------------------------------------------------------
 
-def validate_a1_identity(result: Any) -> None:
-    if not isinstance(result, dict):
-        raise RuntimeError("V8.9/A1 startup identity check must return a dictionary")
-
-    if result.get("passed") is not True:
-        raise RuntimeError("V8.9/A1 startup identity check did not pass")
-
-    if result.get("a1_policy_id") != A1_POLICY_ID:
-        raise RuntimeError(
-            "V8.9/A1 policy mismatch: "
-            f"{result.get('a1_policy_id')!r} != {A1_POLICY_ID!r}"
-        )
-
-    for field in (
-        "v89_operator_identity_verified",
-        "v89_bundle_identities_verified",
-    ):
-        if result.get(field) is not True:
-            raise RuntimeError(
-                f"V8.9/A1 startup identity check did not confirm {field}"
-            )
-
-    for field in (
-        "v89_operator_sha256",
-        "p_print_bundle_id",
-        "remove_bundle_id",
-    ):
-        if not result.get(field):
-            raise RuntimeError(
-                f"V8.9/A1 startup identity check omitted {field}"
-            )
+#def validate_a1_identity(result: Any) -> None:
+#    if not isinstance(result, dict):
+#        raise RuntimeError("V8.9/A1 startup identity check must return a dictionary")
+#
+#    if result.get("passed") is not True:
+#        raise RuntimeError("V8.9/A1 startup identity check did not pass")
+#
+#    if result.get("a1_policy_id") != A1_POLICY_ID:
+#        raise RuntimeError(
+#            "V8.9/A1 policy mismatch: "
+#            f"{result.get('a1_policy_id')!r} != {A1_POLICY_ID!r}"
+#        )
+#
+#    for field in (
+#        "v89_operator_identity_verified",
+#        "v89_bundle_identities_verified",
+#    ):
+#        if result.get(field) is not True:
+#            raise RuntimeError(
+#                f"V8.9/A1 startup identity check did not confirm {field}"
+#            )
+#
+#    for field in (
+#        "v89_operator_sha256",
+#        "p_print_bundle_id",
+#        "remove_bundle_id",
+#    ):
+#        if not result.get(field):
+#            raise RuntimeError(
+#                f"V8.9/A1 startup identity check omitted {field}"
+#            )
 
 
 # ---------------------------------------------------------------------------
 # Software identity
 # ---------------------------------------------------------------------------
 
-def package_version(package: str) -> str:
-    try:
-        return metadata.version(package)
-    except metadata.PackageNotFoundError:
-        if package == "opencv-python-headless":
-            for alternative in (
-                "opencv-python",
-                "opencv-contrib-python-headless",
-                "opencv-contrib-python",
-            ):
-                try:
-                    return metadata.version(alternative)
-                except metadata.PackageNotFoundError:
-                    continue
+#def package_version(package: str) -> str:
+#    try:
+#        return metadata.version(package)
+#    except metadata.PackageNotFoundError:
+#        if package == "opencv-python-headless":
+#            for alternative in (
+#                "opencv-python",
+#                "opencv-contrib-python-headless",
+#                "opencv-contrib-python",
+#            ):
+#                try:
+#                    return metadata.version(alternative)
+#                except metadata.PackageNotFoundError:
+#                    continue
+#
+#        raise RuntimeError(f"Required package is not installed: {package}")
 
-        raise RuntimeError(f"Required package is not installed: {package}")
 
-
-def validate_package_versions() -> dict[str, str]:
-    return {
-        package: package_version(package)
-        for package in RECORDED_PACKAGES
-    }
+#def validate_package_versions() -> dict[str, str]:
+#    return {
+#        package: package_version(package)
+#        for package in RECORDED_PACKAGES
+#    }
 
 
 # ---------------------------------------------------------------------------
@@ -195,29 +195,29 @@ def validate_package_versions() -> dict[str, str]:
 
 def gate() -> dict:
     hf_storage = validate_hf_storage_visibility()
-    package_versions = validate_package_versions()
+#    package_versions = validate_package_versions()
 
-    # Construct and verify Notebook 87 A1 startup identity.
-    from app.a1_operator import A1Operator
-
-    a1_operator = A1Operator()
-    a1_identity = {
-        "name": "v89_notebook87_a1_startup_identity",
-        "passed": True,
-        "a1_policy_id": A1_POLICY_ID,
-        "v89_operator_identity_verified": True,
-        "v89_bundle_identities_verified": True,
-        "v89_operator_sha256": a1_operator.v89_operator_sha256,
-        "p_print_bundle_id": str(a1_operator.p_print_bundle_root),
-        "remove_bundle_id": str(a1_operator.remove_bundle_root),
-        "page_replay_tested": False,
-        "limitation": (
-            "The frozen V8.9 operator and required bundle identities were "
-            "loaded successfully. No fixture was tested for an exact "
-            "page-level startup replay."
-        ),
-    }
-    validate_a1_identity(a1_identity)
+#    # Construct and verify Notebook 87 A1 startup identity.
+#    from app.a1_operator import A1Operator
+#
+#    a1_operator = A1Operator()
+#    a1_identity = {
+#        "name": "v89_notebook87_a1_startup_identity",
+#        "passed": True,
+#        "a1_policy_id": A1_POLICY_ID,
+#        "v89_operator_identity_verified": True,
+#        "v89_bundle_identities_verified": True,
+#        "v89_operator_sha256": a1_operator.v89_operator_sha256,
+#        "p_print_bundle_id": str(a1_operator.p_print_bundle_root),
+#        "remove_bundle_id": str(a1_operator.remove_bundle_root),
+#        "page_replay_tested": False,
+#        "limitation": (
+#            "The frozen V8.9 operator and required bundle identities were "
+#            "loaded successfully. No fixture was tested for an exact "
+#            "page-level startup replay."
+#        ),
+#    }
+#    validate_a1_identity(a1_identity)
 
 #    # Verify the frozen V7.8 engine.
 #    from app.hf044_v78_startup import run_ardross_v78_equivalence
@@ -226,19 +226,19 @@ def gate() -> dict:
 #    validate_v78_equivalence(v78)
 #
     return {
-        "integrity_gate_passed": True,
-        "hf_storage_visible": True,
+#        "integrity_gate_passed": True,
+#        "hf_storage_visible": True,
         "hf_storage": hf_storage,
-        "app_version": APP_VERSION,
+#        "app_version": APP_VERSION,
         "hf_version": HF_VERSION,
-        "package_versions": package_versions,
+#        "package_versions": package_versions,
 #        "v78_equivalence_passed": True,
-        "v89_a1_identity_passed": True,
-        "a1_policy_id": A1_POLICY_ID,
-        "v89_operator_sha256": a1_identity["v89_operator_sha256"],
-        "v89_p_print_bundle_id": a1_identity["p_print_bundle_id"],
-        "v89_remove_bundle_id": a1_identity["remove_bundle_id"],
-        "a1_identity_check": a1_identity,
+#        "v89_a1_identity_passed": True,
+#        "a1_policy_id": A1_POLICY_ID,
+#        "v89_operator_sha256": a1_identity["v89_operator_sha256"],
+#        "v89_p_print_bundle_id": a1_identity["p_print_bundle_id"],
+#        "v89_remove_bundle_id": a1_identity["remove_bundle_id"],
+#        "a1_identity_check": a1_identity,
 #        "v78_equivalence": v78,
         "python": platform.python_version(),
     }

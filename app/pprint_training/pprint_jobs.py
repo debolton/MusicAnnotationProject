@@ -47,17 +47,17 @@ def training_profile(batch, epochs):
         return 'adaptive_legacy', False
     raise ValueError('Unapproved training settings; 24 epochs requires batch 256')
 
-def start(s3,bucket,cohort_id,runner,epochs=12,batch=256,max_folds=None,resume_run_id=None,fold_mode='logo',defer_cohort_check=False):
+def start(s3,bucket,cohort_id,runner,epochs=12,batch=256,max_folds=None,resume_run_id=None,fold_mode='c1_grouped10',defer_cohort_check=False):
     if not cohort.HEX.fullmatch(cohort_id):raise ValueError('Invalid cohort ID')
     # Validate cohort before scheduling; Doyen's one group is blocked.
     definition={'source_groups':0} if defer_cohort_check and resume_run_id else cohort.load(s3,bucket,cohort_id)[0]
-    if fold_mode not in ('logo','grouped10'):raise ValueError('Invalid fold mode')
+    if fold_mode not in ('logo','grouped10','c1_grouped10'):raise ValueError('Invalid fold mode')
     if resume_run_id and not cohort.HEX.fullmatch(resume_run_id):raise ValueError('Invalid resume run')
     jid=uuid.uuid4().hex+uuid.uuid4().hex
     profile_name, fixed_batch = training_profile(batch,epochs)
     if max_folds not in (None,1):raise ValueError("Only one-fold development tests are supported")
     initial={'job_id':jid,'cohort_id':cohort_id,'state':'QUEUED','stage':'queued',
-             'progress_percent':0,'fold':0,'folds_total':(10 if fold_mode=='grouped10' else definition['source_groups']),
+             'progress_percent':0,'fold':0,'folds_total':(10 if fold_mode in ('grouped10','c1_grouped10') else definition['source_groups']),
              'epoch':0,'epochs_total':epochs,'cancel_requested':False,
              'run_id':resume_run_id,'resume_run_id':resume_run_id,'fold_mode':fold_mode,'error':None,'training_profile':profile_name,'fixed_batch':fixed_batch,'requested_batch_size':int(batch),'development_test':max_folds==1,'max_folds':max_folds,'started_utc':utc(),'worker_generation':uuid.uuid4().hex}
     # An in-process job is not durable across Space restarts. State persists to S3.
@@ -201,7 +201,7 @@ def recovery_inventory(s3,bucket):
             if started.get('fold_plan_sha256')!=plan.get('sha256'):raise ValueError('Fold plan identity mismatch')
             definition,_,_,_=cohort.load(s3,bucket,cid)
             mode=plan.get('mode','logo')
-            total=10 if mode=='grouped10' else int(definition['source_groups'])
+            total=10 if mode in ('grouped10','c1_grouped10') else int(definition['source_groups'])
             # Evidence is fully verified again inside train_oof; here only read commit identities.
             committed=[]
             for fold in range(1,total+1):
@@ -275,7 +275,7 @@ def resume_metadata(s3,bucket,run_id):
     if started.get('status')!='RUNNING_DEVELOPMENT' or started.get('max_folds') is not None:raise ValueError('Not a resumable full run')
     if started.get('fold_plan_sha256')!=plan.get('sha256'):raise ValueError('Fold plan mismatch')
     mode=plan.get('mode','logo')
-    if mode not in ('logo','grouped10'):raise ValueError('Unknown fold mode')
+    if mode not in ('logo','grouped10','c1_grouped10'):raise ValueError('Unknown fold mode')
     epochs=int(started['epochs']);batch=int(started['requested_batch_size'])
     training_profile(batch,epochs)
     if _optional_json(s3,bucket,PREFIX+'leases/'+cid+'.json') is not None:raise ValueError('Training lease still exists')
