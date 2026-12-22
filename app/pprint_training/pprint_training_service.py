@@ -169,7 +169,9 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel
                 report(selected_batch_size=selected_batch,batch_benchmark=[],training_profile=profile_name,batch_selection='fixed_comparison')
             else:
                 selected_batch,bench=choose_fold_batch(tr,training_provider,'cuda',maximum=batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),report=lambda **f:report(**f))
-            model,history=train_fold(tr,training_provider,'cuda',epochs,selected_batch,on_epoch=on_epoch,on_batch=on_batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)
+            def on_diagnostics(data):
+                report(**({"training_tensor_assessment":data} if data.get("phase")=="memory_assessment" else {"training_timing_last_epoch":data}))
+            model,history=train_fold(tr,training_provider,'cuda',epochs,selected_batch,on_epoch=on_epoch,on_batch=on_batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None,on_diagnostics=on_diagnostics)
             check_cancel()
             report(cache_stats=dict(cache_counts),stage='scoring_heldout',phase='scoring_heldout',fold=int(fold),epoch=epochs,batch_completed=0,batches_total=0)
             raw_stable[te.index]=predict(model,te,training_provider,'cuda',selected_batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)

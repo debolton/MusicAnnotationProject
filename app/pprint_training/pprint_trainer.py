@@ -1,5 +1,6 @@
 """V8.2-style 11-channel CNN and technical training utilities."""
 import io,random
+import os,time,threading
 from contextlib import nullcontext
 from .pprint_cpu_prefetch import prefetch_cpu_batches
 from .pprint_persistent_cache import load_or_build
@@ -45,7 +46,7 @@ class IndexDataset(Dataset):
  def __len__(self):return len(self.labels)
  def __getitem__(self,i):return int(i)
 
-def batch_collator(dataset,provider,cache_enabled=False,cache_upload=False,cache_event=None):
+def batch_collator(dataset,provider,cache_enabled=False,cache_upload=False,cache_event=None,diagnostics=None):
  def collate(indices):
   indices=np.asarray(indices,dtype=np.intp)
   out=torch.empty((len(indices),11,33,33),dtype=torch.float32)
@@ -137,7 +138,8 @@ def train_fold(
     gpu_guard=None,
     cache_enabled=False,
     cache_upload=False,
-    cache_event=None
+    cache_event=None,
+ on_diagnostics=None
 ):
  seed();dataset=IndexDataset(frame);counts=np.bincount(dataset.labels,minlength=2)
  if len(dataset)==0:raise ValueError('Empty training fold')
@@ -146,23 +148,42 @@ def train_fold(
  weight=torch.tensor(counts.sum()/counts,dtype=torch.float32,device=device)
  loss_fn=nn.CrossEntropyLoss(weight=weight)
  sampler=PageBatchSampler(dataset,batch,seed=42)
+ diag={"lock":threading.Lock(),"collate_seconds":0.,"collate_calls":0} if os.getenv("PPRINT_PROFILE_BATCHES","1")!="0" else None
+ bytes_required=int(len(dataset))*11*33*33*4
+ if on_diagnostics:on_diagnostics({"phase":"memory_assessment","samples":len(dataset),"tensor_bytes_float32":bytes_required,"tensor_gib_float32":round(bytes_required/1073741824,3),"cache_implemented":False})
  loader=DataLoader(dataset,batch_sampler=sampler,num_workers=0,
-                   collate_fn=batch_collator(dataset,provider,cache_enabled,cache_upload,cache_event),pin_memory=False)
+                   collate_fn=batch_collator(dataset,provider,cache_enabled,cache_upload,cache_event,diag),pin_memory=False)
  import time
  history=[]
  for epoch in range(epochs):
   epoch_started=time.perf_counter()
   model.train();total=0.;done=0
+  wait_seconds=transfer_seconds=gpu_seconds=0.
+  before_collate=diag["collate_seconds"] if diag else 0.
+  previous=time.perf_counter()
   if on_batch:on_batch(epoch+1,0,len(loader),'preparing_batches')
   with prefetch_cpu_batches(loader,max_prefetch=1) as prepared:
    for step,(x,y) in enumerate(prepared,1):
+    if diag:wait_seconds+=time.perf_counter()-previous
     if on_batch and step==1:on_batch(epoch+1,0,len(loader),'gpu_training')
     with (gpu_guard() if gpu_guard else nullcontext()):
+     if diag:torch.cuda.synchronize(device)
+     transfer_start=time.perf_counter()
      x=x.to(device,non_blocking=True);y=y.to(device,non_blocking=True)
+     if diag:torch.cuda.synchronize(device)
+     transfer_end=time.perf_counter()
      opt.zero_grad(set_to_none=True);loss=loss_fn(model(x),y);loss.backward();opt.step()
+     if diag:torch.cuda.synchronize(device)
+     compute_end=time.perf_counter()
+    if diag:
+     transfer_seconds+=transfer_end-transfer_start
+     gpu_seconds+=compute_end-transfer_end
     total+=float(loss.detach().cpu())*len(y);done+=len(y)
     if on_batch and (step==1 or step%10==0 or step==len(loader)):
      on_batch(epoch+1,step,len(loader),'gpu_training')
+    previous=time.perf_counter()
+  if diag and on_diagnostics:
+   on_diagnostics({'phase':'epoch_profile','epoch':epoch+1,'wall_seconds':round(time.perf_counter()-epoch_started,3),'batch_wait_seconds':round(wait_seconds,3),'collate_cpu_seconds':round(diag['collate_seconds']-before_collate,3),'transfer_seconds':round(transfer_seconds,3),'gpu_compute_seconds':round(gpu_seconds,3),'timings_overlap':True})
   history.append({'epoch':epoch+1,'mean_loss':total/done,'batch_size':int(batch),'optimizer_steps':int(step),'samples_seen':int(done),'epoch_seconds':round(time.perf_counter()-epoch_started,3)})
   if on_epoch:on_epoch(epoch+1,history[-1]['mean_loss'])
  return model,history
