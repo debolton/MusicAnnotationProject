@@ -63,4 +63,35 @@ $('train').addEventListener('click',async()=>{const id=$('training-cohort').valu
 const d=await execute('train','train-status','train-report',()=>api('train-oof',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cohort_id:id})}));if(d?.job_id){$('job-id').value=d.job_id;localStorage.setItem('pprint-active-training-job',d.job_id);startPoll()}});
 $('cancel').addEventListener('click',async()=>{const id=$('job-id').value.trim();if(!/^[0-9a-f]{64}$/.test(id))return;if(!confirm('Request cancellation at the next training checkpoint?'))return;try{await api('jobs/'+id+'/cancel',{method:'POST'});$('train-status').textContent='Cancellation requested. Waiting for worker acknowledgement.';startPoll()}catch(e){$('train-status').textContent='Cancellation failed: '+e.message}});
 $('jobs').addEventListener('click',()=>execute('jobs','train-status','runs-report',()=>api('jobs')));
+  // Release A.1 recovery controls; never silently launch paid GPU work.
+  async function refreshRecovery(){
+    const list=$('recovery-list');list.replaceChildren();$('recovery-status').textContent='Checking saved runs...';
+    try{
+      const response=await api('development/recoverable-runs');const rows=response.runs||[];
+      $('recovery-status').textContent=rows.length?`${rows.length} interrupted or incomplete run(s) found.`:'No interrupted runs found.';
+      for(const row of rows){
+        const card=document.createElement('div');card.className='recovery-card';
+        const title=document.createElement('strong');title.textContent=`Cohort ${(row.cohort_id||'?').slice(0,12)} · ${row.completed_folds||0}/${row.folds_total||'?'} folds`;
+        const info=document.createElement('p');info.textContent=`${row.status} · next fold ${row.next_fold||'?'} · run ${row.run_id}`;
+        card.append(title,info);
+        if(row.can_request_resume){
+          const button=document.createElement('button');button.type='button';button.textContent='Resume training';
+          button.onclick=async()=>{
+            if(!confirm(`Resume run ${row.run_id.slice(0,12)} at fold ${row.next_fold}? This starts paid GPU training. Confirm the previous worker has stopped.`))return;
+            button.disabled=true;
+            try{const result=await api('development/resume-selected',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({run_id:row.run_id})});
+              $('job-id').value=result.job_id;localStorage.setItem('pprint-active-training-job',result.job_id);startPoll();
+              $('recovery-status').textContent='Recovery started. Fold evidence will be verified before reuse.';
+              await refreshRecovery();
+            }catch(e){$('recovery-status').textContent='Resume blocked: '+e.message;button.disabled=false}
+          };card.append(button);
+        }else if(row.lease_present){
+          const warning=document.createElement('p');warning.textContent='A training lease still exists. Recovery is blocked until the previous worker is confirmed stopped and the lease is safely cleared.';card.append(warning);
+        }
+        list.append(card);
+      }
+    }catch(e){$('recovery-status').textContent='Recovery discovery unavailable: '+e.message}
+  }
+  $('refresh-recovery').addEventListener('click',refreshRecovery);
+  refreshRecovery();
 $('runs').addEventListener('click',()=>execute('runs','train-status','runs-report',()=>api('runs')));refresh();})();

@@ -9,3 +9,5 @@
 .cohort-summary{margin:14px 0;padding:12px;background:#eaf2fa;border-radius:7px;overflow-wrap:anywhere;font-size:14px;line-height:1.6}
 .training-actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:16px}
 @media(max-width:640px){.training-cohort-panel{padding:14px}.training-cohort-picker button{width:100%}}
+
+.recovery-card{border:1px solid #c9d7e5;border-radius:8px;padding:12px;margin:10px 0;background:#f7fafd}.recovery-card p{overflow-wrap:anywhere;margin:7px 0}.recovery-card button{background:#176f50}

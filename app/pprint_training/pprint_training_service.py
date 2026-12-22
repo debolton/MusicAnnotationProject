@@ -112,6 +112,7 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel
     eligible['fold']=eligible.source_group.map(foldmap)
     raw_stable=np.full(len(stable),np.nan);raw_eligible=np.full(len(eligible),np.nan)
     run_id=resume_run_id or sha((cohort_id+uuid.uuid4().hex).encode());prefix=RUNS+run_id+'/'
+    report(run_id=run_id,resume_run_id=resume_run_id,fold_mode=fold_mode)
     inventory={}
     if resume_run_id:
         inventory['run_started.json']=sha(read(s3,bucket,prefix+'run_started.json'))

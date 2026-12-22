@@ -84,6 +84,11 @@
             
             <section>
                 <h2>5. Saved runs</h2>
+                  <h3>Interrupted training</h3>
+                  <p>Find saved training runs. Resume only after the previous worker has stopped. Completed folds are verified before reuse.</p>
+                  <button id="refresh-recovery" type="button">Find interrupted training</button>
+                  <p id="recovery-status" role="status" aria-live="polite"></p>
+                  <div id="recovery-list" aria-label="Interrupted training runs"></div>
                 <button id="runs" type="button">Refresh runs</button>
                 <button id="jobs" type="button">List background jobs</button>
                 <pre id="runs-report"></pre>

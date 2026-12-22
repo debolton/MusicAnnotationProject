@@ -137,3 +137,67 @@ def monitored(s3,bucket,jid):
             return {**state,'worker_observed_locally':False,
                     'monitor_warning':'Local worker ended; persisted status may be stale.'}
     return state
+
+# Release A.1: read-only interrupted run discovery.
+def _read_json(s3,bucket,key):
+    return json.loads(cohort.get(s3,bucket,key))
+
+def _optional_json(s3,bucket,key):
+    try:return _read_json(s3,bucket,key)
+    except ClientError as exc:
+        if exc.response.get('Error',{}).get('Code') in ('NoSuchKey','404','NotFound'):return None
+        raise
+
+def _keys(s3,bucket,prefix):
+    token=None
+    while True:
+        kw={'Bucket':bucket,'Prefix':prefix,'MaxKeys':1000}
+        if token:kw['ContinuationToken']=token
+        page=s3.list_objects_v2(**kw)
+        for obj in page.get('Contents',[]):yield obj['Key']
+        if not page.get('IsTruncated'):break
+        token=page.get('NextContinuationToken')
+        if not token:raise RuntimeError('Incomplete S3 listing')
+
+def recovery_inventory(s3,bucket):
+    """Advisory inventory only. Resumption always rechecks the evidence and lease."""
+    from . import pprint_fold_plan
+    from .pprint_resume import _read as verified_read
+    out=[]
+    for path in _keys(s3,bucket,cohort.RUNS):
+        if not path.endswith('/run_started.json'):continue
+        rid=path[len(cohort.RUNS):-len('/run_started.json')]
+        if not cohort.HEX.fullmatch(rid):continue
+        base=cohort.RUNS+rid+'/'
+        try:
+            started=_read_json(s3,bucket,path)
+            if started.get('status')!='RUNNING_DEVELOPMENT' or started.get('max_folds') is not None:continue
+            if _optional_json(s3,bucket,base+'COMMIT.json') is not None:continue
+            cid=started.get('cohort_id')
+            if not isinstance(cid,str) or not cohort.HEX.fullmatch(cid):continue
+            plan_bytes=cohort.get(s3,bucket,base+'fold_plan.json')
+            plan=json.loads(plan_bytes)
+            if started.get('fold_plan_sha256')!=plan.get('sha256'):raise ValueError('Fold plan identity mismatch')
+            definition,_,_,_=cohort.load(s3,bucket,cid)
+            mode=plan.get('mode','logo')
+            total=10 if mode=='grouped10' else int(definition['source_groups'])
+            # Evidence is fully verified again inside train_oof; here only read commit identities.
+            committed=[]
+            for fold in range(1,total+1):
+                c=_optional_json(s3,bucket,base+f'fold_evidence/fold{fold}_COMMIT.json')
+                if c is None:continue
+                if c.get('run_id')!=rid or c.get('cohort_id')!=cid or c.get('fold')!=fold or c.get('fold_plan_sha256')!=plan['sha256']:
+                    raise ValueError('Fold commit identity mismatch')
+                committed.append(fold)
+            # Fail closed for gaps: the resume service itself verifies every committed fold.
+            lease=_optional_json(s3,bucket,PREFIX+'leases/'+cid+'.json')
+            out.append({'run_id':rid,'cohort_id':cid,'fold_mode':plan.get('mode','logo'),
+                        'epochs':started.get('epochs'),'batch':started.get('requested_batch_size'),
+                        'folds_total':total,'committed_folds':committed,'completed_folds':len(committed),
+                        'next_fold':next((f for f in range(1,total+1) if f not in committed),total+1),
+                        'lease_present':lease is not None,'lease_job_id':lease.get('job_id') if isinstance(lease,dict) else None,
+                        'can_request_resume':lease is None and bool(committed),
+                        'status':'LOCKED_CHECK_WORKER' if lease else ('RECOVERY_AVAILABLE' if committed else 'NO_COMMITTED_FOLDS')})
+        except Exception as exc:
+            out.append({'run_id':rid,'status':'EVIDENCE_REVIEW_REQUIRED','error':str(exc),'can_request_resume':False})
+    return sorted(out,key=lambda x:x['run_id'])

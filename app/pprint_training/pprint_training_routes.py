@@ -232,3 +232,30 @@ def resume_development(req:ResumeRequest):
         return jobs.start(s3,bucket,req.cohort_id,service.train_oof,epochs=req.epochs,batch=req.batch,resume_run_id=req.run_id,fold_mode=req.fold_mode)
     except Exception as exc:
         raise HTTPException(409,f'Resume blocked: {type(exc).__name__}: {exc}') from exc
+
+@router.get('/development/recoverable-runs')
+def recoverable_runs():
+    return {'runs':invoke(jobs.recovery_inventory)}
+
+class ResumeSelected(BaseModel):
+    run_id: str
+
+@router.post('/development/resume-selected',status_code=202)
+def resume_selected(req:ResumeSelected):
+    check(req.run_id)
+    try:
+        s3,bucket=connection()
+        matches=[x for x in jobs.recovery_inventory(s3,bucket) if x.get('run_id')==req.run_id]
+        if len(matches)!=1:raise ValueError('Interrupted run not found')
+        row=matches[0]
+        if not row.get('can_request_resume'):raise ValueError('Run is not safely available for recovery: '+row.get('status','unknown'))
+        cid=row['cohort_id']
+        if preparation.ready(s3,bucket,cid).get('ready') is not True:
+            raise ValueError('Prepared cohort is no longer verified')
+        info=service.inspect_cohort(s3,bucket,cid)
+        if info.get('trainable') is False or info.get('training_eligible') is False:
+            raise ValueError('Cohort no longer training eligible')
+        return jobs.start(s3,bucket,cid,service.train_oof,epochs=int(row['epochs']),batch=int(row['batch']),
+                          resume_run_id=req.run_id,fold_mode=row['fold_mode'])
+    except Exception as exc:
+        raise HTTPException(409,f'Recovery blocked: {type(exc).__name__}: {exc}') from exc
