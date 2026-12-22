@@ -48,6 +48,7 @@ class IndexDataset(Dataset):
 
 def batch_collator(dataset,provider,cache_enabled=False,cache_upload=False,cache_event=None,diagnostics=None):
  def collate(indices):
+  started=time.perf_counter()
   indices=np.asarray(indices,dtype=np.intp)
   out=torch.empty((len(indices),11,33,33),dtype=torch.float32)
   grouped={}
@@ -56,7 +57,7 @@ def batch_collator(dataset,provider,cache_enabled=False,cache_upload=False,cache
    pos=np.asarray([j for j,i in items],dtype=np.intp)
    src=np.asarray([i for j,i in items],dtype=np.intp)
    out[pos]=provider.get_patches(ds,page,dataset.ys[src],dataset.xs[src]) if hasattr(provider,'get_patches') else patches(provider(ds,page),dataset.ys[src],dataset.xs[src])
-   result=(out,torch.from_numpy(dataset.labels[indices].copy()))
+  result=(out,torch.from_numpy(dataset.labels[indices].copy()))
   if diagnostics is not None:
    elapsed=time.perf_counter()-started
    with diagnostics['lock']:
