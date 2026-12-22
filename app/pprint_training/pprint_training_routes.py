@@ -245,17 +245,26 @@ def resume_selected(req:ResumeSelected):
     check(req.run_id)
     try:
         s3,bucket=connection()
-        matches=[x for x in jobs.recovery_inventory(s3,bucket) if x.get('run_id')==req.run_id]
+        matches=[jobs.resume_metadata(s3,bucket,req.run_id)]
         if len(matches)!=1:raise ValueError('Interrupted run not found')
         row=matches[0]
-        if not row.get('can_request_resume'):raise ValueError('Run is not safely available for recovery: '+row.get('status','unknown'))
         cid=row['cohort_id']
-        if preparation.ready(s3,bucket,cid).get('ready') is not True:
-            raise ValueError('Prepared cohort is no longer verified')
-        info=service.inspect_cohort(s3,bucket,cid)
-        if info.get('trainable') is False or info.get('training_eligible') is False:
-            raise ValueError('Cohort no longer training eligible')
-        return jobs.start(s3,bucket,cid,service.train_oof,epochs=int(row['epochs']),batch=int(row['batch']),
-                          resume_run_id=req.run_id,fold_mode=row['fold_mode'])
+        # Fast acceptance: exclusive S3 lease first; worker then checks preparation,
+        # cohort, fold SHA-256 and predictions before any training.
+        return jobs.start(s3,bucket,cid,service.train_oof,epochs=row['epochs'],batch=row['batch'],
+                          resume_run_id=req.run_id,fold_mode=row['fold_mode'],defer_cohort_check=True)
     except Exception as exc:
         raise HTTPException(409,f'Recovery blocked: {type(exc).__name__}: {exc}') from exc
+
+class DeleteEmptyRun(BaseModel):
+    run_id: str
+    confirm_run_id: str
+@router.post('/development/delete-empty-run')
+def delete_empty_run(req:DeleteEmptyRun):
+    check(req.run_id)
+    if req.confirm_run_id!=req.run_id:raise HTTPException(422,'Type the complete run ID to confirm')
+    try:
+        s3,bucket=connection()
+        return jobs.delete_empty_run(s3,bucket,req.run_id,req.confirm_run_id)
+    except Exception as exc:
+        raise HTTPException(409,f'Deletion blocked: {type(exc).__name__}: {exc}') from exc

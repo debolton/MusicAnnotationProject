@@ -16,7 +16,7 @@ function stopPoll(){if(poll){clearInterval(poll);poll=null}}
 async function checkJob(){const id=$('job-id').value.trim();if(!/^[0-9a-f]{64}$/.test(id)){$('train-status').textContent='Enter a valid job ID';return}
 try{const d=await api('jobs/'+id);$('progress').value=Math.max(0,Math.min(100,Number(d.progress_percent)||0));const phases={preparing_fold:'Preparing fold',preparing_batches:'Preparing training batches (CPU)',gpu_training:'Training on GPU',epoch_complete:'Epoch completed',scoring_heldout:'Scoring held-out pixels',calibrating:'Calibrating probabilities',completed:'Completed'};const phase=phases[d.phase||d.stage]||d.stage||'Queued';const fold=d.fold?` · fold ${d.fold}/${d.folds_total||'?'}`:'';const ep=d.epoch_completed!=null?` · completed epochs ${d.epoch_completed}/${d.epochs_total||'?'}`:'';const batches=d.batches_total?` · batch ${d.batch_completed||0}/${d.batches_total}`:'';const tensors=d.tensor_total?` · tensors ${d.tensor_completed||0}/${d.tensor_total} (${Math.round(100*(d.tensor_completed||0)/d.tensor_total)}%)`:'';$('train-status').textContent=`${d.state}: ${phase}${fold}${ep}${batches}${tensors}`;$('train-report').textContent=JSON.stringify(d,null,2);$('cancel').disabled=!['QUEUED','RUNNING'].includes(d.state);if(['COMPLETED','FAILED','CANCELLED','INTERRUPTED'].includes(d.state))stopPoll()}
 catch(e){$('train-status').textContent='Status temporarily unavailable: '+e.message}}
-function startPoll(){stopPoll();checkJob();poll=setInterval(checkJob,5000)}
+function startPoll(recovery=false){stopPoll();checkJob();let fast=recovery;poll=setInterval(()=>{checkJob();if(fast&&$('train-status').textContent.includes('Training on GPU')){fast=false;stopPoll();poll=setInterval(checkJob,5000)}},recovery?1000:5000)}
 $('check-job').addEventListener('click',startPoll);const previousJob=localStorage.getItem('pprint-active-training-job');if(previousJob&&/^[a-f0-9]{64}$/.test(previousJob)){$('job-id').value=previousJob;startPoll()}
 async function checkPrepare(){const id=$('cohort-id').value.trim();if(!/^[0-9a-f]{64}$/.test(id)){$('prepare-status').textContent='Enter a valid cohort ID';return}try{const v=await api('prepare/'+id);$('prepare-report').textContent=JSON.stringify(v,null,2);$('prepare-progress').value=Number(v.progress_percent)||0;$('prepare-status').textContent=v.ready?'READY for GPU training':((v.state||'NOT_PREPARED')+' · '+(v.pages_completed||0)+' / '+(v.pages_total||'?')+' pages');if(['COMPLETED','FAILED','CANCELLED'].includes(v.state)){stopPreparePoll();if(lastPreparedRefresh!==id+':'+v.state){lastPreparedRefresh=id+':'+v.state;refreshCohorts()}}}catch(e){$('prepare-status').textContent=e.message}}
 $('prepare').addEventListener('click',async()=>{const id=$('cohort-id').value.trim();if(!/^[0-9a-f]{64}$/.test(id))return;await execute('prepare','prepare-status','prepare-report',()=>api('prepare',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cohort_id:id})}));checkPrepare();startPreparePoll()});
@@ -62,7 +62,7 @@ $('check-prepare').addEventListener('click',checkPrepare);
 $('train').addEventListener('click',async()=>{const id=$('training-cohort').value.trim();if(!/^[0-9a-f]{64}$/.test(id)){$('train-status').textContent='Select a prepared cohort';return}if(!confirm('Launch development-only OOF training in the HF Space?'))return;
 const d=await execute('train','train-status','train-report',()=>api('train-oof',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cohort_id:id})}));if(d?.job_id){$('job-id').value=d.job_id;localStorage.setItem('pprint-active-training-job',d.job_id);startPoll()}});
 $('cancel').addEventListener('click',async()=>{const id=$('job-id').value.trim();if(!/^[0-9a-f]{64}$/.test(id))return;if(!confirm('Request cancellation at the next training checkpoint?'))return;try{await api('jobs/'+id+'/cancel',{method:'POST'});$('train-status').textContent='Cancellation requested. Waiting for worker acknowledgement.';startPoll()}catch(e){$('train-status').textContent='Cancellation failed: '+e.message}});
-$('jobs').addEventListener('click',()=>execute('jobs','train-status','runs-report',()=>api('jobs')));
+
   // Release A.1 recovery controls; never silently launch paid GPU work.
   async function refreshRecovery(){
     const list=$('recovery-list');list.replaceChildren();$('recovery-status').textContent='Checking saved runs...';
@@ -78,20 +78,31 @@ $('jobs').addEventListener('click',()=>execute('jobs','train-status','runs-repor
           const button=document.createElement('button');button.type='button';button.textContent='Resume training';
           button.onclick=async()=>{
             if(!confirm(`Resume run ${row.run_id.slice(0,12)} at fold ${row.next_fold}? This starts paid GPU training. Confirm the previous worker has stopped.`))return;
-            button.disabled=true;
-            try{const result=await api('development/resume-selected',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({run_id:row.run_id})});
-              $('job-id').value=result.job_id;localStorage.setItem('pprint-active-training-job',result.job_id);startPoll();
-              $('recovery-status').textContent='Recovery started. Fold evidence will be verified before reuse.';
+            button.disabled=true;button.textContent='Checking recovery...';$('recovery-status').textContent='Resume requested. Checking saved training evidence...';$('train-status').textContent='Starting recovery. Verifying completed folds before training...';
+              try{const result=await api('development/resume-selected',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({run_id:row.run_id})});
+              $('job-id').value=result.job_id;localStorage.setItem('pprint-active-training-job',result.job_id);startPoll(true);
+                $('recovery-status').textContent='Recovery started. Fold evidence will be verified before reuse.';
               await refreshRecovery();
             }catch(e){$('recovery-status').textContent='Resume blocked: '+e.message;button.disabled=false}
           };card.append(button);
         }else if(row.lease_present){
           const warning=document.createElement('p');warning.textContent='A training lease still exists. Recovery is blocked until the previous worker is confirmed stopped and the lease is safely cleared.';card.append(warning);
         }
-        list.append(card);
+          const del=document.createElement('button');del.type='button';del.className='recovery-delete';del.textContent='Delete empty run';
+          del.title='Only runs with no committed folds, models or active leases can be deleted';
+          del.disabled=!!row.lease_present || Number(row.completed_folds||0)>0;
+          del.onclick=async()=>{
+            const typed=prompt('Delete only this empty run? Type the FULL run ID to confirm:', '');
+            if(typed!==row.run_id)return;
+            del.disabled=true;$('recovery-status').textContent='Checking whether this run can be deleted safely...';
+            try{await api('development/delete-empty-run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({run_id:row.run_id,confirm_run_id:typed})});await refreshRecovery()}
+            catch(e){$('recovery-status').textContent='Deletion blocked: '+e.message;del.disabled=false}
+          };
+          card.append(del);
+          list.append(card);
       }
     }catch(e){$('recovery-status').textContent='Recovery discovery unavailable: '+e.message}
   }
   $('refresh-recovery').addEventListener('click',refreshRecovery);
   refreshRecovery();
-$('runs').addEventListener('click',()=>execute('runs','train-status','runs-report',()=>api('runs')));refresh();})();
+refresh();})();
