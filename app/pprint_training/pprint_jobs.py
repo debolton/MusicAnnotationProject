@@ -47,7 +47,7 @@ def training_profile(batch, epochs):
         return 'adaptive_legacy', False
     raise ValueError('Unapproved training settings; 24 epochs requires batch 256')
 
-def start(s3,bucket,cohort_id,runner,epochs=12,batch=256,max_folds=None,resume_run_id=None,fold_mode='c1_grouped10',defer_cohort_check=False):
+def start(s3,bucket,cohort_id,runner,epochs=12,batch=32,max_folds=None,resume_run_id=None,fold_mode='c1_grouped10',defer_cohort_check=False):
     if not cohort.HEX.fullmatch(cohort_id):raise ValueError('Invalid cohort ID')
     # Validate cohort before scheduling; Doyen's one group is blocked.
     definition={'source_groups':0} if defer_cohort_check and resume_run_id else cohort.load(s3,bucket,cohort_id)[0]

@@ -72,7 +72,7 @@ def train_oof(req:CohortRun):
         if verified.get('ready') is not True:raise ValueError('Prepared evidence not verified')
         info=service.inspect_cohort(s3,bucket,req.cohort_id)
         if info.get('trainable') is False or info.get('training_eligible') is False:raise ValueError('Cohort is not training eligible')
-        return jobs.start(s3,bucket,req.cohort_id,service.train_oof)
+        return jobs.start(s3,bucket,req.cohort_id,service.train_oof,epochs=12,batch=32,fold_mode='c1_grouped10')
     except Exception as exc:raise HTTPException(409,f'Training launch blocked: {type(exc).__name__}: {exc}') from exc
 @router.get('/jobs')
 def list_jobs():return {'jobs':invoke(jobs.list_jobs)}
