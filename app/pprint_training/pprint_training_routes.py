@@ -268,3 +268,21 @@ def delete_empty_run(req:DeleteEmptyRun):
         return jobs.delete_empty_run(s3,bucket,req.run_id,req.confirm_run_id)
     except Exception as exc:
         raise HTTPException(409,f'Deletion blocked: {type(exc).__name__}: {exc}') from exc
+
+class LeaseRequest(BaseModel):
+    cohort_id: str
+    owner_job_id: str | None = None
+
+@router.post('/development/inspect-lease')
+def inspect_lease(req:LeaseRequest):
+    check(req.cohort_id)
+    return invoke(jobs.inspect_lease,req.cohort_id)
+
+@router.post('/development/clear-terminal-lease')
+def clear_terminal_lease(req:LeaseRequest):
+    check(req.cohort_id)
+    if not req.owner_job_id:raise HTTPException(422,'Owner job ID required')
+    check(req.owner_job_id)
+    try:
+        return invoke(jobs.clear_terminal_lease,req.cohort_id,req.owner_job_id)
+    except HTTPException:raise

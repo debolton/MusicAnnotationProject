@@ -13,3 +13,5 @@
 .recovery-card{border:1px solid #c9d7e5;border-radius:8px;padding:12px;margin:10px 0;background:#f7fafd}.recovery-card p{overflow-wrap:anywhere;margin:7px 0}.recovery-card button{background:#176f50}
 
 .recovery-delete{background:#a33b36!important;margin-left:8px}.recovery-delete:disabled{opacity:.4}
+
+.recovery-warning{margin-top:10px;padding:12px;border:1px solid #bd756b;border-left:4px solid #a33b36;background:#fff1ee;color:#56211d;border-radius:6px}.recovery-warning p{margin:7px 0}.recovery-warning details{margin-top:8px}.recovery-warning pre{max-height:120px;font-size:12px}

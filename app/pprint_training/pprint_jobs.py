@@ -259,3 +259,58 @@ def resume_metadata(s3,bucket,run_id):
     training_profile(batch,epochs)
     if _optional_json(s3,bucket,PREFIX+'leases/'+cid+'.json') is not None:raise ValueError('Training lease still exists')
     return {'cohort_id':cid,'fold_mode':mode,'epochs':epochs,'batch':batch}
+
+
+def inspect_lease(s3,bucket,cohort_id):
+    """Read-only lease assessment. A stale timestamp alone never proves a dead worker."""
+    if not cohort.HEX.fullmatch(cohort_id):raise ValueError('Invalid cohort ID')
+    key=PREFIX+'leases/'+cohort_id+'.json'
+    lease=_optional_json(s3,bucket,key)
+    if lease is None:return {'state':'NO_LEASE','can_clear':False}
+    jid=lease.get('job_id') if isinstance(lease,dict) else None
+    if not isinstance(jid,str) or not cohort.HEX.fullmatch(jid):
+        return {'state':'UNVERIFIABLE_LEASE','can_clear':False,'reason':'Lease has no valid owner identity.'}
+    try:status=get(s3,bucket,jid)
+    except Exception:
+        return {'state':'UNVERIFIABLE_LEASE','can_clear':False,'reason':'Owning job status cannot be verified.'}
+    if status.get('cohort_id')!=cohort_id:
+        return {'state':'UNVERIFIABLE_LEASE','can_clear':False,'reason':'Lease and job cohort disagree.'}
+    with _LOCK:
+        live=any(t.is_alive() for t in _ACTIVE.values())
+    if live:return {'state':'WORKER_ACTIVE_LOCALLY','can_clear':False,'reason':'A training worker is active in this process.'}
+    if status.get('state') not in TERMINAL:
+        return {'state':'WORKER_NOT_PROVEN_STOPPED','can_clear':False,'owner_job_id':jid,
+                'reason':'The owner is not terminal. A Space restart or old timestamp alone cannot establish safety across replicas.'}
+    return {'state':'TERMINAL_OWNER','can_clear':True,'owner_job_id':jid,
+            'reason':'Owner job is terminal; clearance requires a fresh ownership check.'}
+
+
+def clear_terminal_lease(s3,bucket,cohort_id,owner_job_id):
+    """Only clear a lease owned by a verified terminal job. Never take over RUNNING leases."""
+    if not cohort.HEX.fullmatch(owner_job_id):raise ValueError('Invalid owner job ID')
+    lease_key=PREFIX+'leases/'+cohort_id+'.json'
+    with _LOCK:
+        decision=inspect_lease_unlocked(s3,bucket,cohort_id)
+        if not decision.get('can_clear') or decision.get('owner_job_id')!=owner_job_id:
+            raise ValueError('Lease owner not safely verified as terminal')
+        obj=s3.get_object(Bucket=bucket,Key=lease_key)
+        lease=json.loads(obj['Body'].read())
+        if lease.get('job_id')!=owner_job_id:raise ValueError('Lease ownership changed')
+        # Conditional deletion is required; refuse on S3 adapters without IfMatch support.
+        etag=obj.get('ETag')
+        if not etag:raise ValueError('S3 did not provide lease ETag')
+        s3.delete_object(Bucket=bucket,Key=lease_key,IfMatch=etag)
+        return {'cleared':True,'cohort_id':cohort_id,'owner_job_id':owner_job_id}
+
+
+def inspect_lease_unlocked(s3,bucket,cohort_id):
+    if not cohort.HEX.fullmatch(cohort_id):raise ValueError('Invalid cohort ID')
+    lease=_optional_json(s3,bucket,PREFIX+'leases/'+cohort_id+'.json')
+    if not isinstance(lease,dict):return {'can_clear':False}
+    jid=lease.get('job_id')
+    if not isinstance(jid,str) or not cohort.HEX.fullmatch(jid):return {'can_clear':False}
+    try:status=get(s3,bucket,jid)
+    except Exception:return {'can_clear':False}
+    if status.get('cohort_id')!=cohort_id or status.get('state') not in TERMINAL:return {'can_clear':False}
+    if any(t.is_alive() for t in _ACTIVE.values()):return {'can_clear':False}
+    return {'can_clear':True,'owner_job_id':jid}

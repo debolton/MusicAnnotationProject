@@ -86,7 +86,16 @@ $('cancel').addEventListener('click',async()=>{const id=$('job-id').value.trim()
             }catch(e){$('recovery-status').textContent='Resume blocked: '+e.message;button.disabled=false}
           };card.append(button);
         }else if(row.lease_present){
-          const warning=document.createElement('p');warning.textContent='A training lease still exists. Recovery is blocked until the previous worker is confirmed stopped and the lease is safely cleared.';card.append(warning);
+          const warning=document.createElement('p');warning.textContent='Training lease present. Check its owner before recovery.';card.append(warning);
+            if(row.cohort_id){const review=document.createElement('button');review.type='button';review.textContent='Check lease';
+              review.onclick=async()=>{review.disabled=true;try{const d=await api('development/inspect-lease',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cohort_id:row.cohort_id})});
+                const msg=document.createElement('p');msg.textContent=d.reason||d.state;card.append(msg);
+                if(d.can_clear&&d.owner_job_id){const clear=document.createElement('button');clear.type='button';clear.textContent='Clear terminal-job lease';clear.onclick=async()=>{
+                  if(!confirm('Clear lease owned by a TERMINAL job? This does not start training.'))return;
+                  try{await api('development/clear-terminal-lease',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cohort_id:row.cohort_id,owner_job_id:d.owner_job_id})});await refreshRecovery()}
+                  catch(e){msg.textContent='Lease clearance refused: '+e.message}
+                };card.append(clear)}
+              }catch(e){const msg=document.createElement('p');msg.textContent='Lease check unavailable: '+e.message;card.append(msg)}finally{review.disabled=false}};card.append(review)}
         }
           const del=document.createElement('button');del.type='button';del.className='recovery-delete';del.textContent='Delete empty run';
           del.title='Only runs with no committed folds, models or active leases can be deleted';
@@ -96,7 +105,15 @@ $('cancel').addEventListener('click',async()=>{const id=$('job-id').value.trim()
             if(typed!==row.run_id)return;
             del.disabled=true;$('recovery-status').textContent='Checking whether this run can be deleted safely...';
             try{await api('development/delete-empty-run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({run_id:row.run_id,confirm_run_id:typed})});await refreshRecovery()}
-            catch(e){$('recovery-status').textContent='Deletion blocked: '+e.message;del.disabled=false}
+            catch(e){
+                const raw=String(e.message||'Unknown error');
+                const note=document.createElement('div');note.className='recovery-warning';note.setAttribute('role','alert');
+                const heading=document.createElement('strong');heading.textContent='Cannot delete this run';
+                const explanation=document.createElement('p');
+                explanation.textContent=raw.includes('model, fold, or committed evidence')?'This run contains saved training evidence. Completed folds, checkpoints and predictions are protected. No files were deleted.':raw.includes('lease')?'A training lease still exists. Confirm the previous worker has stopped before trying again. No files were deleted.':raw.includes('Unknown run evidence')?'This run contains files MART cannot safely classify. No files were deleted.':'MART could not confirm this run is safe to delete. No files were deleted.';
+                const details=document.createElement('details');const summary=document.createElement('summary');summary.textContent='Technical details';const technical=document.createElement('pre');technical.textContent=raw;details.append(summary,technical);
+                note.append(heading,explanation,details);card.append(note);$('recovery-status').textContent='Deletion refused. See explanation in the run card.';del.disabled=false
+              }
           };
           card.append(del);
           list.append(card);
