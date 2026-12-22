@@ -73,14 +73,35 @@ def start(s3,bucket,cohort_id,runner,epochs=12,batch=256,max_folds=None,resume_r
             raise
         def worker():
             current=dict(initial)
+            last_write=0.0
+            last_cancel_check=0.0
+            cancel_cached=False
+            def should_cancel_cached():
+                nonlocal last_cancel_check,cancel_cached
+                now=time.monotonic()
+                if not cancel_cached and (last_cancel_check==0.0 or now-last_cancel_check>=0.5):
+                    cancel_cached=cancelled(s3,bucket,jid)
+                    last_cancel_check=now
+                return cancel_cached
             def report(**fields):
+                nonlocal last_write
                 current.update(fields)
-                put(s3,bucket,jid,current)
+                now=time.monotonic()
+                force=(fields.get('state') in TERMINAL or
+                       fields.get('stage') in ('epoch_complete','completed_development_test',
+                                                'completed','failed','cancelled','scoring_heldout',
+                                                'verified_fold_reused','preparing_fold') or
+                       'training_timing_last_epoch' in fields or
+                       'last_fold_evidence_saved' in fields or
+                       'run_id' in fields)
+                if force or last_write==0.0 or now-last_write>=5.0:
+                    put(s3,bucket,jid,current)
+                    last_write=time.monotonic()
             try:
                 report(state='RUNNING',stage='loading_cohort')
                 result=runner(s3,bucket,cohort_id,epochs=epochs,batch=batch,
-                              progress=report,should_cancel=lambda:cancelled(s3,bucket,jid),job_id=jid,max_folds=max_folds,resume_run_id=resume_run_id,fold_mode=fold_mode)
-                if cancelled(s3,bucket,jid):
+                              progress=report,should_cancel=should_cancel_cached,job_id=jid,max_folds=max_folds,resume_run_id=resume_run_id,fold_mode=fold_mode)
+                if should_cancel_cached():
                     report(state='CANCELLED',stage='cancelled',cancel_requested=True)
                 elif max_folds==1:
                     report(state='COMPLETED',stage='completed_development_test',development_result='COMPLETED_DEVELOPMENT_TEST',progress_percent=100,

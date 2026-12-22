@@ -171,12 +171,15 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel
                 selected_batch,bench=choose_fold_batch(tr,training_provider,'cuda',maximum=batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),report=lambda **f:report(**f))
             def on_diagnostics(data):
                 report(**({"training_tensor_assessment":data} if data.get("phase")=="memory_assessment" else {"training_timing_last_epoch":data}))
-            model,history=train_fold(tr,training_provider,'cuda',epochs,selected_batch,on_epoch=on_epoch,on_batch=on_batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None,on_diagnostics=on_diagnostics)
+            with gpu_lane(cancelled=should_cancel):
+                model,history=train_fold(tr,training_provider,'cuda',epochs,selected_batch,on_epoch=on_epoch,on_batch=on_batch,gpu_guard=None,cache_enabled=False,cache_upload=False,cache_event=None,on_diagnostics=on_diagnostics)
             check_cancel()
             report(cache_stats=dict(cache_counts),stage='scoring_heldout',phase='scoring_heldout',fold=int(fold),epoch=epochs,batch_completed=0,batches_total=0)
-            raw_stable[te.index]=predict(model,te,training_provider,'cuda',selected_batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)
+            with gpu_lane(cancelled=should_cancel):
+                raw_stable[te.index]=predict(model,te,training_provider,'cuda',selected_batch,gpu_guard=None,cache_enabled=False,cache_upload=False,cache_event=None)
             check_cancel()
-            raw_eligible[allheld.index]=predict(model,allheld,training_provider,'cuda',selected_batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)
+            with gpu_lane(cancelled=should_cancel):
+                raw_eligible[allheld.index]=predict(model,allheld,training_provider,'cuda',selected_batch,gpu_guard=None,cache_enabled=False,cache_event=None)
             put(f'models/fold{fold}.pt',save_model(model))
             put(f'history/fold{fold}.csv',pd.DataFrame(history).to_csv(index=False).encode())
             # Persist raw held-out predictions and their row identities before fold commit.
