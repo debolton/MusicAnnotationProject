@@ -56,7 +56,13 @@ def batch_collator(dataset,provider,cache_enabled=False,cache_upload=False,cache
    pos=np.asarray([j for j,i in items],dtype=np.intp)
    src=np.asarray([i for j,i in items],dtype=np.intp)
    out[pos]=provider.get_patches(ds,page,dataset.ys[src],dataset.xs[src]) if hasattr(provider,'get_patches') else patches(provider(ds,page),dataset.ys[src],dataset.xs[src])
-  return out,torch.from_numpy(dataset.labels[indices].copy())
+   result=(out,torch.from_numpy(dataset.labels[indices].copy()))
+  if diagnostics is not None:
+   elapsed=time.perf_counter()-started
+   with diagnostics['lock']:
+    diagnostics['collate_seconds']+=elapsed
+    diagnostics['collate_calls']+=1
+  return result
  return collate
 
 class PageBatchSampler:
@@ -156,36 +162,59 @@ def train_fold(
  import time
  history=[]
  for epoch in range(epochs):
-  epoch_started=time.perf_counter()
-  model.train();total=0.;done=0
-  wait_seconds=transfer_seconds=gpu_seconds=0.
-  before_collate=diag["collate_seconds"] if diag else 0.
-  previous=time.perf_counter()
-  if on_batch:on_batch(epoch+1,0,len(loader),'preparing_batches')
-  with prefetch_cpu_batches(loader,max_prefetch=1) as prepared:
-   for step,(x,y) in enumerate(prepared,1):
-    if diag:wait_seconds+=time.perf_counter()-previous
-    if on_batch and step==1:on_batch(epoch+1,0,len(loader),'gpu_training')
-    with (gpu_guard() if gpu_guard else nullcontext()):
-     if diag:torch.cuda.synchronize(device)
-     transfer_start=time.perf_counter()
-     x=x.to(device,non_blocking=True);y=y.to(device,non_blocking=True)
-     if diag:torch.cuda.synchronize(device)
-     transfer_end=time.perf_counter()
-     opt.zero_grad(set_to_none=True);loss=loss_fn(model(x),y);loss.backward();opt.step()
-     if diag:torch.cuda.synchronize(device)
-     compute_end=time.perf_counter()
-    if diag:
+   epoch_started=time.perf_counter()
+   model.train();total=0.;done=0;step=0
+   wait_seconds=guard_seconds=transfer_seconds=gpu_seconds=loss_seconds=callback_seconds=0.
+   before_collate=diag['collate_seconds'] if diag else 0.
+   before_calls=diag['collate_calls'] if diag else 0
+   before=time.perf_counter()
+   if on_batch:on_batch(epoch+1,0,len(loader),'preparing_batches')
+   callback_seconds+=time.perf_counter()-before
+   previous=time.perf_counter()
+   with prefetch_cpu_batches(loader,max_prefetch=1) as prepared:
+    for step,(x,y) in enumerate(prepared,1):
+     now=time.perf_counter();wait_seconds+=now-previous
+     if on_batch and step==1:
+      tick=time.perf_counter();on_batch(epoch+1,0,len(loader),'gpu_training');callback_seconds+=time.perf_counter()-tick
+     tick=time.perf_counter()
+     with (gpu_guard() if gpu_guard else nullcontext()):
+      guard_seconds+=time.perf_counter()-tick
+      if diag:torch.cuda.synchronize(device)
+      transfer_start=time.perf_counter()
+      x=x.to(device,non_blocking=True);y=y.to(device,non_blocking=True)
+      if diag:torch.cuda.synchronize(device)
+      transfer_end=time.perf_counter()
+      opt.zero_grad(set_to_none=True);loss=loss_fn(model(x),y);loss.backward();opt.step()
+      if diag:torch.cuda.synchronize(device)
+      compute_end=time.perf_counter()
      transfer_seconds+=transfer_end-transfer_start
      gpu_seconds+=compute_end-transfer_end
-    total+=float(loss.detach().cpu())*len(y);done+=len(y)
-    if on_batch and (step==1 or step%10==0 or step==len(loader)):
-     on_batch(epoch+1,step,len(loader),'gpu_training')
-    previous=time.perf_counter()
-  if diag and on_diagnostics:
-   on_diagnostics({'phase':'epoch_profile','epoch':epoch+1,'wall_seconds':round(time.perf_counter()-epoch_started,3),'batch_wait_seconds':round(wait_seconds,3),'collate_cpu_seconds':round(diag['collate_seconds']-before_collate,3),'transfer_seconds':round(transfer_seconds,3),'gpu_compute_seconds':round(gpu_seconds,3),'timings_overlap':True})
-  history.append({'epoch':epoch+1,'mean_loss':total/done,'batch_size':int(batch),'optimizer_steps':int(step),'samples_seen':int(done),'epoch_seconds':round(time.perf_counter()-epoch_started,3)})
-  if on_epoch:on_epoch(epoch+1,history[-1]['mean_loss'])
+     tick=time.perf_counter()
+     total+=float(loss.detach().cpu())*len(y);done+=len(y)
+     loss_seconds+=time.perf_counter()-tick
+     if on_batch and (step==1 or step%10==0 or step==len(loader)):
+      tick=time.perf_counter();on_batch(epoch+1,step,len(loader),'gpu_training');callback_seconds+=time.perf_counter()-tick
+     previous=time.perf_counter()
+   wall=time.perf_counter()-epoch_started
+   collate_seconds=diag['collate_seconds']-before_collate if diag else 0.
+   # Collation runs in the prefetch thread, concurrently with GPU operations.
+   # It is not added to the serial wall-time reconciliation.
+   accounted=wait_seconds+guard_seconds+transfer_seconds+gpu_seconds+loss_seconds+callback_seconds
+   if diag and on_diagnostics:
+    on_diagnostics({'phase':'epoch_profile','epoch':epoch+1,
+      'wall_seconds':round(wall,3),'batch_wait_seconds':round(wait_seconds,3),
+      'collate_cpu_seconds':round(collate_seconds,3),
+      'collate_calls':diag['collate_calls']-before_calls,
+      'gpu_guard_wait_seconds':round(guard_seconds,3),
+      'transfer_seconds':round(transfer_seconds,3),
+      'gpu_compute_seconds':round(gpu_seconds,3),
+      'loss_reporting_seconds':round(loss_seconds,3),
+      'progress_callback_seconds':round(callback_seconds,3),
+      'other_serial_seconds':round(wall-accounted,3),
+      'serial_accounted_seconds':round(accounted,3),
+      'timings_overlap':True,'collate_overlaps_gpu':True})
+   history.append({'epoch':epoch+1,'mean_loss':total/done,'batch_size':int(batch),'optimizer_steps':int(step),'samples_seen':int(done),'epoch_seconds':round(time.perf_counter()-epoch_started,3)})
+   if on_epoch:on_epoch(epoch+1,history[-1]['mean_loss'])
  return model,history
 
 def predict(model,frame,provider,device,batch,on_batch=None,gpu_guard=None,cache_enabled=False,cache_upload=False,cache_event=None):
