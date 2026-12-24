@@ -581,6 +581,8 @@ app.include_router(
 )
 from .pprint_training.mart_calibration_api import router as calibration_router
 app.include_router(calibration_router)
+from .pprint_training.pprint_release1_routes import router as release1_diagnostic_router
+app.include_router(release1_diagnostic_router)
 from .pprint_training.mart_doyen_audit_api import router as doyen_audit_router
 app.include_router(doyen_audit_router)
 
