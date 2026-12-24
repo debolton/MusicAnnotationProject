@@ -36,6 +36,17 @@ def paired(challenger,incumbent,truth=None,progress=None):
  a['incumbent_only']=a.incumbent_print & ~a.challenger_print
  a['both']=a.challenger_print & a.incumbent_print
  out={'status':'PAIRED_DECISIONS_ONLY','incumbent':'frozen V8.2f','eligible_pixels':int(len(a)),'challenger_print':int(a.challenger_print.sum()),'incumbent_print':int(a.incumbent_print.sum()),'challenger_only':int(a.challenger_only.sum()),'incumbent_only':int(a.incumbent_only.sum()),'both':int(a.both.sum()),'promotion_authorised':False}
+   # Release 2: paired decision diagnostics are descriptive, never a promotion gate.
+ out['release2_diagnostics'] = {
+    'schema':'mart-pprint-release2-paired-diagnostic-v1',
+    'promotion_authorised':False,
+    'paired_coordinates_verified':True,
+    'policy_comparison': 'recorded challenger policy versus frozen incumbent actual decisions',
+    'challenger_all_uncertain':bool(a.decision.eq('UNCERTAIN').all()),
+    'incumbent_only_count':int(a.incumbent_only.sum()),
+    'challenger_only_count':int(a.challenger_only.sum()),
+    'limitations':['No threshold tuning or raw-score substitution',
+                   'No promotion verdict without registered gates and independent evidence']}
  if truth is None:
   out["missing_evidence"]=["Authoritative truth joined to the same coordinates","Whole-page safety/immutability and catastrophic-component audit"]
   return out
@@ -46,6 +57,11 @@ def paired(challenger,incumbent,truth=None,progress=None):
   sel=a[col];tp=int((sel&(a.truth==1)).sum());fp=int((sel&(a.truth==0)).sum());u=int((sel&(a.truth==2)).sum())
   return {'true_print':tp,'false_annotation':fp,'truth_uncertain':u,'utility_without_component_penalty':tp-5*fp}
  out.update(status='PAIRED_TRUTH_SCORED_COMPONENT_AUDIT_PENDING',challenger=score('challenger_print'),incumbent=score('incumbent_print'),challenger_only_truth=score('challenger_only'),incumbent_only_truth=score('incumbent_only'))
+   # Truth 2 is accounted for but never interpreted as binary PRINT/non-PRINT.
+ out['release2_diagnostics']['truth_counts']={str(i):int((a.truth==i).sum()) for i in (0,1,2)}
+ out['release2_diagnostics']['incremental_true_print']=int(out['challenger_only_truth']['true_print']-out['incumbent_only_truth']['true_print'])
+ out['release2_diagnostics']['incremental_false_annotation']=int(out['challenger_only_truth']['false_annotation']-out['incumbent_only_truth']['false_annotation'])
+ out['release2_diagnostics']['verdict']='INCONCLUSIVE'
  out['page_results']=[]
  groups=a.groupby(['dataset_id','page','source_group'],sort=True)
  total=groups.ngroups
