@@ -9,3 +9,6 @@ except ImportError:
     typography_router=None
 if typography_router is not None:
     router.include_router(typography_router)
+
+from .mart_doyen_release3_routes import router as release3_router
+router.include_router(release3_router)
