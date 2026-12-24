@@ -1,1 +1,11 @@
-from .mart_doyen_typography_routes import router
+"""MART Doyen diagnostics router. Includes 11-channel audit and existing typography audit."""
+from fastapi import APIRouter
+from .mart_doyen_11channel_routes import router as input_router
+router=APIRouter()
+router.include_router(input_router)
+try:
+    from .mart_doyen_typography_routes import router as typography_router
+except ImportError:
+    typography_router=None
+if typography_router is not None:
+    router.include_router(typography_router)
