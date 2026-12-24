@@ -48,9 +48,10 @@ def source_evidence(s3,bucket,dataset_id,page):
         return img,{'key':base+name,'sha256':sha}
     clean,cp=load('clean.png')
     mask,mp=load('authoritative_mask.png')
-    if clean.shape!=mask.shape or not np.isin(mask,[0,255]).all():
+    observed,op=load('returned_aligned.png')
+    if clean.shape!=mask.shape or observed.shape!=clean.shape or not np.isin(mask,[0,255]).all():
         raise ValueError('SOURCE_MASK_SHAPE_OR_BINARY_INVALID')
-    return clean,mask,{'source_lock':lock,'reconciliation_key':record_key,'clean':cp,'reviewed_mask':mp,'metadata_key':base+'metadata.json','mask_role':'approved_authoritative_mask'}
+    return clean,mask,observed,{'observed':op,'source_lock':lock,'reconciliation_key':record_key,'clean':cp,'reviewed_mask':mp,'metadata_key':base+'metadata.json','mask_role':'approved_authoritative_mask'}
 
 def symbol_candidates(clean):
     """Conservative geometry classes, not verified semantic musical symbols."""
@@ -67,12 +68,34 @@ def symbol_candidates(clean):
         out.append((x,y,w,h,kind))
     return out
 
-def stratum(mask,y,x,radius=16):
-    if mask is None:return 'UNRESOLVED'
-    if mask[y,x]>0:return 'OVERLAP'
+def polarity_audit(clean,observed,mask):
+    """Report both polarities, but never infer annotation truth from authority alone."""
+    active=mask==255
+    delta=cv2.absdiff(observed,clean)
+    changed=delta>=40  # diagnostic threshold; registration can produce false differences
+    def rate(a):
+        return float(changed[a].mean()) if np.any(a) else None
+    return {'schema':'mart-mask-polarity-diagnostic-v1','mask_255_fraction':float(active.mean()),
+            'mask_0_fraction':float((~active).mean()),'difference_threshold':40,
+            'difference_rate_mask_255':rate(active),'difference_rate_mask_0':rate(~active),
+            'contract':'255=authorised intervention; 0=outside authority',
+            'polarity_verdict':'CONTRACT_255_ACTIVE_NOT_INDEPENDENT_ANNOTATION_TRUTH',
+            'note':'Observed-clean differences may include registration artefacts.'}
+
+def stratum(mask,clean,observed,y,x,radius=16):
+    """Conservative annotation proxy: positive observed-clean excess within authority.
+    Unknown regions are UNRESOLVED, not falsely labelled annotation-free.
+    """
+    if mask is None or observed is None:return 'UNRESOLVED'
     y0=max(0,y-radius);y1=min(mask.shape[0],y+radius+1)
     x0=max(0,x-radius);x1=min(mask.shape[1],x+radius+1)
-    return 'NEAR' if np.any(mask[y0:y1,x0:x1]>0) else 'ISOLATED'
+    # A difference is suggestive, not proof of handwriting.
+    diff=cv2.absdiff(observed[y0:y1,x0:x1],clean[y0:y1,x0:x1])>=40
+    candidate=(mask[y0:y1,x0:x1]==255)&diff
+    if candidate[y-y0,x-x0]:
+        return 'DIFFERENCE_OVERLAP_PROXY'
+    if candidate.any():return 'DIFFERENCE_NEAR_PROXY'
+    return 'NO_DETECTED_DIFFERENCE_UNVERIFIED'
 
 def audit(s3,bucket,run_id=RUN_ID,max_pages=40):
     oof,provenance=read_oof(s3,bucket,run_id)
@@ -84,7 +107,7 @@ def audit(s3,bucket,run_id=RUN_ID,max_pages=40):
     doyen=[p for p in groups if p[1].is_doyen.any()]
     others=[p for p in groups if not p[1].is_doyen.any()]
     chosen=(doyen+others)[:max_pages]
-    page_rows=[];samples=[];matches=[];failures=[];source_prov=[]
+    page_rows=[];samples=[];matches=[];failures=[];source_prov=[];polarity_rows=[]
     # All eligible OOF rows are counted, not a balanced sample.
     for (dataset,page),rows in chosen:
         dataset=str(dataset);page=str(page)
@@ -92,10 +115,11 @@ def audit(s3,bucket,run_id=RUN_ID,max_pages=40):
             part=rows[rows.label.eq(label)]
             if len(part):page_rows.append(dict(dataset_id=dataset,page=page,source_group=str(rows.source_group.iloc[0]),label=int(label),n=int(len(part)),errors=int(part.error.sum()),error_rate=float(part.error.mean()),definition='raw_print >= 0.5 predicts PRINT; label 2 excluded'))
         try:
-            clean,mask,sp=source_evidence(s3,bucket,dataset,page)
+            clean,mask,observed,sp=source_evidence(s3,bucket,dataset,page)
             channels,cp=get_cache(s3,bucket,dataset,page)
             if clean.shape!=mask.shape or clean.shape!=next(iter(channels.values())).shape:raise ValueError('Verified image/channel dimensions differ')
             source_prov.append(dict(dataset_id=dataset,page=page,**sp,channel=cp))
+            polarity_rows.append(dict(dataset_id=dataset,page=page,**polarity_audit(clean,observed,mask)))
             candidates=symbol_candidates(clean)
             # Match OOF coordinates to the smallest plausible geometric component.
             # No claim that a component is an actual notehead/stem/staff line.
@@ -105,7 +129,7 @@ def audit(s3,bucket,run_id=RUN_ID,max_pages=40):
                 if not (0<=y<clean.shape[0] and 0<=x<clean.shape[1]):continue
                 possible=[c for c in candidates if c[0]<=x<c[0]+c[2] and c[1]<=y<c[1]+c[3]]
                 kind=possible[0][4] if len(possible)==1 else 'UNRESOLVED'
-                proximity=stratum(mask,y,x)
+                proximity=stratum(mask,clean,observed,y,x)
                 record=dict(dataset_id=dataset,page=page,source_group=str(row.source_group),x=x,y=y,symbol_proxy=kind,annotation_proximity=proximity,ambiguous_active=int(channels['ambiguous'][y,x]>0),raw_print=float(row.raw_print),error=int(row.error),clean_intensity=int(clean[y,x]))
                 samples.append(record)
                 if kind!='UNRESOLVED':matches.append(record)
@@ -122,7 +146,7 @@ def audit(s3,bucket,run_id=RUN_ID,max_pages=40):
     status='INCONCLUSIVE' if failures or not comparison else 'DESCRIPTIVE_COMPARISON_AVAILABLE'
     outputs={'summary.json':json.dumps({'schema':'mart-doyen-release3-v1','run_id':run_id,'pages_requested':len(chosen),'pages_verified':len(source_prov),'pages_failed':len(failures),'matched_strata':len(comparison),'verdict':status,'note':'Error rates use all committed eligible OOF rows on each included page; component classes are geometry proxies, not confirmed musical symbols.'},indent=2).encode(),
       'provenance.json':json.dumps({'oof':provenance,'verified_sources':source_prov},indent=2).encode(),
-      'page_level_results.csv':csv_bytes(page_rows),'annotation_proximity.csv':csv_bytes(samples),
+      'page_level_results.csv':csv_bytes(page_rows),'annotation_proximity.csv':csv_bytes(samples),'mask_polarity_audit.csv':csv_bytes(polarity_rows),
       'matched_symbol_comparison.csv':csv_bytes(comparison),'source_failures.csv':csv_bytes(failures),
       'audit_decision.json':json.dumps({'verdict':status,'semantic_symbol_recognition':'NOT_VERIFIED','checkpoint_replay':'NOT_RUN','training_authorised':False},indent=2).encode()}
     out=io.BytesIO()
