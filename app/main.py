@@ -579,6 +579,8 @@ app.include_router(
         ensure_assessment_configured
     )
 )
+from .pprint_training.mart_calibration_api import router as calibration_router
+app.include_router(calibration_router)
 
 
 # ---------------------------------------------------------------------------
