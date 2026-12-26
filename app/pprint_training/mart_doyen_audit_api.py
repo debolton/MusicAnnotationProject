@@ -15,3 +15,6 @@ router.include_router(release3_router)
 
 from .mart_doyen_page08_routes import router as page08_router
 router.include_router(page08_router)
+
+from .mart_doyen_page08_numeric_routes import router as numeric_router
+router.include_router(numeric_router)

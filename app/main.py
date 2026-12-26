@@ -356,6 +356,31 @@ app = FastAPI(
 )
 
 
+
+# Read-only Hugging Face runtime status; configure HF_SPACE_ID in Space secrets.
+@app.get("/api/system/space-status", tags=["system"])
+async def mart_space_status():
+    import asyncio
+    import os
+    import urllib.request
+    import json
+    from urllib.parse import quote
+    space_id = os.getenv("HF_SPACE_ID", "").strip()
+    if not space_id or "/" not in space_id:
+        return {"stage": "UNKNOWN", "app": "RUNNING", "detail": "HF_SPACE_ID not configured"}
+    def fetch():
+        url = "https://huggingface.co/api/spaces/" + quote(space_id, safe="/")
+        req = urllib.request.Request(url, headers={"User-Agent": "MART-status/1.0"})
+        with urllib.request.urlopen(req, timeout=4) as response:
+            return json.load(response)
+    try:
+        payload = await asyncio.to_thread(fetch)
+        runtime = payload.get("runtime") or {}
+        stage = str(runtime.get("stage") or "UNKNOWN").upper()
+        return {"stage": stage, "app": "RUNNING", "detail": "Hugging Face runtime stage"}
+    except Exception:
+        return {"stage": "UNKNOWN", "app": "RUNNING", "detail": "Hugging Face API unavailable"}
+
 # ---------------------------------------------------------------------------
 # Static UI
 # ---------------------------------------------------------------------------
