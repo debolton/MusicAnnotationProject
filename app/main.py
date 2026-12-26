@@ -357,29 +357,43 @@ app = FastAPI(
 
 
 
-# Read-only Hugging Face runtime status; configure HF_SPACE_ID in Space secrets.
+# Read-only Space status. Do not report application health as HF runtime health.
 @app.get("/api/system/space-status", tags=["system"])
 async def mart_space_status():
     import asyncio
     import os
+    import urllib.error
     import urllib.request
     import json
     from urllib.parse import quote
-    space_id = os.getenv("HF_SPACE_ID", "").strip()
-    if not space_id or "/" not in space_id:
-        return {"stage": "UNKNOWN", "app": "RUNNING", "detail": "HF_SPACE_ID not configured"}
+
+    space_id = os.getenv("HF_SPACE_ID", "debolton/MusicAnnotationProject-alpha").strip()
+    if len(space_id.split("/")) != 2 or not all(space_id.split("/")):
+        return {"stage": "UNKNOWN", "app": "RUNNING", "detail": "Invalid HF_SPACE_ID", "space_id": space_id}
+
     def fetch():
-        url = "https://huggingface.co/api/spaces/" + quote(space_id, safe="/")
-        req = urllib.request.Request(url, headers={"User-Agent": "MART-status/1.0"})
-        with urllib.request.urlopen(req, timeout=4) as response:
+        # The dedicated runtime endpoint returns stage for Docker Spaces.
+        url = "https://huggingface.co/api/spaces/" + quote(space_id, safe="/") + "/runtime"
+        headers = {"User-Agent": "MART-status/2.0", "Accept": "application/json"}
+        token = os.getenv("HF_TOKEN", "").strip()
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=10) as response:
             return json.load(response)
+
     try:
         payload = await asyncio.to_thread(fetch)
-        runtime = payload.get("runtime") or {}
-        stage = str(runtime.get("stage") or "UNKNOWN").upper()
-        return {"stage": stage, "app": "RUNNING", "detail": "Hugging Face runtime stage"}
-    except Exception:
-        return {"stage": "UNKNOWN", "app": "RUNNING", "detail": "Hugging Face API unavailable"}
+        runtime = payload.get("runtime") if isinstance(payload, dict) else None
+        data = runtime if isinstance(runtime, dict) else payload
+        stage = str(data.get("stage") or "UNKNOWN").upper() if isinstance(data, dict) else "UNKNOWN"
+        return {"stage": stage, "app": "RUNNING", "detail": "HF runtime response", "space_id": space_id}
+    except urllib.error.HTTPError as exc:
+        detail = {401: "HF authentication rejected", 403: "HF access forbidden", 404: "Space or runtime endpoint not found", 429: "HF rate limited"}.get(exc.code, "HF HTTP error")
+        return {"stage": "UNKNOWN", "app": "RUNNING", "detail": detail, "http_status": exc.code, "error_type": "HTTPError", "space_id": space_id}
+    except Exception as exc:
+        # Return exception class, not potentially sensitive exception text or credentials.
+        return {"stage": "UNKNOWN", "app": "RUNNING", "detail": "HF request failed", "error_type": type(exc).__name__, "space_id": space_id}
 
 # ---------------------------------------------------------------------------
 # Static UI
