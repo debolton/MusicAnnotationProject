@@ -12,3 +12,6 @@ if typography_router is not None:
 
 from .mart_doyen_release3_routes import router as release3_router
 router.include_router(release3_router)
+
+from .mart_doyen_page08_routes import router as page08_router
+router.include_router(page08_router)
