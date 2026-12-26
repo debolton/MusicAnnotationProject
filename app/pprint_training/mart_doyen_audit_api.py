@@ -18,3 +18,6 @@ router.include_router(page08_router)
 
 from .mart_doyen_page08_numeric_routes import router as numeric_router
 router.include_router(numeric_router)
+
+from .mart_doyen_repair_gate_routes import router as repair_gate_router
+router.include_router(repair_gate_router)
