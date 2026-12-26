@@ -21,3 +21,6 @@ router.include_router(numeric_router)
 
 from .mart_doyen_repair_gate_routes import router as repair_gate_router
 router.include_router(repair_gate_router)
+
+from .mart_doyen_repair_gate_v2_routes import router as repair_v2_router
+router.include_router(repair_v2_router)

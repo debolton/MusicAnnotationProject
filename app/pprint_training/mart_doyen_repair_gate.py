@@ -39,7 +39,7 @@ def frozen_builder():
     """Exact committed builder invocation. Requires original reviewed seed bytes."""
     from pathlib import Path
     import tempfile
-    from .. import v8_9_2_operator as operator
+    from frozen.v8_9 import v8_9_2_operator as operator
     from ..a5_dataset_release import v89_p_print_dataset_builder as builder
     def build(obs, seed):
         with tempfile.TemporaryDirectory() as d:
