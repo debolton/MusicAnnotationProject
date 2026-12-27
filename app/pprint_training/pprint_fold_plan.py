@@ -66,3 +66,24 @@ def build(stable, mode='c1_grouped10'):
     result['sha256'] = hashlib.sha256(json.dumps(result, sort_keys=True,
         separators=(',', ':')).encode()).hexdigest()
     return mapping, result
+
+
+def calibration_groups(stable, foldmap):
+    """Reserve one binary-labelled source group outside each held-out fold."""
+    groups = sorted(stable.source_group.astype(str).unique())
+    if set(groups) != set(foldmap):
+        raise ValueError('Fold plan and stable source groups differ')
+    result = {}
+    for fold in sorted(set(foldmap.values())):
+        heldout = {g for g in groups if foldmap[g] == fold}
+        for candidate in groups:
+            if candidate in heldout:
+                continue
+            calibration = stable[stable.source_group.astype(str) == candidate]
+            training = stable[~stable.source_group.astype(str).isin(heldout | {candidate})]
+            if set(calibration.label.unique()) == {0, 1} and set(training.label.unique()) == {0, 1}:
+                result[fold] = candidate
+                break
+        else:
+            raise ValueError(f'Fold {fold}: no disjoint calibration source group with both classes')
+    return result

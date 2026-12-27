@@ -212,6 +212,39 @@ def enrich_assessment(result, *, decision_counts=None, provenance=None):
     return out
 
 
+def paired_confidence_bounds(result, *, seed=42, resamples=10000):
+    """Supplementary paired deltas, clustered separately by page and source group."""
+    import numpy as np
+    out=copy.deepcopy(result)
+    rows=out['page_results']
+    if not rows or len({(r['dataset_id'],r['page']) for r in rows})!=len(rows):
+        raise ValueError('Missing or duplicate paired pages')
+    names=('challenger_only_true','incumbent_only_true','challenger_only_false','incumbent_only_false')
+    if any(type(r.get(name)) is not int or r[name]<0 for r in rows for name in names):
+        raise ValueError('Invalid paired page counts')
+    delta=np.array([[r[names[0]]-r[names[1]],r[names[2]]-r[names[3]]] for r in rows],dtype=np.int64)
+    groups=defaultdict(lambda:np.zeros(2,dtype=np.int64))
+    for row,values in zip(rows,delta):
+        if not row.get('source_group'):raise ValueError('Missing source group')
+        groups[row['source_group']]+=values
+    def bounds(values):
+        if len(values)<2:return None
+        rng=np.random.default_rng(seed)
+        samples=np.empty((resamples,2),dtype=np.int64)
+        for i in range(resamples):
+            samples[i]=values[rng.integers(0,len(values),size=len(values))].sum(axis=0)
+        lo=np.quantile(samples,.025,axis=0);hi=np.quantile(samples,.975,axis=0)
+        return {'incremental_true_print':[float(lo[0]),float(hi[0])],
+                'incremental_false_annotation':[float(lo[1]),float(hi[1])]}
+    out['release2_diagnostics']['paired_confidence']={
+        'method':'percentile_cluster_bootstrap','confidence_level':.95,
+        'replicates':resamples,'seed':seed,
+        'page_clusters':len(rows),'page':bounds(delta),
+        'source_group_clusters':len(groups),'source_group':bounds(np.stack(list(groups.values()))),
+        'interpretation':'Development-only; does not remove threshold selection bias'}
+    return out
+
+
 def enrich_confidence_bounds(result, *, seed=42, resamples=10000):
     """Read-only registered whole-page bootstrap; no model inference.
 
@@ -229,41 +262,47 @@ def enrich_confidence_bounds(result, *, seed=42, resamples=10000):
     if (t<0).any() or (f<0).any():raise ValueError('Negative page count')
     if int(t.sum())!=out['challenger_only_truth']['true_print'] or int(f.sum())!=out['challenger_only_truth']['false_annotation']:
         raise ValueError('Pooled/page count mismatch')
-    # Join complete whole-page selection counts to scored truth by page key.
-    audits=out.get('whole_page_audit')
-    if not isinstance(audits,list) or len(audits)!=len(rows):
-        raise ValueError('Complete whole-page selection audit required for D5 bootstrap')
-    audit_by_key={}
-    for a in audits:
-        key=(str(a['dataset_id']),str(a['page']))
-        if key in audit_by_key:raise ValueError('Duplicate whole-page audit key')
-        count=a.get('challenger_print')
-        if type(count) is not int or count<0:raise ValueError('Invalid challenger PRINT audit count')
-        audit_by_key[key]=count
-    keys=[(str(r['dataset_id']),str(r['page'])) for r in rows]
-    if set(keys)!=set(audit_by_key):raise ValueError('Page audit and truth roster differ')
-    # Challenger-only selected count is total challenger PRINT minus overlap.
-    # A nonzero incumbent requires explicit per-page overlap evidence.
-    if out.get('incumbent_print') != 0:
-        raise ValueError('D5 bootstrap requires per-page challenger-only selection counts when incumbent has PRINT')
-    selected=np.array([audit_by_key[k] for k in keys],dtype=np.int64)
+    if any(type(r.get('challenger_only')) is not int or r['challenger_only']<0 for r in rows):
+        raise ValueError('Missing per-page challenger-only counts')
+    selected=np.array([r['challenger_only'] for r in rows],dtype=np.int64)
     if int(selected.sum())!=out['challenger_only'] or np.any(selected<t+f):
         raise ValueError('Selected page counts do not reconcile with scored totals')
     metrics=out['promotion_gateway']['development']['metrics']
     cat=metrics.get('catastrophic_components')
-    if cat!=0:
-        raise ValueError('Cannot bootstrap component utility without verified page component counts')
+    if cat is None:
+        # Component-dependent utility stays pending until component evidence exists.
+        return out
+    component_counts={(str(r['dataset_id']),str(r['page'])):0 for r in rows}
+    components=out.get('development_audit',{}).get('components')
+    if components is not None:
+        for component in components:
+            key=(str(component['dataset_id']),str(component['page']))
+            if key not in component_counts:raise ValueError('Component outside scored roster')
+            f_count=component['false_annotation'];t_count=component['true_print']
+            if f_count>=50 or (f_count>=20 and f_count>t_count):
+                component_counts[key]+=1
+    if sum(component_counts.values())!=cat:
+        raise ValueError('Page catastrophe counts do not reconcile')
+    cats=np.array([component_counts[(str(r['dataset_id']),str(r['page']))] for r in rows],dtype=np.int64)
     rng=np.random.default_rng(seed); ratios=[]; utilities=[]; rates=[]; n=len(rows)
+    unbounded_ratio=False
     for _ in range(resamples):
         idx=rng.choice(n,size=n,replace=True)
         bt=int(t[idx].sum());bf=int(f[idx].sum())
-        ratios.append(bf/max(bt,1)); utilities.append(bt-5*bf)
-        rates.append(bf/max(int(selected[idx].sum()),1))
-    upper=float(np.quantile(ratios,.975)); lower=float(np.quantile(utilities,.025)); rate_upper=float(np.quantile(rates,.975))
+        if bt==0:
+            unbounded_ratio=True
+        else:
+            ratios.append(bf/bt)
+        utilities.append(bt-5*bf-500*int(cats[idx].sum()))
+        denominator=int(selected[idx].sum())
+        if denominator:rates.append(bf/denominator)
+    upper=None if unbounded_ratio else float(np.quantile(ratios,.975))
+    lower=float(np.quantile(utilities,.025))
+    rate_upper=float(np.quantile(rates,.975)) if len(rates)==resamples else None
     metrics.update({'bootstrap_false_true_95_upper':upper,'bootstrap_utility_95_lower':lower,
                     'bootstrap_false_preservation_95_upper':rate_upper,'bootstrap_resamples':resamples,'bootstrap_seed':seed})
     gates=out['promotion_gateway']['development']['gates']
-    _set(gates,'D4',{'bootstrap_upper_le_0_20':upper<=.20})
+    _set(gates,'D4',{'bootstrap_upper_le_0_20':None if upper is None else upper<=.20})
     _set(gates,'D6',{'bootstrap_lower_positive':lower>0})
     dev=out['promotion_gateway']['development']
     dev['failed_gates']=[g['id'] for g in gates if g['status']=='FAIL']
@@ -278,7 +317,8 @@ def enrich_confidence_bounds(result, *, seed=42, resamples=10000):
     dev['confidence']={'method':'page_cluster_bootstrap','replicates':resamples,'confidence_level':.95,'seed':seed,
         'false_true_ratio_upper':upper,'utility_lower':lower,'false_preservation_rate_upper':rate_upper}
     gateway=out['promotion_gateway']
-    gateway['limitations']=[x for x in gateway.get('limitations',[]) if x != 'No page-clustered confidence bounds']
+    if upper is not None and rate_upper is not None:
+        gateway['limitations']=[x for x in gateway.get('limitations',[]) if x != 'No page-clustered confidence bounds']
     for stage in ('development','independent'):
         record=out['promotion_gateway'][stage]
         record.pop('sha256',None);record.pop('previous_sha256',None)

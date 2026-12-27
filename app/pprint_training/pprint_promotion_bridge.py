@@ -18,11 +18,9 @@ def attach_gateway(result, challenger):
     # untouched independent evidence. Numerical failures are diagnostic only.
     audit=result.get('whole_page_audit')
     if isinstance(audit,list) and audit:
-        e['outside_mask_drift']=sum(p['outside_mask_drift']+p['baseline_outside_mask_drift'] for p in audit)
-        e['nonprint_drift']=sum(p['nonprint_drift']+p['changed_not_observed'] for p in audit)
+        # The overlay is not a full challenger operator replay; D2 remains pending.
         # Frozen-incumbent replay is NOT challenger replay; D1 stays pending.
       # e['replay_exact'] deliberately not populated.
-        e['finite_inputs']=bool(challenger.p_print.notna().all())
         e['schema_valid']=bool(challenger.decision.isin(['PRINT_CANDIDATE','ANNOTATION','UNCERTAIN']).all())
         # no_leakage requires authenticated fold-to-training-roster comparison.
       # D1 challenger replay requires a separately verified challenger rerun.
@@ -35,7 +33,7 @@ def attach_gateway(result, challenger):
       'limitations':['No authenticated development-OOF cohort designation',
        'No independent locked-cohort evidence',
        'No spatial catastrophic component audit',
-       'No whole-page equivalence audit',
+       'No whole-page replacement-policy equivalence audit',
        'No page-clustered confidence bounds',
        'No visual audit and baseline dominance record']}
     result['promotion_authorised']=False

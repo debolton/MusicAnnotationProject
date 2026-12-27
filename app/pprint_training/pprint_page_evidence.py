@@ -42,3 +42,34 @@ def audit_pages(challenger, progress=None):
                         'baseline_outside_mask_drift':int(np.count_nonzero(baseline[~mask]!=observed[~mask]))})
         if progress:progress('AUDITING_WHOLE_PAGES',n,len(groups),str(page))
     return records
+
+
+def audit_components(challenger, incumbent, truth):
+    """Partition added PRINT by connected component of the authoritative mask."""
+    if adapters._page_loader is None:
+        raise RuntimeError('Frozen assessment adapters must be configured')
+    from frozen.v8_9.v8_9_2_operator import prepare_mask
+    frame=challenger[KEYS+['decision']].merge(incumbent[KEYS+['incumbent_print']],on=KEYS,validate='one_to_one')
+    frame=frame.merge(truth[KEYS+['truth']],on=KEYS,validate='one_to_one')
+    if len(frame)!=len(challenger):
+        raise ValueError('Incomplete component audit roster')
+    records=[]
+    for (ds,page),group in frame.groupby(['dataset_id','page'],sort=True):
+        observed,seed=adapters._page_loader(str(ds),str(page))
+        mask=np.asarray(prepare_mask(seed))
+        if mask.shape!=observed.shape:
+            raise ValueError(f'{ds}/{page}: mask shape mismatch')
+        _,components,_,_=cv2.connectedComponentsWithStats((mask>0).astype(np.uint8),connectivity=8)
+        added=group[group.decision.eq('PRINT_CANDIDATE') & ~group.incumbent_print.astype(bool)]
+        if added.empty:continue
+        y=added.y.to_numpy(dtype=np.int64);x=added.x.to_numpy(dtype=np.int64)
+        if (y<0).any() or (x<0).any() or (y>=mask.shape[0]).any() or (x>=mask.shape[1]).any():
+            raise ValueError(f'{ds}/{page}: invalid component coordinate')
+        ids=components[y,x]
+        if (ids==0).any():raise ValueError(f'{ds}/{page}: selected coordinate outside mask')
+        for component_id in np.unique(ids):
+            labels=added.truth.to_numpy()[ids==component_id]
+            records.append({'dataset_id':str(ds),'page':str(page),'component_id':int(component_id),
+                            'true_print':int((labels==1).sum()),'false_annotation':int((labels==0).sum()),
+                            'truth_uncertain':int((labels==2).sum())})
+    return {'components':records,'components_complete':True}
