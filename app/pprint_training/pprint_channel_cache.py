@@ -28,7 +28,28 @@ def load_page(arrays,upload=False,token=None,s3=None,bucket=None):
  status='local_hit'
  if not (path.exists() and manifest.exists()):
   status='built'
-  if token and not (s3 is not None and bucket):
+  if s3 is not None and bucket and not upload:
+   remote_key='music_annotation_evidence/v89_p_print/page_channels/v3/'+key[:2]+'/'+key+'.npz'
+   try:
+    metadata=json.loads(s3.get_object(Bucket=bucket,Key=remote_key+'.json')['Body'].read())
+    content=s3.get_object(Bucket=bucket,Key=remote_key)['Body'].read()
+   except Exception as exc:
+    raise RuntimeError('Prepared S3 channel archive unavailable: '+remote_key) from exc
+   if (metadata.get('identity')!=key or metadata.get('version')!=VERSION
+       or metadata.get('channels')!=list(CHANNELS) or metadata.get('bytes')!=len(content)
+       or metadata.get('sha256')!=digest(content)):
+    raise RuntimeError('Prepared S3 channel archive metadata or checksum mismatch: '+remote_key)
+   with tempfile.NamedTemporaryFile(dir=folder,suffix='.npz',delete=False) as f:
+    tmp=Path(f.name)
+    try:
+     f.write(content)
+    except BaseException:
+     tmp.unlink(missing_ok=True)
+     raise
+   tmp.replace(path)
+   manifest.write_text(json.dumps(metadata,sort_keys=True))
+   status='remote_hit'
+  elif token and not (s3 is not None and bucket):
    from huggingface_hub import hf_hub_download
    from huggingface_hub.utils import EntryNotFoundError
    try:
@@ -73,13 +94,14 @@ def load_page(arrays,upload=False,token=None,s3=None,bucket=None):
      time.sleep(min(8,2**attempt))
  return loaded,status,path.stat().st_size
 class ChannelProvider:
- def __init__(self,original,stable,eligible,progress=None,cancel=None,upload=False):
+ def __init__(self,original,stable,eligible,progress=None,cancel=None,upload=False,s3=None,bucket=None,on_page=None):
   self.pages={};self.progress=progress
   keys=set()
   for frame in (stable,eligible):keys.update((str(ds),str(pg)) for ds,pg in zip(frame.dataset_id,frame.page))
-  for ds,page in sorted(keys):
+  for i,(ds,page) in enumerate(sorted(keys)):
    if cancel and cancel():raise RuntimeError('V3 staging cancelled')
-   arrays,status,size=load_page(original(ds,page),upload=upload)
+   if on_page:on_page(ds,page,i,len(keys))
+   arrays,status,size=load_page(original(ds,page),upload=upload,s3=s3,bucket=bucket)
    self.pages[(ds,page)]=arrays
    if progress:progress(status,1,size)
  def __call__(self,ds,page):return self.pages[(str(ds),str(page))]

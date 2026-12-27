@@ -65,6 +65,14 @@ implemented. Whole-page overlay results are not a full challenger
 replacement-policy replay, and final-model independent assessment is not yet
 implemented.
 
+When `PPRINT_CACHE_ENABLED=1`, OOF training verifies the original page archives
+under the S3 dataset prefix, then reads prepared channel archives from the S3
+`music_annotation_evidence/v89_p_print/page_channels/v3/` prefix (or a verified
+local copy). It reports the page being staged and fails if a prepared archive
+is missing or corrupt; it does not fall back to a Hugging Face dataset.
+Staging and exact array verification can take time and this optional cache keeps
+all staged pages in memory.
+
 ## Objective
 Determine whether a new p_print challenger improves printed-notation preservation over the frozen incumbent without unacceptable annotation retention or musical-component damage. Keep the trainer and assessment useful for future challengers, not just C.2.
 
