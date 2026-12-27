@@ -47,8 +47,11 @@ def training_profile(batch, epochs):
         return 'adaptive_legacy', False
     raise ValueError('Unapproved training settings; 24 epochs requires batch 256')
 
-def start(s3,bucket,cohort_id,runner,epochs=12,batch=32,max_folds=None,resume_run_id=None,fold_mode='c1_grouped10',defer_cohort_check=False):
+def start(s3,bucket,cohort_id,runner,epochs=12,batch=32,max_folds=None,resume_run_id=None,fold_mode='c1_grouped10',defer_cohort_check=False,job_kind='oof'):
     if not cohort.HEX.fullmatch(cohort_id):raise ValueError('Invalid cohort ID')
+    if job_kind not in ('oof','final'):raise ValueError('Invalid job kind')
+    if job_kind=='final' and (max_folds is not None or resume_run_id is not None):
+        raise ValueError('Final jobs do not support fold testing or resume')
     # Validate cohort before scheduling; Doyen's one group is blocked.
     definition={'source_groups':0} if defer_cohort_check and resume_run_id else cohort.load(s3,bucket,cohort_id)[0]
     if fold_mode not in ('logo','grouped10','c1_grouped10'):raise ValueError('Invalid fold mode')
@@ -56,8 +59,8 @@ def start(s3,bucket,cohort_id,runner,epochs=12,batch=32,max_folds=None,resume_ru
     jid=uuid.uuid4().hex+uuid.uuid4().hex
     profile_name, fixed_batch = training_profile(batch,epochs)
     if max_folds not in (None,1):raise ValueError("Only one-fold development tests are supported")
-    initial={'job_id':jid,'cohort_id':cohort_id,'state':'QUEUED','stage':'queued',
-             'progress_percent':0,'fold':0,'folds_total':(10 if fold_mode in ('grouped10','c1_grouped10') else definition['source_groups']),
+    initial={'job_id':jid,'cohort_id':cohort_id,'job_kind':job_kind,'state':'QUEUED','stage':'queued',
+             'progress_percent':0,'fold':0,'folds_total':(1 if job_kind=='final' else 10 if fold_mode in ('grouped10','c1_grouped10') else definition['source_groups']),
              'epoch':0,'epochs_total':epochs,'cancel_requested':False,
              'run_id':resume_run_id,'resume_run_id':resume_run_id,'fold_mode':fold_mode,'error':None,'training_profile':profile_name,'fixed_batch':fixed_batch,'requested_batch_size':int(batch),'development_test':max_folds==1,'max_folds':max_folds,'started_utc':utc(),'worker_generation':uuid.uuid4().hex}
     # An in-process job is not durable across Space restarts. State persists to S3.
@@ -107,7 +110,7 @@ def start(s3,bucket,cohort_id,runner,epochs=12,batch=32,max_folds=None,resume_ru
                     report(state='COMPLETED',stage='completed_development_test',development_result='COMPLETED_DEVELOPMENT_TEST',progress_percent=100,
                            run_id=result.get('run_id'))
                 else:
-                    report(state='COMPLETED',stage='completed',progress_percent=100,
+                    report(state='COMPLETED',stage='completed',phase='completed',progress_percent=100,
                            run_id=result.get('run_id'))
             except TrainingCancelled:
                 report(state='CANCELLED',stage='cancelled',cancel_requested=True)

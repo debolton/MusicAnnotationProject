@@ -3,6 +3,7 @@ import re
 import json
 import time
 import threading
+from functools import partial
 from fastapi import APIRouter,HTTPException
 from pydantic import BaseModel
 from app.dataset_ingestion import storage as store
@@ -14,6 +15,12 @@ HEX=re.compile('^[a-f0-9]{64}$')
 class Dataset(BaseModel):dataset_id:str
 class Cohort(BaseModel):dataset_ids:list[str]
 class CohortRun(BaseModel):cohort_id:str
+class FinalRunRequest(BaseModel):
+    cohort_id:str
+    auxiliary_cohort_id:str
+    development_run_id:str
+    calibration_groups:list[str]
+    threshold_groups:list[str]
 
 def connection():return store.client(),store.settings.bucket
 def check(value):
@@ -74,6 +81,39 @@ def train_oof(req:CohortRun):
         if info.get('trainable') is False or info.get('training_eligible') is False:raise ValueError('Cohort is not training eligible')
         return jobs.start(s3,bucket,req.cohort_id,service.train_oof,epochs=12,batch=32,fold_mode='c1_grouped10')
     except Exception as exc:raise HTTPException(409,f'Training launch blocked: {type(exc).__name__}: {exc}') from exc
+
+@router.post('/final/preflight')
+def final_preflight(req:FinalRunRequest):
+    from . import pprint_final_training as final
+    for value in (req.cohort_id,req.auxiliary_cohort_id,req.development_run_id):check(value)
+    return invoke(lambda s3,bucket: final.inspect_inputs(
+        s3,bucket,req.cohort_id,req.auxiliary_cohort_id,req.calibration_groups,
+        req.threshold_groups,req.development_run_id)[0])
+
+@router.post('/final/train',status_code=202)
+def final_train(req:FinalRunRequest):
+    from . import pprint_final_training as final
+    for value in (req.cohort_id,req.auxiliary_cohort_id,req.development_run_id):check(value)
+    try:
+        s3,bucket=connection()
+        final.inspect_inputs(s3,bucket,req.cohort_id,req.auxiliary_cohort_id,
+                             req.calibration_groups,req.threshold_groups,req.development_run_id)
+        for cid in (req.cohort_id,req.auxiliary_cohort_id):
+            if preparation.ready(s3,bucket,cid).get('ready') is not True:
+                raise ValueError('Both cohorts require verified CPU preparation')
+        runner=partial(final.train_final,auxiliary_cohort_id=req.auxiliary_cohort_id,
+                       calibration_groups=req.calibration_groups,threshold_groups=req.threshold_groups,
+                       development_run_id=req.development_run_id)
+        return jobs.start(s3,bucket,req.cohort_id,runner,epochs=12,batch=32,job_kind='final')
+    except HTTPException:raise
+    except Exception as exc:raise HTTPException(409,f'Final training launch blocked: {type(exc).__name__}: {exc}') from exc
+
+@router.get('/final/runs/{run_id}')
+def final_run(run_id:str):
+    from . import pprint_final_training as final
+    check(run_id)
+    return invoke(final.inspect_run,run_id)
+
 @router.get('/jobs')
 def list_jobs():return {'jobs':invoke(jobs.list_jobs)}
 @router.get('/jobs/{job_id}')
