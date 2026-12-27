@@ -1,13 +1,11 @@
 """Unified p_print service: inspect, smoke, cohort and OOF training.
 Same existing S3 bucket; frozen V8.9 remains untouched.
 """
-import hashlib, io, json, uuid, os
+import hashlib, io, json, uuid
 from .pprint_gpu_lane import gpu_lane
-from .pprint_channel_cache import ChannelProvider
-from .pprint_run_tensor_cache import RunTensorCache, InsufficientDisk
+from .pprint_streaming_provider import StreamingPageProvider
 from . import pprint_prepare
 from datetime import datetime, timezone
-from functools import lru_cache
 import numpy as np
 import pandas as pd
 import torch
@@ -114,14 +112,6 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
     eligible=eligible.sort_values(['source_group','dataset_id','page','y','x']).reset_index(drop=True)
     if stable.source_group.nunique()<3:raise ValueError('Three independent groups required')
     lookup={r['dataset_id']:r for r in releases}
-    @lru_cache(maxsize=2)
-    def provider(ds,page):
-        name=f'observable_channel_cache/{page}/observable_channels.npz';r=lookup[ds]
-        raw=read(s3,bucket,DATASETS+ds+'/'+name,r['files'][name])
-        with np.load(io.BytesIO(raw),allow_pickle=False) as z:
-            if set(z.files)!=set(CHANNELS):raise ValueError('Channel schema mismatch')
-            arrays={k:z[k] for k in CHANNELS}
-        return padded(arrays)
     from . import pprint_fold_plan
     foldmap, fold_plan = pprint_fold_plan.build(stable, mode=fold_mode)
     calibration_groups = pprint_fold_plan.calibration_groups(stable, foldmap)
@@ -143,41 +133,9 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
     put('run_started.json',{'cohort_id':cohort_id,'status':'RUNNING_DEVELOPMENT','training_authorised':False,'fold_plan_sha256':fold_plan['sha256'],'fold_mode':fold_mode})
     put('fold_plan.json',fold_plan)
 
-    cache_enabled = os.getenv("PPRINT_CACHE_ENABLED", "0") == "1"
-    cache_upload = os.getenv("PPRINT_CACHE_UPLOAD", "0") == "1"
-    
-    cache_counts = {
-        "local_hit": 0,
-        "remote_hit": 0,
-        "built": 0,
-    }
-    
-    def cache_event(status, count):
-        cache_counts[status] += int(count)
-
-    if cache_enabled:
-        report(stage='building_cache',phase='building_cache',cache_stats=dict(cache_counts))
-        cached_provider=ChannelProvider(provider,stable,eligible,
-            progress=lambda status,n,size: (cache_event(status,n), report(stage='staging_page_channels',phase='staging_page_channels',cache_stats=dict(cache_counts),cache_bytes=size)),
-            on_page=lambda ds,page,done,total: report(stage='staging_page_channels',phase='staging_page_channels',
-                staging_dataset_id=ds,staging_page=page,staging_pages_completed=done,staging_pages_total=total,
-                staging_source='S3 prepared page-channel cache'),
-            cancel=should_cancel,upload=False,s3=s3,bucket=bucket)
-        report(stage='cache_ready',phase='cache_ready',cache_stats=dict(cache_counts))
-    else:
-        cached_provider=provider
-
-    tensor_cache=None
-    training_provider=cached_provider
-    if os.getenv('PPRINT_TENSOR_CACHE','1')=='1':
-        try:
-            report(stage='building_training_tensors',phase='building_training_tensors',tensor_completed=0)
-            tensor_cache=RunTensorCache(cached_provider,stable,eligible,patches,cancel=should_cancel,
-                progress=lambda done,total,required: report(stage='building_training_tensors',phase='building_training_tensors',tensor_completed=done,tensor_total=total,tensor_bytes_required=required))
-            training_provider=tensor_cache
-            report(stage='training_tensors_ready',phase='training_tensors_ready',tensor_total=tensor_cache.total_patches,tensor_build_seconds=tensor_cache.build_seconds,tensor_bytes_required=tensor_cache.required_bytes)
-        except InsufficientDisk as e:
-            report(stage='tensor_cache_disk_fallback',phase='tensor_cache_disk_fallback',tensor_cache_warning=str(e))
+    training_provider=StreamingPageProvider(
+        s3,bucket,DATASETS,lookup,CHANNELS,padded,patches,job_id=job_id,
+        should_cancel=should_cancel,progress=report)
     try:
         for fold in sorted(stable.fold.unique()):
             check_cancel()
@@ -190,7 +148,7 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
             if set(calibration.label.unique())!={0,1}:raise ValueError('Calibration group lacks class')
             def on_epoch(epoch,loss):
                 check_cancel()
-                report(cache_stats=dict(cache_counts),stage='epoch_complete',phase='epoch_complete',fold=int(fold),epoch=int(epoch),epoch_completed=int(epoch),latest_loss=float(loss),progress_percent=int(75*((fold-1)+epoch/epochs)/total_folds))
+                report(stage='epoch_complete',phase='epoch_complete',fold=int(fold),epoch=int(epoch),epoch_completed=int(epoch),latest_loss=float(loss),progress_percent=int(75*((fold-1)+epoch/epochs)/total_folds))
             def on_batch(epoch,done,total,phase):
                 check_cancel()
                 report(stage=phase,phase=phase,fold=int(fold),epoch=int(epoch),
@@ -198,7 +156,7 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
                        progress_percent=int(75*((fold-1)+(epoch-1+done/max(total,1))/epochs)/total_folds))
             model,history=train_fold(tr,training_provider,'cuda',epochs,batch,on_epoch=on_epoch,on_batch=on_batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)
             check_cancel()
-            report(cache_stats=dict(cache_counts),stage='scoring_heldout',phase='scoring_heldout',fold=int(fold),epoch=epochs,batch_completed=0,batches_total=0)
+            report(stage='scoring_heldout',phase='scoring_heldout',fold=int(fold),epoch=epochs,batch_completed=0,batches_total=0)
             raw_calibration=predict(model,calibration,training_provider,'cuda',batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)
             check_cancel()
             raw_eligible[allheld.index]=predict(model,allheld,training_provider,'cuda',batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)
@@ -257,4 +215,4 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
         return summary
 
     finally:
-        if tensor_cache is not None:tensor_cache.close()
+        training_provider.close()
