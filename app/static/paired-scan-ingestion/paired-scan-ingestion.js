@@ -23,6 +23,7 @@
   let qaBusy = false;
   let finishing = false;
   let batchLoadVersion = 0;
+  let batchPollTimer = null;
 
   // ============================================================
   // General helpers
@@ -124,9 +125,11 @@
     }
   }
 
-  function clearBatch(summary, preservePage = false) {
+  function clearBatch(summary) {
+    clearTimeout(batchPollTimer);
+    batchPollTimer = null;
     state.batch = null;
-    if (!preservePage) state.page = null;
+    state.page = null;
     $('psi-rows').replaceChildren();
     $('psi-summary').textContent = summary;
     $('psi-resume').hidden = true;
@@ -179,10 +182,14 @@
   // ============================================================
 
   async function loadBatch() {
+    clearTimeout(batchPollTimer);
+    batchPollTimer = null;
     const selected = $('psi-batches').value;
     const version = ++batchLoadVersion;
     const preservePage = Boolean(selected && state.batch?.batch_id === selected);
-    clearBatch(selected ? 'Loading batch...' : 'No batch selected.', preservePage);
+    if (!preservePage) {
+      clearBatch(selected ? 'Loading batch...' : 'No batch selected.');
+    }
 
     if (!selected) return;
 
@@ -204,8 +211,9 @@
     if (resumeButton) {
       resumeButton.hidden = !(
         batch.state === 'DRAFT' &&
+        !['QUEUED', 'RUNNING'].includes(batch.processing_state) &&
         batch.pages.some(
-          page => page.status === 'UPLOADED'
+          page => ['UPLOADED', 'TILED_PENDING'].includes(page.status)
         )
       );
     }
@@ -217,7 +225,9 @@
     $('psi-summary').textContent =
       `${batch.name} · ${batch.source_group} · ` +
       `${batch.pages.length} page(s) · ` +
-      `${batch.state} · ${reviewedCount}/${batch.pages.length} reviewed`;
+      `${batch.state} · ${reviewedCount}/${batch.pages.length} reviewed · ` +
+      `Processing: ${(batch.processing_state || 'DRAFT').replaceAll('_', ' ').toLowerCase()}` +
+      (batch.statistics ? ` (${batch.statistics.completed}/${batch.statistics.total} processed)` : '');
 
     const rows = $('psi-rows');
     rows.replaceChildren();
@@ -351,6 +361,12 @@
 
     // Batch publication eligibility
     updateFinish();
+
+    if (['QUEUED', 'RUNNING'].includes(batch.processing_state)) {
+      batchPollTimer = setTimeout(() => {
+        loadBatch().catch(error => message(`Could not refresh processing status: ${error.message}. Use Refresh to try again.`, true));
+      }, 3000);
+    }
   }
 
   // ============================================================
@@ -1241,29 +1257,18 @@
           throw new Error('Select a batch');
         }
 
-        const result = await api(
-          `/batches/${state.batch.batch_id}/resume`,
+        const batchId = state.batch.batch_id;
+        await api(
+          `/batches/${batchId}/resume`,
           {method: 'POST'}
         );
 
-        const counts = {};
-
-        for (const record of result.results || []) {
-          counts[record.action] =
-            (counts[record.action] || 0) + 1;
+        if ($('psi-batches').value === batchId) {
+          await loadBatch();
+          if ($('psi-batches').value === batchId) {
+            message('Processing requested.');
+          }
         }
-
-        await loadBatch();
-
-        message(
-          'Resume: ' +
-          Object.entries(counts)
-            .map(([key, value]) =>
-              `${value} ${key.replaceAll('_', ' ')}`
-            )
-            .join(', '),
-          Boolean(counts.blocked || counts.failed)
-        );
       }
     )
   );

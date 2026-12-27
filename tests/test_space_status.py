@@ -9,6 +9,33 @@ import pytest
 from app import main
 
 
+def test_lifespan_starts_and_stops_ingestion_worker(monkeypatch):
+    calls = []
+
+    class Worker:
+        is_running = True
+
+        def __init__(self, name):
+            self.name = name
+
+        def start(self):
+            calls.append((self.name, 'start'))
+
+        def stop(self, **kwargs):
+            calls.append((self.name, 'stop'))
+
+    for name in ('heavy_worker', 'service_executor', 'ingestion_worker'):
+        monkeypatch.setattr(main, name, Worker(name))
+
+    async def run():
+        async with main.lifespan(main.app):
+            assert ('ingestion_worker', 'start') in calls
+            assert ('ingestion_worker', 'stop') not in calls
+
+    asyncio.run(run())
+    assert ('ingestion_worker', 'stop') in calls
+
+
 @pytest.mark.parametrize("device", ["cpu", "cuda"])
 def test_space_status_reports_application_device(monkeypatch, device):
     monkeypatch.setattr(main, "get_device", lambda: device)

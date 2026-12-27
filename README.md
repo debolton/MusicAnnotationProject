@@ -19,7 +19,10 @@ stems are suggested; PDF page suggestions also require matching PDF names and
 page numbers. Every page must be paired before import. Uploads are limited to
 35 MB per file and 100 pages per set. Processing runs in the background; the
 review page retains registration rescue and mask approval. Its batch summary
-shows publication readiness and provides the Finish & Publish action.
+shows processing status and refreshes while work is queued or running; use
+Resume Processing to queue unfinished draft pages. The ingestion worker starts
+with the application and requires the configured Hugging Face S3 storage.
+The review page also shows publication readiness and provides Finish & Publish.
 Registration first tries full-page matching, then a tiled matching proposal.
 Tiled proposals require explicit visual acceptance; if unsuccessful or rejected,
 manual registration rescue remains available. Existing failed draft pages can

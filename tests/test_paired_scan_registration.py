@@ -1,5 +1,6 @@
 import copy
 import json
+import threading
 
 import cv2
 import numpy as np
@@ -171,3 +172,34 @@ def test_storage_failure_does_not_trigger_tiled_rescue(batch, monkeypatch):
     monkeypatch.setattr(paired, 'tiled_alignment', lambda *args: pytest.fail('Must not retry storage failures'))
     instance.page(batch_id, page, 'lease')
     assert state['pages'][page]['status'] == 'FAILED_OTHER'
+
+
+def test_queued_batch_is_processed_by_background_worker(batch, monkeypatch):
+    batch_id, page, state, _, instance = batch
+    state['processing_state'] = 'PAUSED'
+    finished = threading.Event()
+    save = paired.save_manifest
+
+    def save_and_signal(*args):
+        save(*args)
+        if state['processing_state'] == 'COMPLETED':
+            finished.set()
+
+    def process_page(batch_id, page, token):
+        worker.mutate(batch_id, lambda m: m['pages'][page].update(status='NEEDS_REVIEW'))
+
+    monkeypatch.setattr(paired, 'save_manifest', save_and_signal)
+    monkeypatch.setattr(worker.store, 'list_keys', lambda prefix: [
+        f'{paired.PREFIX}/batches/{batch_id}/manifest.json'
+    ])
+    monkeypatch.setattr(instance, 'claim', lambda batch: 'lease')
+    monkeypatch.setattr(instance, 'page', process_page)
+    instance.poll = 0.01
+    assert paired.resume_batch(batch_id)['processing_state'] == 'QUEUED'
+    instance.start()
+    try:
+        assert finished.wait(2), 'Worker did not complete queued batch'
+    finally:
+        instance.stop()
+    assert state['pages'][page]['status'] == 'NEEDS_REVIEW'
+    assert state['processing_state'] == 'COMPLETED'

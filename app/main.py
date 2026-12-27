@@ -31,6 +31,7 @@ from app.yolo_library.router import router as yolo_library_router
 from app.model_evaluation.router import router as model_evaluation_router
 from app.dataset_ingestion.router import router as dataset_ingestion_router
 from app.dataset_ingestion.paired_scan_ingestion import router as paired_scan_router
+from app.dataset_ingestion.paired_scan_worker import IngestionWorker
 
 from . import yolo
 from .a1_operator import A1Operator
@@ -257,6 +258,8 @@ service_executor = ServiceExecutor(
     max_pending_tasks=8,
 )
 
+ingestion_worker = IngestionWorker()
+
 
 # ---------------------------------------------------------------------------
 # Application lifecycle
@@ -270,13 +273,9 @@ async def lifespan(
     Start application execution lanes after FastAPI has entered its
     lifecycle, and shut them down cleanly when the application exits.
 
-    The service executor is stopped first so that no new lightweight
-    rendering/encoding tasks can start while the application is shutting
-    down.
-
-    The heavy worker is then asked to stop. Its shutdown remains
-    cooperative: an in-progress model call is allowed to return rather
-    than being forcibly terminated.
+    Stop the ingestion worker, service executor and heavy worker during
+    shutdown. Worker shutdown remains cooperative: in-progress processing is
+    not forcibly terminated.
     """
 
     log.info(
@@ -286,6 +285,7 @@ async def lifespan(
     try:
         heavy_worker.start()
         service_executor.start()
+        ingestion_worker.start()
 
         #
         # Make the service lane available to routers or other application
@@ -317,6 +317,13 @@ async def lifespan(
         log.info(
             "Application shutdown requested."
         )
+
+        try:
+            ingestion_worker.stop()
+        except Exception:
+            log.exception(
+                "Ingestion worker failed during shutdown."
+            )
 
         #
         # Stop accepting lightweight service work first.
