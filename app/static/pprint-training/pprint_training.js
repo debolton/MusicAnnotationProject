@@ -3,7 +3,32 @@ async function api(path,options={}){const r=await fetch('/api/pprint-training/'+
 function chosen(){return [...document.querySelectorAll('#dataset-list input:checked')].map(x=>x.value)}
 function update(){const count=document.querySelectorAll('#dataset-list input[type=checkbox]').length;$('select-all').disabled=busy||!count;$('clear-selection').disabled=busy||!count;const n=chosen().length;$('inspect').disabled=busy||n!==1;$('smoke').disabled=busy||n!==1;$('create-cohort').disabled=busy||n<2;$('train').disabled=busy;$('final-preflight').disabled=busy;$('final-train').disabled=busy}
 async function execute(button,status,report,fn){busy=true;update();$(status).textContent='Working...';if(report)$(report).textContent='';try{const d=await fn();$(status).textContent='Completed. Development-only.';if(report)$(report).textContent=JSON.stringify(d,null,2);return d}catch(e){$(status).textContent='Blocked: '+e.message;return null}finally{busy=false;update()}}
-async function refresh(){await execute('refresh','dataset-status',null,async()=>{const d=await api('datasets');$('dataset-list').replaceChildren();for(const id of d.datasets){const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.value=id;check.addEventListener('change',update);label.append(check,document.createTextNode(id));$('dataset-list').append(label)}$('dataset-status').textContent=d.datasets.length+' eligible dataset(s) found; '+(d.excluded||0)+' excluded.';return d})}
+async function refresh(){
+  await execute('refresh','dataset-status',null,async()=>{
+    const d=await api('datasets');
+    $('dataset-list').replaceChildren();
+    const details=new Map((d.dataset_details||[]).map(item=>[item.dataset_id,item]));
+    const labels=d.datasets.map(id=>{
+      const pages=details.get(id)?.pages||[];
+      const name=pages.length
+        ? pages.slice(0,3).join(', ')+(pages.length>3?` +${pages.length-3} more`:'')
+        : `Dataset ${id.slice(0,8)}`;
+      return [id,name];
+    });
+    const counts=new Map();
+    for(const [,name] of labels)counts.set(name,(counts.get(name)||0)+1);
+    for(const [id,name] of labels){
+      const label=document.createElement('label'),check=document.createElement('input');
+      check.type='checkbox';check.value=id;check.addEventListener('change',update);
+      label.append(check,document.createTextNode(
+        counts.get(name)>1?`${name} · ${id.slice(-8)}`:name
+      ));
+      $('dataset-list').append(label);
+    }
+    $('dataset-status').textContent=d.datasets.length+' eligible dataset(s) found; '+(d.excluded||0)+' excluded.';
+    return d;
+  });
+}
   $('select-all').addEventListener('click',()=>{document.querySelectorAll('#dataset-list input[type=checkbox]').forEach(x=>{x.checked=true});update()});
   $('clear-selection').addEventListener('click',()=>{document.querySelectorAll('#dataset-list input[type=checkbox]').forEach(x=>{x.checked=false});update()});
 $('refresh').addEventListener('click',refresh);

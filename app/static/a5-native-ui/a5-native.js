@@ -78,6 +78,27 @@
     }
   }
 
+  function stageOptions(items, idKey, fallback, suffixFor = () => '') {
+    const labels = items.map(item => {
+      const pages = Array.isArray(item.pages)
+        ? item.pages.filter(page => typeof page === 'string' && page)
+        : [];
+      const pageLabel = pages.length
+        ? pages.slice(0, 3).join(', ') + (pages.length > 3 ? ` +${pages.length - 3} more` : '')
+        : `${fallback} ${item[idKey].slice(0, 8)}`;
+      return pageLabel + suffixFor(item);
+    });
+    const counts = new Map();
+    for (const label of labels) counts.set(label, (counts.get(label) || 0) + 1);
+
+    return items.map((item, index) => [
+      counts.get(labels[index]) > 1
+        ? `${labels[index]} · ${item[idKey].slice(-8)}`
+        : labels[index],
+      item[idKey]
+    ]);
+  }
+
       let stage = 'n87';
     let stageN87 = '';
     let stageN88 = '';
@@ -88,10 +109,22 @@
       try {
         const data=await api('stage-queues');
         queues=data;
-        populateSelect($('release'),data.n87||[],'Select a release for N87',r=>[r.lock_id.slice(0,20)+'...',r.lock_id]);
-        populateSelect($('stage-n88'),data.n88||[],'Select an N87 release for N88',r=>[r.release_id.slice(0,20)+'...',r.release_id]);
-        populateSelect($('stage-pprint'),data.pprint||[],'Select an N88 dataset for p_print',r=>[
-          r.dataset_id.slice(0,20)+'...'+(r.status==='reconciliation_required'?' (reconciliation required)':''),r.dataset_id]);
+        const n87 = data.n87 || [];
+        const n88 = data.n88 || [];
+        const pprint = data.pprint || [];
+        const n87Options = stageOptions(n87, 'lock_id', 'Release');
+        const n88Options = stageOptions(n88, 'release_id', 'N87 release');
+        const pprintOptions = stageOptions(
+          pprint,
+          'dataset_id',
+          'N88 dataset',
+          item => item.status === 'reconciliation_required'
+            ? ' (reconciliation required)'
+            : ''
+        );
+        populateSelect($('release'),n87,'Select a release for N87',r=>n87Options[n87.indexOf(r)]);
+        populateSelect($('stage-n88'),n88,'Select an N87 release for N88',r=>n88Options[n88.indexOf(r)]);
+        populateSelect($('stage-pprint'),pprint,'Select an N88 dataset for p_print',r=>pprintOptions[pprint.indexOf(r)]);
         lock=''; stageN87='';stageN88='';stagePages=[];
         $('pages').replaceChildren();
         message('release-status',`${data.n87.length} ready for N87; ${data.n88.length} ready for N88; ${data.pprint.length} awaiting p_print review. ${data.historical_unverified} historical p_print dataset(s) have unverified source identity.`);

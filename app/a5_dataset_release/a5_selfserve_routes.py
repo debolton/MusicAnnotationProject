@@ -417,7 +417,8 @@ def stage_queues():
     s3,bucket=native.connection()
     idx=_inventory(s3,bucket)
     locks_with_n87={row['lock_id'] for row in idx['n87'].values()}
-    ready_n87=[{'lock_id':lock} for lock in idx['paired'] if lock not in locks_with_n87]
+    ready_n87=[{'lock_id':lock,'pages':native.list_pages(s3,bucket,lock)}
+               for lock in idx['paired'] if lock not in locks_with_n87]
     ready_n88=[{'release_id':rid,'lock_id':row['lock_id'],'pages':row['pages']}
                for rid,row in idx['n87'].items()
                if not any(n['n87_id']==rid for n in idx['n88'].values())]

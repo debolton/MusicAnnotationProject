@@ -48,20 +48,29 @@ def committed(s3,bucket,id):
         if f'observable_channel_cache/{page}/observable_channels.npz' not in files:raise ValueError('Missing page archive')
     return {'dataset_id':id,'commit_sha256':sha(raw),'lock_sha256':files['observable_lock.json'],'manifest':manifest,'files':files,'stable':stable,'eligible':eligible}
 def discoverable(s3,bucket,id):
-    if not HEX.fullmatch(id):return False
+    return discoverable_details(s3,bucket,id) is not None
+
+def discoverable_details(s3,bucket,id):
+    if not HEX.fullmatch(id):return None
     base=DATASETS+id+'/'
     raw=get(s3,bucket,base+'COMMIT.json')
     commit=json.loads(raw)
-    if commit.get('schema')!='a5-build-only-v1':return False
+    if commit.get('schema')!='a5-build-only-v1':return None
     files=commit.get('files',{})
     required=('dataset_manifest.json','observable_lock.json','stable_training_sample.parquet','eligible_pixel_manifest.parquet')
-    if not all(name in files for name in required):return False
+    if not all(name in files for name in required):return None
     manifest=json.loads(get(s3,bucket,base+'dataset_manifest.json',files['dataset_manifest.json']))
-    if manifest.get('status')!='BUILD_COMPLETE_TRAINING_BLOCKED':return False
-    if manifest.get('eligible',0)<=0 or manifest.get('development_only') is not True:return False
+    if manifest.get('status')!='BUILD_COMPLETE_TRAINING_BLOCKED':return None
+    if manifest.get('eligible',0)<=0 or manifest.get('development_only') is not True:return None
     lock=json.loads(get(s3,bucket,base+'observable_lock.json',files['observable_lock.json']))
     from .pprint_trainer import CHANNELS
-    return lock.get('patch')==33 and tuple(lock.get('channels',[]))==CHANNELS
+    if lock.get('patch')!=33 or tuple(lock.get('channels',[]))!=CHANNELS:return None
+    pages=lock.get('pages')
+    page_names=[]
+    if isinstance(pages,list):
+        page_names=[page['page'] for page in pages
+                    if isinstance(page,dict) and isinstance(page.get('page'),str)]
+    return {'pages':page_names}
 
 def assemble(s3,bucket,ids):
     if not isinstance(ids,list) or not 1<=len(ids)<=100 or len(ids)!=len(set(ids)):raise ValueError('Distinct releases required')

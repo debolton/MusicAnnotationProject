@@ -45,15 +45,18 @@ def datasets():
         token=r.get('NextContinuationToken')
         if not token:raise HTTPException(502,'Incomplete S3 listing')
     from . import pprint_cohorts as cohorts
-    eligible=[];excluded=0
+    eligible=[];details=[];excluded=0
     for dataset_id in sorted(set(ids)):
         try:
-            if cohorts.discoverable(s3,bucket,dataset_id):eligible.append(dataset_id)
+            description=cohorts.discoverable_details(s3,bucket,dataset_id)
+            if description is not None:
+                eligible.append(dataset_id)
+                details.append({'dataset_id':dataset_id,**description})
             else:excluded+=1
         except Exception as exc:
             # A corrupt or unreadable committed dataset must not silently enter training.
             raise HTTPException(502,f'Dataset discovery verification failed for {dataset_id}: {exc}') from exc
-    return {'datasets':eligible,'excluded':excluded}
+    return {'datasets':eligible,'dataset_details':details,'excluded':excluded}
 @router.get('/inspect')
 def inspect(dataset_id:str):check(dataset_id);return invoke(service.inspect,dataset_id)
 @router.post('/smoke-test')
