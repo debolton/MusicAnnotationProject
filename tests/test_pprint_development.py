@@ -123,7 +123,9 @@ def test_training_reserves_group_and_publishes_policy(monkeypatch):
     trainer.patches = trainer.smoke = trainer.padded = lambda *args: None
     trainer.save_model = lambda model: b'model'
 
+    used_providers = []
     def train_fold(training, provider, device, epochs, batch, **kwargs):
+        used_providers.append(provider)
         return set(training.source_group), []
 
     def predict(model_groups, rows, provider, device, batch, **kwargs):
@@ -139,8 +141,8 @@ def test_training_reserves_group_and_publishes_policy(monkeypatch):
     monkeypatch.delitem(sys.modules, 'app.pprint_training.pprint_training_service', raising=False)
     monkeypatch.delitem(sys.modules, 'app.pprint_training.pprint_prepare', raising=False)
     service = importlib.import_module('app.pprint_training.pprint_training_service')
-    monkeypatch.setenv('PPRINT_TENSOR_CACHE', '0')
-    monkeypatch.setenv('PPRINT_CACHE_ENABLED', '0')
+    monkeypatch.setenv('PPRINT_TENSOR_CACHE', '1')
+    monkeypatch.setenv('PPRINT_CACHE_ENABLED', '1')
     monkeypatch.setattr(service.pprint_prepare, 'ready', lambda *args: {'ready': True})
 
     eligible = pd.DataFrame([
@@ -164,6 +166,9 @@ def test_training_reserves_group_and_publishes_policy(monkeypatch):
 
     storage = Storage()
     summary = service.train_oof(storage, 'bucket', 'c' * 64, epochs=1, batch=16)
+    assert len(used_providers) == 10
+    assert all(isinstance(p, service.StreamingPageProvider) for p in used_providers)
+    assert not used_providers[0].folder.exists()
     prefix = service.RUNS + summary['run_id'] + '/'
     policy = json.loads(storage.objects[prefix + 'threshold/pooled_oof_selection.json'])
     predictions = pd.read_parquet(io.BytesIO(storage.objects[prefix + 'tables/oof_predictions.parquet']))
@@ -184,5 +189,13 @@ def test_training_reserves_group_and_publishes_policy(monkeypatch):
     storage.objects[prefix + 'tables/oof_predictions.parquet'] = b'corrupt'
     with pytest.raises(ValueError, match='SHA mismatch'):
         from_s3(storage, 'bucket', summary['run_id'])
+    failed_providers = []
+    def fail_training(training, provider, device, epochs, batch, **kwargs):
+        failed_providers.append(provider)
+        raise RuntimeError('training failed')
+    monkeypatch.setattr(service, 'train_fold', fail_training)
+    with pytest.raises(RuntimeError, match='training failed'):
+        service.train_oof(storage, 'bucket', 'c' * 64, epochs=1, batch=16)
+    assert not failed_providers[0].folder.exists()
     monkeypatch.delitem(sys.modules, 'app.pprint_training.pprint_training_service', raising=False)
     monkeypatch.delitem(sys.modules, 'app.pprint_training.pprint_prepare', raising=False)

@@ -32,17 +32,23 @@ class StreamingPageProvider:
             path.unlink()
         self._check()
         started=time.monotonic()
+        if self.progress:self.progress(staging_dataset_id=str(ds),staging_page=str(page),
+                                       staging_source='S3 committed dataset archive')
         # Stream to disk: do not retain the compressed archive in process RAM.
         tmp=path.with_suffix('.partial')
         h=hashlib.sha256()
         try:
             obj=self.s3.get_object(Bucket=self.bucket,Key=key)
-            with tmp.open('wb') as f:
-                while True:
-                    self._check()
-                    block=obj['Body'].read(1024*1024)
-                    if not block:break
-                    h.update(block);f.write(block)
+            body=obj['Body']
+            try:
+                with tmp.open('wb') as f:
+                    while True:
+                        self._check()
+                        block=body.read(1024*1024)
+                        if not block:break
+                        h.update(block);f.write(block)
+            finally:
+                body.close()
             if h.hexdigest()!=expected:raise RuntimeError('Committed archive SHA-256 mismatch: '+key)
             tmp.replace(path);self._verified_paths.add((str(path),expected));self.downloads+=1
             if self.progress:self.progress(archive_downloads=self.downloads,last_archive_seconds=round(time.monotonic()-started,2))

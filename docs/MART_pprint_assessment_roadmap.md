@@ -65,13 +65,14 @@ implemented. Whole-page overlay results are not a full challenger
 replacement-policy replay, and final-model independent assessment is not yet
 implemented.
 
-When `PPRINT_CACHE_ENABLED=1`, OOF training verifies the original page archives
-under the S3 dataset prefix, then reads prepared channel archives from the S3
-`music_annotation_evidence/v89_p_print/page_channels/v3/` prefix (or a verified
-local copy). It reports the page being staged and fails if a prepared archive
-is missing or corrupt; it does not fall back to a Hugging Face dataset.
-Staging and exact array verification can take time and this optional cache keeps
-all staged pages in memory.
+OOF training streams committed page archives from the S3 dataset prefix to
+run-local disk, verifies their hashes, and loads pages on demand. The resident
+page cache defaults to at most two pages and 1024 MiB
+(`PPRINT_MAX_RESIDENT_PAGES`, `PPRINT_PAGE_MEMORY_LIMIT_MB`); temporary arrays
+and other training data require additional memory. The old all-pages channel
+cache and run-wide tensor cache are not used by OOF training, even if their
+environment flags are set. This can reduce throughput but avoids holding all
+pages or a run-wide coordinate index in memory.
 
 ## Objective
 Determine whether a new p_print challenger improves printed-notation preservation over the frozen incumbent without unacceptable annotation retention or musical-component damage. Keep the trainer and assessment useful for future challengers, not just C.2.
