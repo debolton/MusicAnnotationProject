@@ -32,8 +32,8 @@ def _array_hash(arr):
 
 def discover_operational(s3, bucket, paired_files):
     """Fail-closed search of committed successful corrections; never rerun YOLO."""
-    observed=paired_files.get('observed')
-    seed=paired_files.get('seed')
+    observed=paired_files.get('returned_aligned.png')
+    seed=paired_files.get('authoritative_mask.png')
     if observed is None or seed is None:
         raise ValueError('MISSING_PAIRED_EVIDENCE: observed/seed roles unavailable')
     observed_array=_array_hash(_image_array(observed))
@@ -52,17 +52,21 @@ def discover_operational(s3, bucket, paired_files):
             records={}
             for rec in inventory:
                 if not isinstance(rec,dict): continue
-                name=rec.get('name') or rec.get('filename') or str(rec.get('key','')).rsplit('/',1)[-1]
+                name=rec.get('name') or rec.get('filename') or str((rec.get('remote_key') or rec.get('key') or '')).rsplit('/',1)[-1]
                 if name: records[name]=rec
             required=('operational_correction_audit.json','operational_corrected.png','p_annotation.npy')
-            if not all(name in records for name in required): continue
+            if 'operational_correction_audit.json' not in records: continue
             def load(name):
                 rec=records[name]
-                r={'key':rec.get('key') or base+name,'sha256':rec.get('sha256')}
+                r={'key':rec.get('remote_key') or rec.get('key') or base+name,'sha256':rec.get('sha256')}
                 return verified_read(s3,bucket,r),r
             audit_bytes,_=load('operational_correction_audit.json')
             audit=json.loads(audit_bytes)
             if audit.get('observed_array_sha256')!=observed_array or audit.get('authoritative_seed_file_sha256')!=seed_file: continue
+            if 'p_annotation.npy' not in records:
+                raise ValueError('MISSING_CONFIDENCE_EVIDENCE: matching historical correction lacks p_annotation.npy')
+            if 'operational_corrected.png' not in records:
+                raise ValueError('MISSING_OPERATIONAL_B0: matching correction lacks operational_corrected.png')
             conf,conf_ref=load('p_annotation.npy')
             arr=np.load(io.BytesIO(conf),allow_pickle=False)
             if arr.dtype!=np.float32 or _array_hash(arr)!=audit.get('confidence_array_sha256'):
