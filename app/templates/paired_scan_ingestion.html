@@ -5,7 +5,7 @@
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1" name="viewport"/>
 <title>
-        Paired Scan Ingestion | Music Annotation Control Centre
+        Paired Scan {{ 'Review' if review else 'Ingestion' }} | Music Annotation Control Centre
     </title>
 <link href="/static/icons/favicon.ico" rel="icon" type="image/x-icon"/>
 <!-- Global application styling -->
@@ -31,7 +31,7 @@
 #mart-modal-head{display:flex;justify-content:space-between;align-items:center;padding:12px 20px;background:#e8edf4;border-bottom:1px solid #bbc7d4}
 #mart-open-rescue{margin:12px 0}
 </style></head>
-<body data-release-name="Paired Scan Ingestion" data-suite-page="paired-ingestion">
+<body data-release-name="Paired Scan {{ 'Review' if review else 'Ingestion' }}" data-suite-page="{{ 'paired-review' if review else 'paired-ingestion' }}">
 <!-- ======================================================
          Shared application header
          ====================================================== -->
@@ -53,20 +53,21 @@
 <section aria-labelledby="psi-page-title" class="psi-header">
 <div>
 <p class="psi-kicker">
-                    STAGE 01 · ALTERNATIVE EVIDENCE INGESTION
+                    {{ 'STAGE 02 · PAIRED EVIDENCE REVIEW' if review else 'STAGE 01 · ALTERNATIVE EVIDENCE INGESTION' }}
                 </p>
 <h1 id="psi-page-title">
-                    Paired Scan Ingestion
+                    Paired Scan {{ 'Review' if review else 'Ingestion' }}
                 </h1>
 <p>
-                    Import clean and returned music scans
-                    to collect paired scans and reviewed masks for A5_N88 dataset preparation.
+                    {% if review %}Review registration and masks, then finish the batch.
+                    {% else %}Import and match clean and returned scans for A5_N88 dataset preparation.{% endif %}
                 </p>
 </div>
 <span class="psi-tag">
                 REVIEW REQUIRED
             </span>
 </section>
+{% if not review %}
 <!-- ==================================================
              New scan batch
              ================================================== -->
@@ -79,9 +80,8 @@
                     collection.
                 </p>
 <p>
-                    Matching pages must have identical filename
-                    stems. The application does not guess page
-                    identities from upload order.
+                    Preview and match every page before processing. Matching filenames are suggested automatically.
+                    Images and PDFs (up to 100 pages per set) are supported.
                 </p>
 </div>
 <form enctype="multipart/form-data" id="psi-upload">
@@ -112,7 +112,7 @@
                         <small>
                             Scanned before distribution
                         </small>
-<input accept="image/png,image/jpeg,image/tiff,image/bmp,.png,.jpg,.jpeg,.tif,.tiff,.bmp" id="psi-clean" multiple="" name="clean" required="" type="file"/>
+<input accept="image/png,image/jpeg,image/tiff,image/bmp,application/pdf,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.pdf" id="psi-clean" multiple="" name="clean" required="" type="file"/>
 <span id="psi-clean-count">
                             Choose clean files
                         </span>
@@ -124,19 +124,29 @@
                         <small>
                             Scanned after collection
                         </small>
-<input accept="image/png,image/jpeg,image/tiff,image/bmp,.png,.jpg,.jpeg,.tif,.tiff,.bmp" id="psi-returned" multiple="" name="returned" required="" type="file"/>
+<input accept="image/png,image/jpeg,image/tiff,image/bmp,application/pdf,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.pdf" id="psi-returned" multiple="" name="returned" required="" type="file"/>
 <span id="psi-returned-count">
                             Choose returned files
                         </span>
 </label>
 </div>
- Import &amp; Process 
+<div class="psi-actions"><button type="button" id="psi-preview">Preview pages and match</button></div>
+<div id="psi-matching" hidden>
+  <h3>Match pages</h3>
+  <p>Drag a returned thumbnail onto a clean page, or choose it from the list. Each returned page can be used once.</p>
+  <p id="psi-match-status" role="status" aria-live="polite"></p>
+  <div id="psi-match-rows" class="psi-match-rows"></div>
+  <h3>Returned pages</h3>
+  <div id="psi-returned-pages" class="psi-returned-pages"></div>
+</div>
 <div class="psi-actions">
-<button class="psi-primary" type="submit">Import &amp; Process</button>
+<button class="psi-primary" type="submit" id="psi-submit" disabled>Import &amp; Process</button>
 <span aria-live="polite" id="psi-upload-status" role="status"></span>
 </div>
 </form>
+<p><a href="/paired-scan-review">Review an existing batch</a></p>
 </section>
+{% else %}
 <!-- ==================================================
              Batch workspace
              ================================================== -->
@@ -144,9 +154,10 @@
 <div class="psi-heading">
 <h2 id="psi-workspace-title">2. Review Pages</h2>
 <p>
-                    Select a batch
-                    and inspect the registration results.
+                    Option 1 is full-page registration. If it fails, option 2 tries tiled matching.
+                    Review the tiled proposal before accepting it; option 3 is manual registration rescue.
                 </p>
+<p><a href="/paired-scan-ingestion">Import another batch</a></p>
 </div>
 <div class="psi-toolbar">
 <label>
@@ -167,10 +178,25 @@
 <div aria-live="polite" class="psi-summary" id="psi-summary" role="status">
                 No batch selected.
             </div>
+<div aria-live="polite" class="psi-toast" id="psi-message" role="status"></div>
+<div class="psi-finish">
+<div>
+<strong>Finish and publish</strong>
+<p id="psi-finish-status" role="status" aria-live="polite">Select a batch to see its publication status.</p>
+<small id="psi-finish-help">Publishing locks the reviewed evidence; it does not create a dataset or train a model.</small>
+</div>
+<button class="psi-primary" disabled id="psi-finish" type="button" aria-describedby="psi-finish-status psi-finish-help">Finish &amp; Publish</button>
+</div>
 <button id="mart-open-rescue" type="button" hidden>Open registration rescue</button>
   <!-- Page registration table -->
 <div class="psi-tablewrap">
 <table>
+<colgroup>
+<col class="psi-col-page">
+<col class="psi-col-registration">
+<col class="psi-col-review">
+<col class="psi-col-action">
+</colgroup>
 <thead>
 <tr>
 <th scope="col">
@@ -197,34 +223,7 @@
              ================================================== -->
 <section id="mart-rescue" class="psi-panel" hidden aria-labelledby="mart-rescue-title"><div class="psi-heading"><h2 id="mart-rescue-title">3. Registration Rescue</h2></div><div class="mart-rescue-body"><p>Choose a failed page, propose an alignment, inspect the overlay and record your decision. Acceptance records your judgement. Operator acceptance commits this exact OpenCV preview and starts YOLO mask review. The original RANSAC gate remains unchanged.</p><label>Failed page <select id="mart-rescue-page"></select></label><label>Method <select id="mart-rescue-method"><option value="euclidean">ECC Euclidean</option><option value="translation">ECC translation</option><option value="affine">ECC affine</option><option value="staff_euclidean">Staff ECC Euclidean</option><option value="staff_affine">Staff ECC affine</option><option value="manual">Manual</option></select></label><div class="mart-rescue-controls"><label>X pixels <input id="mart-dx" type="number" value="0" step="1"></label><label>Y pixels <input id="mart-dy" type="number" value="0" step="1"></label><label>Rotation degrees <input id="mart-rot" type="number" value="0" step="0.1"></label><label>Scale <input id="mart-scale" type="number" value="1" step="0.001"></label><label>Overlay opacity <input id="mart-alpha" type="range" min="0" max="100" value="50"></label></div><button type="button" id="mart-propose">Propose alignment</button> <button type="button" id="mart-refine" disabled>Refine manually</button> <button type="button" id="mart-save-refine" disabled>Save refined proposal</button><span id="mart-refine-note" role="status">ECC proposal first, then adjust X/Y/rotation/scale live. Save before acceptance.</span><div class="mart-view-tools"><button type="button" id="mart-fit">Fit page</button><button type="button" id="mart-one">100%</button><button type="button" id="mart-minus">Zoom -</button><button type="button" id="mart-plus">Zoom +</button><button type="button" id="mart-full">Full screen</button><span id="mart-zoom-label" aria-live="polite"></span></div><div class="mart-rescue-preview" id="mart-viewport"><div class="mart-rescue-stage" id="mart-stage"><img id="mart-clean" alt="Clean source" hidden><img id="mart-aligned" alt="Returned source overlay" hidden></div></div><pre id="mart-rescue-diagnostics"></pre><label>Decision notes <input id="mart-notes" maxlength="2000"></label><button id="mart-accept" disabled>Record acceptance</button><button id="mart-reject" disabled>Reject proposal</button></div></section>
 
-<!-- ==================================================
-             Prepare and publish
-             ================================================== -->
-<section aria-labelledby="psi-publish-title" class="psi-panel">
-<div class="psi-heading">
-<h2 id="psi-publish-title">5. Finish Batch</h2>
-<p>
-                    Every page must have successful registration
-                    and receive explicit mask approval.
-                </p>
-<p>
-                    Preparation locks the reviewed evidence.
-                    Publication creates an immutable evidence
-                    record for subsequent A5_N88 dataset
-                    construction.
-                </p>
-</div>
-<div class="psi-actions"><button class="psi-primary" disabled="" id="psi-finish" type="button">Finish Batch</button></div>
-<p class="psi-mono" id="psi-lock"></p>
-<p class="psi-hint">
-                Publishing evidence does not create a training
-                dataset, train a model or promote a challenger.
-            </p>
-</section>
-<!-- ==================================================
-             Application messages
-             ================================================== -->
-<div aria-live="polite" class="psi-toast" id="psi-message" role="status"></div>
+{% endif %}
 <!-- ==================================================
              Page footer
              ================================================== -->
@@ -253,6 +252,7 @@
 <!-- ======================================================
          Paired Scan Ingestion application
          ====================================================== -->
+{% if review %}
 <script defer="" src="/static/paired-scan-ingestion/paired-scan-ingestion.js"></script>
 <section aria-label="Mask QA workspace" class="psi-qa" hidden="" id="psi-qa">
 <header class="psi-qa-header"><strong>Paired Scan | Mask QA</strong><span id="psi-qa-page"></span><span id="psi-qa-state" role="status"></span><button id="psi-qa-cancel" type="button">Cancel</button><button id="psi-qa-approve" type="button">Close and approve</button></header>
@@ -269,6 +269,9 @@
 </section>
 
 <script src="/static/paired-scan-ingestion/mart-rescue.js" defer></script>
+{% else %}
+<script defer src="/static/paired-scan-ingestion/paired-scan-upload.js"></script>
+{% endif %}
 
 </body>
 </html>

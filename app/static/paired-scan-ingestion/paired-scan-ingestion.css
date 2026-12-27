@@ -339,6 +339,10 @@
         box-shadow 140ms ease;
 }
 
+.psi-shell button[hidden] {
+    display: none;
+}
+
 .psi-shell button:hover:not(:disabled) {
     border-color: var(--psi-blue);
 
@@ -531,6 +535,7 @@
 }
 
 .psi-shell .psi-toolbar {
+    align-items: flex-end;
     margin: 0;
     padding: 19px 24px;
 }
@@ -572,24 +577,42 @@
     line-height: 1.5;
 }
 
+.psi-shell .psi-finish {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin: 0 24px 20px;
+    padding: 14px 16px;
+    border: 1px solid var(--psi-line);
+    border-radius: 6px;
+    background: #f5f8fc;
+}
+
+.psi-shell .psi-finish p {
+    margin: 4px 0;
+}
+
+.psi-shell .psi-finish small {
+    color: var(--psi-muted);
+}
+
 
 /* ==========================================================================
    Batch table
    ========================================================================== */
 
 .psi-shell .psi-tablewrap {
-    width: 100%;
-
+    margin: 0 24px 24px;
     overflow-x: auto;
-
-    border-top:
-        1px solid
-        var(--psi-line);
+    border: 1px solid var(--psi-line);
 }
 
 .psi-shell table {
     width: 100%;
-    min-width: 580px;
+    min-width: 900px;
+    table-layout: fixed;
 
     border-collapse: collapse;
 
@@ -623,6 +646,18 @@
     color: var(--psi-ink);
 
     font-size: 0.85rem;
+    overflow-wrap: anywhere;
+}
+
+.psi-shell .psi-col-page { width: 32%; }
+.psi-shell .psi-col-registration { width: 21%; }
+.psi-shell .psi-col-review { width: 16%; }
+.psi-shell .psi-col-action { width: 31%; }
+
+.psi-shell .psi-row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
 }
 
 .psi-shell tbody tr:hover {
@@ -650,6 +685,8 @@
     display: inline-flex;
     align-items: center;
 
+    box-sizing: border-box;
+    max-width: 100%;
     min-height: 24px;
 
     padding: 4px 9px;
@@ -664,10 +701,11 @@
     color: #536174;
 
     font-size: 0.69rem;
-    font-weight: 850;
+    font-weight: 750;
     letter-spacing: 0.04em;
 
-    white-space: nowrap;
+    text-transform: none;
+    white-space: normal;
 }
 
 .psi-shell .psi-badge.ok {
@@ -875,7 +913,7 @@
 .psi-shell .psi-toast {
     min-height: 0;
 
-    margin: 12px 0;
+    margin: 0 24px 12px;
     padding: 0;
 
     color: var(--psi-blue);
@@ -1047,6 +1085,18 @@
         padding: 0 20px 18px;
     }
 
+    .psi-shell .psi-finish {
+        margin: 0 20px 18px;
+    }
+
+    .psi-shell .psi-tablewrap {
+        margin: 0 20px 20px;
+    }
+
+    .psi-shell .psi-toast {
+        margin: 0 20px 12px;
+    }
+
     .psi-shell .psi-panel > .psi-actions {
         padding: 20px 20px 15px;
     }
@@ -1142,6 +1192,20 @@
         padding: 0 17px 17px;
     }
 
+    .psi-shell .psi-finish {
+        align-items: stretch;
+        flex-direction: column;
+        margin: 0 17px 17px;
+    }
+
+    .psi-shell .psi-tablewrap {
+        margin: 0 17px 17px;
+    }
+
+    .psi-shell .psi-toast {
+        margin: 0 17px 12px;
+    }
+
     .psi-shell .psi-mono {
         padding-right: 17px;
         padding-left: 17px;
@@ -1187,7 +1251,6 @@
 /* Simplified workflow */
 .psi-shell .psi-panel[hidden],.psi-shell [hidden]{display:none!important}
 .psi-shell #psi-finish{min-width:180px}
-.psi-shell .psi-badge.warn{font-weight:700}
 
 /* Whole-page QA: no tiles; original-pixel brush footprint. */
 .psi-qa .psi-qa-whole-stage{position:relative;display:block;overflow:auto;min-width:0;min-height:0;flex:1;overscroll-behavior:contain;scrollbar-gutter:stable;background:#101923;padding:16px}
@@ -1207,3 +1270,11 @@
 #psi-qa-notes{width:100%;box-sizing:border-box;min-height:72px;margin:8px 0 14px;}
 #psi-qa-approve{background:#2b7059;color:white;font-weight:700;}
 #psi-qa-cancel{margin-left:auto;}
+.psi-match-rows { display: grid; gap: 1rem; }
+.psi-match-row { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(200px, 1fr); gap: 1rem; align-items: stretch; }
+.psi-match-target { border: 2px dashed #8293a8; padding: 1rem; display: grid; gap: .5rem; }
+.psi-match-target label { display: grid; gap: .35rem; }
+.psi-match-thumbnail { display: flex; flex-direction: column; align-items: center; gap: .35rem; min-width: 0; overflow-wrap: anywhere; }
+.psi-match-thumbnail img { max-width: 100%; max-height: 200px; object-fit: contain; }
+.psi-returned-pages { display: flex; flex-wrap: wrap; gap: 1rem; margin: 1rem 0; }
+.psi-returned-pages .psi-match-thumbnail { width: 150px; padding: .5rem; border: 1px solid #aab6c5; cursor: grab; }
