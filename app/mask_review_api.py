@@ -1040,16 +1040,6 @@ def create_mask_review_router(
         }
 
     @router.post(
-        "/api/session/{sid}/authorise"
-    )
-    async def authorise_compatibility(
-        sid: str,
-    ):
-        return await authorise_mask(
-            sid
-        )
-
-    @router.post(
         "/api/session/{sid}/return-to-mask"
     )
     async def return_to_mask(

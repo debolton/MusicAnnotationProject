@@ -531,11 +531,11 @@ curl --fail \
   http://localhost:7860/api/session
 ```
 
-Capture the returned `session_id`, then run:
+Capture the returned `session_id` and `batch_id`, then run:
 
 ```bash
 curl --fail -X POST \
-  "http://localhost:7860/api/session/${SESSION_ID}/authorise"
+  "http://localhost:7860/api/session/${SESSION_ID}/authorise-mask"
 ```
 
 Approve all three reviewed stages explicitly:
@@ -553,15 +553,16 @@ curl --fail -X POST \
   "http://localhost:7860/api/session/${SESSION_ID}/approval"
 ```
 
-Build the package:
+Approval commits evidence immediately. When all pages in the batch are approved,
+the final approval response includes `pdf_url`; completed PDFs are also listed by
+`/api/batches/recent-clean`. Download the PDF using the `batch_id` returned by
+the upload:
 
 ```bash
-curl --fail -X POST \
-  "http://localhost:7860/api/session/${SESSION_ID}/finish" \
-  | python -m json.tool
+curl --fail \
+  "http://localhost:7860/api/batch/${BATCH_ID}/clean.pdf" \
+  --output cleaned.pdf
 ```
-
-Download it using the exact `download_url` returned by `/finish`. Do not reconstruct the URL in test code.
 
 ### 5. Correction-contract assertions
 
@@ -586,45 +587,15 @@ operational output equals A5-N88 when the Alpha switch is enabled
 
 A failure in any of these conditions invalidates the page output. Do not downgrade it to a warning.
 
-### 6. Evidence-package tests
+### 6. Approval evidence and batch output
 
-After `/finish` succeeds, inspect the ZIP:
+For each approved page, verify the response reports a stored evidence receipt and
+that `approval_manifest.json` records the approved review and model bundle.
+After every page is approved, verify the final approval response reports
+`batch_complete: true` and a non-null `pdf_url`. The completed PDF is available
+from `/api/batch/{batch_id}/clean.pdf` and listed by `/api/batches/recent-clean`.
 
-```bash
-unzip -l hf_04_5_training_and_audit.zip
-```
-
-Confirm every item in `FINAL_PACKAGE_FILES` is present, including:
-
-```text
-training_evidence_upload.json
-package_manifest.json
-```
-
-Also verify:
-
-- the ZIP is non-empty;
-- `training_evidence_upload.json` records `stored: true` for an approved page;
-- the package manifest includes a non-null `a5_n88_bundle_id`;
-- the package manifest uses `a5_n88_non_clean_fallback`, not obsolete PRINT terminology;
-- the remote evidence receipt identifies both detector-training and correction-evidence commitments;
-- `COMMIT.json` exists remotely for each committed object;
-- no request-shared `_final_evidence_staging` directory is used;
-- request-specific `_final_evidence_staging_<uuid>` directories are removed after completion.
-
-### 7. Duplicate-finish and concurrency test
-
-The UUID staging directory protects temporary upload files, but duplicate `/finish` calls can still contend over the final receipt, manifest and ZIP paths unless a per-session lock is implemented.
-
-Until server-side locking is present:
-
-- disable the Finish/Package button after the first click;
-- do not submit `/finish` concurrently for the same session;
-- treat duplicate packaging runs as a test failure rather than normal behaviour.
-
-If a per-session lock is added, test two simultaneous `/finish` requests and require one deterministic committed package rather than two competing writes.
-
-### 8. Manual A1 versus A5-N88 acceptance test
+### 7. Manual A1 versus A5-N88 acceptance test
 
 For representative annotated pages, compare:
 
@@ -644,7 +615,7 @@ Review at identical scale and record:
 
 This is an Alpha evaluation. A visually promising page does not by itself authorise production promotion.
 
-### 9. Regression test expectations
+### 8. Regression test expectations
 
 A release candidate should fail closed when any of the following occurs:
 
@@ -656,8 +627,7 @@ A release candidate should fail closed when any of the following occurs:
 - CLEAN output differs from the paper estimate;
 - approval is incomplete;
 - evidence upload cannot be verified;
-- a required package file is missing;
-- the package ZIP is empty;
+- the completed batch PDF cannot be generated;
 - startup commissioning evidence is incomplete or reports FAIL.
 
 ## Operational troubleshooting
@@ -667,7 +637,7 @@ A release candidate should fail closed when any of the following occurs:
 | Result screen still says V8.9 | Stale `index.html` or cached frontend asset | Confirm the heading says `A5-N88 CORRECTED (ALPHA)` and hard-refresh |
 | Loader markup appears as text | `status()` is using `textContent` without explicit HTML mode | Use `status(message, { html: true })` only for trusted markup |
 | Packaging says A5-N88 is `not_reviewed` | Frontend did not submit `a5_n88_status: approved` | Inspect `whole_page_review.json` and the approval request body |
-| Missing staging file during upload | Shared temporary staging path or duplicate finish request | Confirm UUID staging and prevent concurrent `/finish` calls |
+| Approval reports incomplete output | A page is not approved or evidence could not be committed | Inspect the approval response and per-page `approval_manifest.json` |
 | S3 client rejects endpoint | HTML or malformed text stored in `HF_S3_ENDPOINT_URL` | Use a plain URL or leave it blank for namespace-derived default |
 | Bundle ID is null | Configuration has no bundle ID or manifest fallback | Use `config.bundle_id or A5_N88_BUNDLE_DIR.name` |
 | Diagnostic links return 404 | Frontend still uses obsolete A5-v1 diagnostic keys | Use `a1`, `a5_n88`, `operational`, and `decisions` |
