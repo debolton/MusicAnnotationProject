@@ -32,7 +32,11 @@ before training or independent evaluation.
 
 ### Running final development training
 
-1. Prepare the development cohort and a separate auxiliary cohort. Use the
+1. Create each cohort from at least two datasets with stable samples from at
+   least three distinct source groups and both binary classes. Datasets can
+   share source groups; inspect each dataset to see its stable-sample groups.
+   The development OOF cohort requires at least ten source groups. Prepare the
+   development cohort and a separate auxiliary cohort. Use the
    cohort inspector to list the auxiliary source groups; assign every group
    exclusively to calibration or threshold selection. Each partition must
    include both binary truth classes.
