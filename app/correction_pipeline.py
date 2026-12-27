@@ -54,6 +54,7 @@ CORRECTION_OUTPUT_FILES = (
     "a1_corrected.png",
     "a5_n88_corrected.png",
     "operational_corrected.png",
+    "p_annotation.npy",
     "a5_n88_decision_overlay.png",
     "a5_n88_live_pixel_diagnostics.csv",
     "a5_n88_final_clean_diagnostics.csv",
@@ -663,6 +664,7 @@ def run_correction_stage(
         write_png(staging / "a1_corrected.png", a1)
         write_png(staging / "a5_n88_corrected.png", a5_n88)
         write_png(staging / "operational_corrected.png", operational)
+        np.save(staging / "p_annotation.npy", np.asarray(p_annotation, dtype=np.float32), allow_pickle=False)
         write_png(
             staging / "a5_n88_decision_overlay.png",
             overlay_image,

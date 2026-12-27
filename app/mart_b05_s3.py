@@ -1,6 +1,8 @@
 """Verified S3 staging for MART B0-B5. No inferred S3 keys or truth fabrication."""
 from __future__ import annotations
-import hashlib, json, re
+import hashlib, json, re, io
+import numpy as np
+from PIL import Image
 from pathlib import Path
 from app.a5_dataset_release import a5_native_pipeline as native
 HEX = re.compile(r"^[0-9a-f]{64}$")
@@ -15,6 +17,65 @@ def verified_read(s3, bucket, record):
     if hashlib.sha256(data).hexdigest()!=record['sha256']:
         raise ValueError('S3 evidence hash mismatch: '+key)
     return data
+
+
+def _image_array(data):
+    return np.asarray(Image.open(io.BytesIO(data)).convert('L'), dtype=np.uint8)
+
+def _array_hash(arr):
+    a=np.ascontiguousarray(arr)
+    h=hashlib.sha256()
+    h.update(str(a.dtype).encode('utf-8'))
+    h.update(str(tuple(a.shape)).encode('utf-8'))
+    h.update(a.tobytes())
+    return h.hexdigest()
+
+def discover_operational(s3, bucket, paired_files):
+    """Fail-closed search of committed successful corrections; never rerun YOLO."""
+    observed=paired_files.get('observed')
+    seed=paired_files.get('seed')
+    if observed is None or seed is None:
+        raise ValueError('MISSING_PAIRED_EVIDENCE: observed/seed roles unavailable')
+    observed_array=_array_hash(_image_array(observed))
+    seed_file=hashlib.sha256(seed).hexdigest()
+    prefix='music_annotation_evidence/correction_success/objects/'
+    matches=[]
+    pager=s3.get_paginator('list_objects_v2')
+    for batch in pager.paginate(Bucket=bucket,Prefix=prefix):
+        for entry in batch.get('Contents',[]):
+            key=entry['Key']
+            if not key.endswith('/COMMIT.json'): continue
+            commit=json.loads(s3.get_object(Bucket=bucket,Key=key)['Body'].read())
+            base=key.rsplit('/',1)[0]+'/'
+            inventory=commit.get('files',[])
+            if isinstance(inventory,dict): inventory=list(inventory.values())
+            records={}
+            for rec in inventory:
+                if not isinstance(rec,dict): continue
+                name=rec.get('name') or rec.get('filename') or str(rec.get('key','')).rsplit('/',1)[-1]
+                if name: records[name]=rec
+            required=('operational_correction_audit.json','operational_corrected.png','p_annotation.npy')
+            if not all(name in records for name in required): continue
+            def load(name):
+                rec=records[name]
+                r={'key':rec.get('key') or base+name,'sha256':rec.get('sha256')}
+                return verified_read(s3,bucket,r),r
+            audit_bytes,_=load('operational_correction_audit.json')
+            audit=json.loads(audit_bytes)
+            if audit.get('observed_array_sha256')!=observed_array or audit.get('authoritative_seed_file_sha256')!=seed_file: continue
+            conf,conf_ref=load('p_annotation.npy')
+            arr=np.load(io.BytesIO(conf),allow_pickle=False)
+            if arr.dtype!=np.float32 or _array_hash(arr)!=audit.get('confidence_array_sha256'):
+                raise ValueError('CONFIDENCE_IDENTITY_MISMATCH: '+key)
+            baseline,base_ref=load('operational_corrected.png')
+            if _array_hash(_image_array(baseline))!=audit.get('operational_array_sha256'):
+                raise ValueError('B0_IDENTITY_MISMATCH: '+key)
+            matches.append({'p_annotation':conf_ref,'operational_b0':base_ref})
+    if not matches:
+        raise ValueError('MISSING_OPERATIONAL_EVIDENCE: no committed correction with matching observed/seed and original confidence')
+    if len(matches)!=1:
+        raise ValueError('AMBIGUOUS_OPERATIONAL_EVIDENCE: multiple committed corrections match the paired page')
+    return matches[0]
 
 def stage(s3, bucket, requests, root):
     """Stage verified paired truth and separately indexed operational inputs.
@@ -33,7 +94,7 @@ def stage(s3, bucket, requests, root):
         files=native.verified_files(s3,bucket,lock,page,meta)
         supplement=item.get('supplement')
         if not supplement:
-            raise ValueError('MISSING_OPERATIONAL_EVIDENCE: p_annotation and operational_b0 must be indexed with hashes')
+            supplement=discover_operational(s3,bucket,files)
         if not isinstance(supplement,dict) or set(supplement)!={'p_annotation','operational_b0'}:
             raise ValueError('Incomplete operational evidence index')
         folder=root / ('page_%03d'%i); folder.mkdir()

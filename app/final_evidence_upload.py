@@ -578,6 +578,7 @@ def stage_correction_object(
         prefix = "correction_success"
         filenames = [
             "operational_corrected.png",
+            "p_annotation.npy",
             "a1_corrected.png",
             "a5_n88_corrected.png",
             "a5_n88_decision_overlay.png",
@@ -594,6 +595,7 @@ def stage_correction_object(
             "annotated_page.png",
             "reviewed_authoritative_seed_mask.png",
             "operational_corrected.png",
+            "p_annotation.npy",
             "a1_corrected.png",
             "a5_n88_corrected.png",
             "a5_n88_decision_overlay.png",
