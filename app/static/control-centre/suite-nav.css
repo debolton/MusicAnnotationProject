@@ -699,6 +699,14 @@
 }
 /* Compact runtime indicator in the shared header */
 .suite-menu__status {padding: 8px 10px;}
+.hf-hardware-toggle {margin-left: 6px; cursor: pointer;}
+.hf-hardware-form {display: grid; gap: 6px; margin-top: 10px; color: var(--suite-text); font-size: 0.8rem;}
+.hf-hardware-form[hidden] {display: none;}
+.hf-hardware-form input, .hf-hardware-form select {box-sizing: border-box; width: 100%; padding: 6px;}
+.hf-hardware-form button {justify-self: start; cursor: pointer;}
+.hf-hardware-message {display: block; color: var(--suite-text); line-height: 1.4;}
+.suite-menu .hf-hardware-run-link {display: inline; padding: 0; color: var(--suite-blue); font-size: 0.8rem; text-decoration: underline;}
+.suite-menu .hf-hardware-run-link[hidden] {display: none;}
 .mart-space-status {display:inline-block; padding:6px 10px; border:1px solid currentColor; border-radius:14px; background:#273d58; color:#e2e8f0; font:600 11px/1.3 system-ui,sans-serif;}
 .mart-space-status[data-stage="RUNNING"] {color:#86efac;}
 .mart-space-status[data-stage="BUILDING"] {color:#fde047;}

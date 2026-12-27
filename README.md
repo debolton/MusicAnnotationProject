@@ -22,6 +22,34 @@ processing device (CPU or GPU). Status is checked when the menu opens and
 every 15 seconds while it remains open; the device describes the application
 server, which may differ from the configured Space when running locally.
 
+### Hardware switching
+
+The menu can request CPU Basic or paid T4 Small hardware. A switch restarts
+the Space and can interrupt jobs; the operator must confirm this and enter
+the operator password. GPU requests include a 900-second inactivity sleep.
+The independent GitHub Actions controller verifies the running hardware and
+sleep setting and, if GPU verification fails, requests and verifies CPU
+rollback. The menu shows the controller result when reopened in the same
+browser tab. If the controller is cancelled, cannot start, or cannot complete
+rollback, check Hugging Face settings immediately; rollback is not guaranteed.
+Closing the menu avoids status polls that may prevent inactivity sleep.
+
+After merging the controller workflow to `main`, configure:
+
+- In GitHub Actions secrets: `HF_HARDWARE_TOKEN`, a Hugging Face token allowed
+  to manage the Space, and `HF_HARDWARE_SPACE_ID` in `owner/name` form.
+- In the Space secrets: `HF_HARDWARE_OPERATOR_PASSWORD`, a unique random
+  password of at least 24 characters, and `HF_HARDWARE_GITHUB_TOKEN`, a
+  fine-grained GitHub token restricted to this repository with Actions
+  read/write permission. Set `HF_SPACE_ID` to the same Space ID.
+
+The password is required for every request. Failed attempts are limited per
+application process; use a strong password and HTTPS. Protect the GitHub token:
+Actions write access can dispatch other workflows in this repository. Changes
+to the controller workflow on `main` can use its Hugging Face secret, so
+restrict who can modify that branch. GitHub Actions availability, billing and
+minutes limits apply independently of Hugging Face.
+
 # Music Annotation Removal Tool - HF-06.0
 
 Model evaluator now working.  Redesigned UI for model trainer, model evaluator.  

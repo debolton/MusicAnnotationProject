@@ -19,9 +19,77 @@
   );
 
   const badge = document.getElementById('mart-space-status');
+  const hardwareToggle = document.getElementById('hf-hardware-toggle');
+  const hardwareForm = document.getElementById('hf-hardware-form');
+  const hardwareTarget = document.getElementById('hf-hardware-target');
+  const hardwarePassword = document.getElementById('hf-hardware-password');
+  const hardwareMessage = document.getElementById('hf-hardware-message');
+  const hardwareRunLink = document.getElementById('hf-hardware-run-link');
   const spaceId = document.documentElement.dataset.hfSpaceId || body.dataset.hfSpaceId || '';
   let statusTimer;
   let statusController;
+  const hardwareRunKey = 'mart-hardware-run-id';
+
+  async function refreshHardwareRun(signal) {
+    const runId = sessionStorage.getItem(hardwareRunKey);
+    if (!runId || !hardwareMessage) return;
+    if (hardwareRunLink && /^\d+$/.test(runId)) {
+      hardwareRunLink.href = 'https://github.com/debolton/MusicAnnotationProject/actions/runs/' + runId;
+      hardwareRunLink.hidden = false;
+    }
+    try {
+      const result = await readStatus('/api/system/space-hardware/' + encodeURIComponent(runId), signal);
+      if (signal.aborted) return;
+      if (result.status !== 'completed') {
+        hardwareMessage.textContent = 'Hardware change in progress. Reopen this menu to check again.';
+      } else {
+        sessionStorage.removeItem(hardwareRunKey);
+        hardwareMessage.textContent = result.conclusion === 'success'
+          ? 'Hardware change verified.'
+          : result.rollback_verified
+            ? 'Hardware change failed; CPU rollback verified.'
+            : 'Hardware change was not verified. Check the GitHub Actions run and HF settings; CPU rollback may have failed.';
+      }
+    } catch (_) {
+      if (!signal.aborted) hardwareMessage.textContent = 'Could not check the controller. Check GitHub Actions and HF settings.';
+    }
+  }
+
+  if (hardwareToggle && hardwareForm && hardwareTarget && hardwarePassword && hardwareMessage) {
+    hardwareToggle.addEventListener('click', () => {
+      hardwareForm.hidden = !hardwareForm.hidden;
+      hardwareToggle.setAttribute('aria-expanded', String(!hardwareForm.hidden));
+      if (hardwareForm.hidden) hardwarePassword.value = '';
+    });
+    hardwareForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      const target = hardwareTarget.value;
+      const label = target === 't4-small' ? 'GPU T4 Small (paid; 15-minute inactivity sleep)' : 'CPU Basic';
+      if (!window.confirm('Switch to ' + label + '? The Space will restart and any active jobs may be interrupted.')) return;
+      const password = hardwarePassword.value;
+      hardwarePassword.value = '';
+      hardwareMessage.textContent = 'Requesting hardware change...';
+      const submit = hardwareForm.querySelector('button[type="submit"]');
+      submit.disabled = true;
+      try {
+        const response = await fetch('/api/system/space-hardware', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({hardware: target, password})
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.detail || 'Hardware request failed.');
+        sessionStorage.setItem(hardwareRunKey, String(result.run_id));
+        hardwareMessage.textContent = 'Hardware change requested. Verification continues during restart.';
+        if (statusController && !statusController.signal.aborted) refreshHardwareRun(statusController.signal);
+      } catch (error) {
+        hardwareMessage.textContent = 'Could not confirm the change. ' +
+          (error.message || 'Check Hugging Face Space settings.');
+      } finally {
+        submit.disabled = false;
+      }
+    });
+  }
 
   function mapStage(stage) {
     const s = String(stage || '').toUpperCase();
@@ -124,6 +192,10 @@
 
     menu.hidden = true;
 
+    if (hardwarePassword) hardwarePassword.value = '';
+    if (hardwareForm) hardwareForm.hidden = true;
+    if (hardwareToggle) hardwareToggle.setAttribute('aria-expanded', 'false');
+
     clearInterval(statusTimer);
     if (statusController) statusController.abort();
 
@@ -147,7 +219,11 @@
       statusController = new AbortController();
       const signal = statusController.signal;
       refreshStatus(signal);
-      statusTimer = setInterval(() => refreshStatus(signal), 15000);
+      refreshHardwareRun(signal);
+      statusTimer = setInterval(() => {
+        refreshStatus(signal);
+        refreshHardwareRun(signal);
+      }, 15000);
     }
 
     button.setAttribute(

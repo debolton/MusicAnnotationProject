@@ -52,6 +52,19 @@
 
                 <div class="suite-menu__status">
                     <span id="mart-space-status" class="mart-space-status" role="status">HF UNKNOWN</span>
+                    <button id="hf-hardware-toggle" class="hf-hardware-toggle" type="button" aria-expanded="false" aria-controls="hf-hardware-form">Change CPU/GPU</button>
+                    <form id="hf-hardware-form" class="hf-hardware-form" hidden>
+                        <label for="hf-hardware-target">Space hardware</label>
+                        <select id="hf-hardware-target">
+                            <option value="cpu-basic">CPU Basic</option>
+                            <option value="t4-small">GPU T4 Small</option>
+                        </select>
+                        <label for="hf-hardware-password">Operator password</label>
+                        <input id="hf-hardware-password" type="password" autocomplete="off" required maxlength="1024">
+                        <button type="submit">Request change</button>
+                    </form>
+                    <small id="hf-hardware-message" class="hf-hardware-message" role="status"></small>
+                    <a id="hf-hardware-run-link" class="hf-hardware-run-link" target="_blank" rel="noopener noreferrer" hidden>View controller run</a>
                 </div>
 
                 <a href="/" data-suite-link="home">
