@@ -202,25 +202,6 @@ def create_packaging_router(
             headers={"Cache-Control": "no-store"},
         )
 
-    @router.post("/api/session/{sid}/finish", name="finish_session")
-    def finish_compatibility(sid: str):
-        """Compatibility endpoint: finalisation now occurs during approval."""
-        try:
-            page = queue_store.get_page(sid)
-            batch_id = page["batch_id"]
-            path = _batch_output_path(queue_store, batch_id)
-        except KeyError as exc:
-            raise HTTPException(404, f"Unknown session: {sid}") from exc
-        if not path.is_file():
-            raise HTTPException(409, "Approve every page before downloading the CLEAN PDF.")
-        return {
-            "ok": True,
-            "batch_complete": True,
-            "pdf_filename": path.name,
-            "pdf_bytes": path.stat().st_size,
-            "pdf_url": f"/api/batch/{batch_id}/clean.pdf",
-        }
-
     @router.get("/api/batches/recent-clean")
     def recent_clean_files(limit: int = 10):
         limit = max(1, min(limit, 50))

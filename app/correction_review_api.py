@@ -200,12 +200,4 @@ def create_correction_review_router(
             ),
         }
 
-    @router.post("/api/session/{sid}/approve")
-    def approve_compatibility(
-        sid: str,
-        value: Approval,
-        request: Request,
-    ):
-        return approval(sid=sid, value=value, request=request)
-
     return router
