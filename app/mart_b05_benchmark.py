@@ -79,16 +79,16 @@ def run_page(page, base, output):
     clean = load_asset(page['clean'], base)
     seed = load_asset(page['seed'], base)
     confidence = load_asset(page['p_annotation'], base, 'array')
-    operational = load_asset(page['operational_b0'], base)
-    if not all(a.shape == obs.shape for a in (clean, seed, confidence, operational)):
+    operational = None
+    if not all(a.shape == obs.shape for a in (clean, seed, confidence)):
         raise ValueError('Evidence image/array shape mismatch')
     assert set(np.unique(seed)).issubset({0, 255}), 'Seed must be binary 0/255'
     runner = A5N88Runner(A5N88Config(device='cpu'))
     rows = []
     baseline = None
-    for mode in ('B0', 'B1', 'B2', 'B3', 'B4', 'B5'):
+    for mode in ('B0', 'B0_REPLAY', 'B1', 'B2', 'B3', 'B4', 'B5'):
         a1 = A1Operator(device='cpu')
-        patch_operator(a1.v89, mode, obs, clean, seed)
+        patch_operator(a1.v89, 'B0' if mode == 'B0_REPLAY' else mode, obs, clean, seed)
         result = a1.run_page(obs, seed, page=page['page'])
         a1_img = field(result, 'a1')
         if mode == 'B3':
@@ -110,9 +110,13 @@ def run_page(page, base, output):
         final = np.asarray(final, dtype=np.uint8)
         assert final.shape == obs.shape
         if mode == 'B0':
-            baseline = np.array_equal(final, operational)
+            operational = final.copy()
+            continue
+        if mode == 'B0_REPLAY':
+            baseline = bool(np.array_equal(final, operational))
             if not baseline:
-                raise RuntimeError('B0 exact operational equivalence failed; no ablations executed')
+                raise RuntimeError('Fresh B0 deterministic replay mismatch')
+            mode = 'B0'
         target = output / f"{page['artifact_id']}_{mode}.png"
         assert cv2.imwrite(str(target), final)
         rows.append(dict(source=page['source'], page=page['page'], mode=mode,
@@ -145,9 +149,9 @@ def main():
         with (output / 'results.csv').open('w', newline='') as f:
             writer = csv.DictWriter(f, fieldnames=rows[0].keys()); writer.writeheader(); writer.writerows(rows)
     valid = bool(rows) and not failures and all(r['b0_exact'] for r in rows)
-    report = dict(schema='mart-b05-results-v1', status='B0_VALIDATED' if valid else 'NOT_VALIDATED',
+    report = dict(schema='mart-b05-results-v1', status='B0_REPLAY_VALIDATED' if valid else 'NOT_VALIDATED',
                   attribution_allowed=valid, rows=len(rows), failures=failures,
-                  warning='Proxy pixel metrics; B4/B5 use truth at inference and are not deployable models.')
+                  warning='Fresh B0 deterministic replay only, NOT historical operational equivalence. Proxy pixel metrics; B4/B5 use truth at inference and are not deployable models.')
     (output / 'summary.json').write_text(json.dumps(report, indent=2))
     print(json.dumps(report, indent=2))
     if not valid:

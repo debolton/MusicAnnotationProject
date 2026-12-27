@@ -27,6 +27,8 @@ def _run(job_id, items):
     try:
         with _LOCK:_JOBS[job_id]['state']='STAGING'
         manifest=stage(get_s3_client(),HF_EVIDENCE_BUCKET,items,path/'evidence')
+        from .mart_b05_fresh import add_yolo_confidence
+        manifest=add_yolo_confidence(manifest)
         with _LOCK:_JOBS[job_id]['state']='RUNNING'
         output=path/'results'
         command=[sys.executable,'-m','app.mart_b05_benchmark','--manifest',str(manifest),'--output',str(output)]
