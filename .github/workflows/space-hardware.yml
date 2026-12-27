@@ -1,0 +1,45 @@
+name: Space hardware controller
+
+on:
+  workflow_dispatch:
+    inputs:
+      hardware:
+        description: Requested hardware
+        required: true
+        type: choice
+        options:
+          - cpu-basic
+          - t4-small
+      space_id:
+        description: Space to manage (must match the configured Space)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: space-hardware-controller
+  cancel-in-progress: false
+
+jobs:
+  change-hardware:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Request and verify hardware
+        id: change
+        continue-on-error: true
+        env:
+          HF_TOKEN: ${{ secrets.HF_HARDWARE_TOKEN }}
+          HF_SPACE_ID: ${{ secrets.HF_HARDWARE_SPACE_ID }}
+          REQUESTED_SPACE_ID: ${{ inputs.space_id }}
+          REQUESTED_HARDWARE: ${{ inputs.hardware }}
+        run: python .github/scripts/space_hardware_controller.py
+      - name: CPU rollback verified
+        if: steps.change.outputs.rollback_verified == 'true'
+        run: echo "CPU rollback verified."
+      - name: Report failed hardware change
+        if: steps.change.outcome == 'failure'
+        run: exit 1

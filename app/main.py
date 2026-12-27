@@ -51,6 +51,7 @@ from .mask_review_api import create_mask_review_router
 from .packaging_api import create_packaging_router
 from .pipelines import run_yolo_stage
 from .queue_store import QueueStore
+from .space_hardware import router as space_hardware_router
 from .workers import (
     HeavyWorker,
     ServiceExecutor,
@@ -354,6 +355,8 @@ app = FastAPI(
     version=APP_VERSION,
     lifespan=lifespan,
 )
+
+app.include_router(space_hardware_router)
 
 
 
