@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const test = require('node:test');
 const vm = require('node:vm');
 
-function setup(fetch, batch = '') {
+function setup(fetch, batch = '', timers = {setTimeout, clearTimeout}) {
   const elements = {};
   class Element {
     constructor() {
@@ -40,7 +40,7 @@ function setup(fetch, batch = '') {
     Image: class { constructor() { this.naturalWidth = 2; this.naturalHeight = 2; } async decode() {} },
     FormData: class { append() {} },
     requestAnimationFrame: callback => callback(),
-    confirm: () => true, setTimeout, clearTimeout, console
+    confirm: () => true, ...timers, console
   });
   return elements;
 }
@@ -175,4 +175,103 @@ test('mask approval failures remain visible in the review workspace', async () =
   await ui['psi-qa-approve'].fire('click');
   assert.equal(ui['psi-message'].textContent, 'Save failed');
   assert.equal(ui['psi-qa'].hidden, false);
+});
+
+test('resume queues processing and polls until completion', async () => {
+  let state = 'PAUSED';
+  let timer;
+  const timers = {
+    setTimeout: callback => { timer = callback; return 1; },
+    clearTimeout: () => { timer = null; }
+  };
+  const ui = setup(async (url, options = {}) => {
+    if (url.endsWith('/batches')) return response({batches: [
+      {batch_id: 'draft', name: 'Draft', pages: 1, state: 'DRAFT'}
+    ]});
+    if (url.endsWith('/resume')) {
+      assert.equal(options.method, 'POST');
+      state = 'QUEUED';
+      return response({batch_id: 'draft', processing_state: state});
+    }
+    return response({batch_id: 'draft', name: 'Draft', source_group: 'Group', state: 'DRAFT',
+      processing_state: state, statistics: {completed: state === 'COMPLETED' ? 1 : 0, total: 1},
+      pages: [{page: 'a', status: state === 'COMPLETED' ? 'NEEDS_REVIEW' : 'UPLOADED'}]});
+  }, 'draft', timers);
+  await settle();
+  assert.equal(ui['psi-resume'].hidden, false);
+  await ui['psi-resume'].fire('click');
+  assert.equal(ui['psi-message'].textContent, 'Processing requested.');
+  assert.equal(ui['psi-resume'].hidden, true);
+  assert.match(ui['psi-summary'].textContent, /queued \(0\/1 processed\)/);
+  state = 'RUNNING';
+  timer();
+  await settle();
+  assert.match(ui['psi-summary'].textContent, /running/);
+  state = 'COMPLETED';
+  timer();
+  await settle();
+  assert.match(ui['psi-summary'].textContent, /completed \(1\/1 processed\)/);
+  assert.equal(timer, null);
+});
+
+test('switching batches cancels polling and ignores an earlier resume response', async () => {
+  let resolveResume;
+  let timer;
+  const timers = {
+    setTimeout: callback => { timer = callback; return 1; },
+    clearTimeout: () => { timer = null; }
+  };
+  const ui = setup(async url => {
+    if (url.endsWith('/batches')) return response({batches: [
+      {batch_id: 'draft', name: 'Draft', pages: 1, state: 'DRAFT'},
+      {batch_id: 'other', name: 'Other', pages: 1, state: 'DRAFT'}
+    ]});
+    if (url.endsWith('/resume')) return new Promise(resolve => { resolveResume = resolve; });
+    const id = url.split('/').pop();
+    return response({batch_id: id, name: id, source_group: 'Group', state: 'DRAFT',
+      processing_state: id === 'other' ? 'RUNNING' : 'PAUSED',
+      pages: [{page: 'a', status: 'UPLOADED'}]});
+  }, 'draft', timers);
+  await settle();
+  const pending = ui['psi-resume'].fire('click');
+  ui['psi-batches'].value = 'other';
+  ui['psi-batches'].fire('change');
+  await settle();
+  assert.ok(timer);
+  resolveResume(response({batch_id: 'draft', processing_state: 'QUEUED'}));
+  await pending;
+  assert.match(ui['psi-summary'].textContent, /other.*running/i);
+  assert.notEqual(ui['psi-message']?.textContent, 'Processing requested.');
+  ui['psi-batches'].value = '';
+  ui['psi-batches'].fire('change');
+  assert.equal(timer, null);
+});
+
+test('polling errors are visible and pending tiled work can be resumed', async () => {
+  let state = 'PAUSED';
+  let timer;
+  const timers = {
+    setTimeout: callback => { timer = callback; return 1; },
+    clearTimeout: () => { timer = null; }
+  };
+  const ui = setup(async url => {
+    if (url.endsWith('/batches')) return response({batches: [
+      {batch_id: 'draft', name: 'Draft', pages: 1, state: 'DRAFT'}
+    ]});
+    if (url.endsWith('/resume')) {
+      state = 'QUEUED';
+      return response({processing_state: state});
+    }
+    if (state === 'FAILED_FETCH') throw new Error('Network unavailable');
+    return response({batch_id: 'draft', name: 'Draft', source_group: 'Group', state: 'DRAFT',
+      processing_state: state, pages: [{page: 'a', status: 'TILED_PENDING'}]});
+  }, 'draft', timers);
+  await settle();
+  assert.equal(ui['psi-resume'].hidden, false);
+  await ui['psi-resume'].fire('click');
+  state = 'FAILED_FETCH';
+  timer();
+  await settle();
+  assert.match(ui['psi-message'].textContent, /Network unavailable.*Refresh/);
+  assert.equal(timer, null);
 });

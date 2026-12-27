@@ -88,6 +88,7 @@ class IngestionWorker:
         r['expires_utc']=(now()+timedelta(seconds=self.lease_seconds)).isoformat()
         if not lease_write(batch,r,etag):raise LostLease()
     def loop(self):
+        scan_failed=False
         while not self.stop_event.is_set():
             try:
                 p=mod()
@@ -98,7 +99,11 @@ class IngestionWorker:
                     if m.get('processing_state') not in ('QUEUED','RUNNING'):continue
                     token=self.claim(batch)
                     if token:self.process(batch,token)
-            except Exception:log.exception('Ingestion worker scan failed')
+                if scan_failed:log.info('Ingestion worker scan recovered')
+                scan_failed=False
+            except Exception:
+                if not scan_failed:log.exception('Ingestion worker scan failed; will retry')
+                scan_failed=True
             self.stop_event.wait(self.poll)
     def process(self,batch,token):
         p=mod()
