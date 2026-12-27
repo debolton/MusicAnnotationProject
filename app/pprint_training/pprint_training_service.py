@@ -158,7 +158,11 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
     if cache_enabled:
         report(stage='building_cache',phase='building_cache',cache_stats=dict(cache_counts))
         cached_provider=ChannelProvider(provider,stable,eligible,
-            progress=lambda status,n,size: (cache_event(status,n), report(stage='staging_page_channels',phase='staging_page_channels',cache_stats=dict(cache_counts),cache_bytes=size)),cancel=should_cancel,upload=False)
+            progress=lambda status,n,size: (cache_event(status,n), report(stage='staging_page_channels',phase='staging_page_channels',cache_stats=dict(cache_counts),cache_bytes=size)),
+            on_page=lambda ds,page,done,total: report(stage='staging_page_channels',phase='staging_page_channels',
+                staging_dataset_id=ds,staging_page=page,staging_pages_completed=done,staging_pages_total=total,
+                staging_source='S3 prepared page-channel cache'),
+            cancel=should_cancel,upload=False,s3=s3,bucket=bucket)
         report(stage='cache_ready',phase='cache_ready',cache_stats=dict(cache_counts))
     else:
         cached_provider=provider

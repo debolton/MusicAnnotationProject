@@ -96,6 +96,7 @@ def start(s3,bucket,cohort_id,runner,epochs=12,batch=32,max_folds=None,resume_ru
                                                 'verified_fold_reused','preparing_fold') or
                        'training_timing_last_epoch' in fields or
                        'last_fold_evidence_saved' in fields or
+                       'staging_page' in fields or
                        'run_id' in fields)
                 if force or last_write==0.0 or now-last_write>=5.0:
                     put(s3,bucket,jid,current)
