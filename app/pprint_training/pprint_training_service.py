@@ -4,18 +4,17 @@ Same existing S3 bucket; frozen V8.9 remains untouched.
 import hashlib, io, json, uuid, os
 from .pprint_gpu_lane import gpu_lane
 from .pprint_channel_cache import ChannelProvider
-from .pprint_streaming_provider import StreamingPageProvider
+from .pprint_run_tensor_cache import RunTensorCache, InsufficientDisk
 from . import pprint_prepare
 from datetime import datetime, timezone
 from functools import lru_cache
 import numpy as np
 import pandas as pd
 import torch
-from .pprint_fold_plan import build as build_fold_plan
-from .pprint_resume import committed_fold
+from sklearn.model_selection import LeaveOneGroupOut
 from sklearn.isotonic import IsotonicRegression
 from . import pprint_cohorts as cohort
-from .pprint_trainer import CHANNELS, TopologyCNN, patches, smoke, train_fold, predict, save_model, padded, choose_fold_batch
+from .pprint_trainer import CHANNELS, TopologyCNN, patches, smoke, train_fold, predict, save_model, padded
 
 DATASETS=cohort.DATASETS
 RUNS=cohort.RUNS
@@ -85,7 +84,7 @@ def inspect_cohort(s3,bucket,cohort_id):
             'trainable':stable.source_group.nunique()>=3 and set(stable.label.unique())=={0,1},
             'training_authorised':False}
 
-def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel=None,job_id=None,max_folds=None,resume_run_id=None,fold_mode="c1_grouped10"):
+def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cancel=None,job_id=None):
     from .pprint_jobs import TrainingCancelled
     def check_cancel():
         if should_cancel and should_cancel():raise TrainingCancelled('User requested cancellation')
@@ -94,66 +93,70 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel
     check_cancel()
     if not pprint_prepare.ready(s3,bucket,cohort_id).get('ready'):raise RuntimeError('CPU preparation is not READY for this cohort')
     if not torch.cuda.is_available():raise RuntimeError('Full OOF training requires a CUDA GPU')
-    from .pprint_jobs import training_profile
-    profile_name, fixed_batch = training_profile(batch,epochs)
-    if max_folds not in (None,1):raise ValueError("Only one-fold development tests are supported")
+    if not 1<=epochs<=12 or not 16<=batch<=512:raise ValueError('Unapproved training settings')
     definition,releases,stable,eligible=cohort.load(s3,bucket,cohort_id)
     stable=stable.sort_values(['source_group','dataset_id','page','y','x']).reset_index(drop=True)
     eligible=eligible.sort_values(['source_group','dataset_id','page','y','x']).reset_index(drop=True)
     if stable.source_group.nunique()<3:raise ValueError('Three independent groups required')
     lookup={r['dataset_id']:r for r in releases}
-    # Archive identity and SHA-256 come from the committed dataset manifest.
-    # The job owns a bounded local disk cache; no full patch tensor is allocated.
-    provider=StreamingPageProvider(s3,bucket,DATASETS,lookup,CHANNELS,padded,patches,
-                                   job_id=job_id,should_cancel=should_cancel,
-                                   progress=lambda **fields: report(**fields))
-    foldmap,fold_plan=build_fold_plan(stable,fold_mode)
+    @lru_cache(maxsize=2)
+    def provider(ds,page):
+        name=f'observable_channel_cache/{page}/observable_channels.npz';r=lookup[ds]
+        raw=read(s3,bucket,DATASETS+ds+'/'+name,r['files'][name])
+        with np.load(io.BytesIO(raw),allow_pickle=False) as z:
+            if set(z.files)!=set(CHANNELS):raise ValueError('Channel schema mismatch')
+            arrays={k:z[k] for k in CHANNELS}
+        return padded(arrays)
+    foldmap={g:i+1 for i,g in enumerate(sorted(stable.source_group.unique()))}
     stable['fold']=stable.source_group.map(foldmap)
     eligible['fold']=eligible.source_group.map(foldmap)
     raw_stable=np.full(len(stable),np.nan);raw_eligible=np.full(len(eligible),np.nan)
-    run_id=resume_run_id or sha((cohort_id+uuid.uuid4().hex).encode());prefix=RUNS+run_id+'/'
-    report(run_id=run_id,resume_run_id=resume_run_id,fold_mode=fold_mode)
+    run_id=sha((cohort_id+uuid.uuid4().hex).encode());prefix=RUNS+run_id+'/'
     inventory={}
-    if resume_run_id:
-        inventory['run_started.json']=sha(read(s3,bucket,prefix+'run_started.json'))
-        inventory['fold_plan.json']=sha(read(s3,bucket,prefix+'fold_plan.json'))
     def put(name,data):
         if not isinstance(data,bytes):data=json.dumps(data,indent=2).encode()
         s3.put_object(Bucket=bucket,Key=prefix+name,Body=data)
         inventory[name]=sha(data)
-    if resume_run_id:
-        from botocore.exceptions import ClientError
-        try:
-            s3.head_object(Bucket=bucket,Key=prefix+'COMMIT.json')
-        except ClientError as exc:
-            if exc.response.get('Error',{}).get('Code') not in ('404','NoSuchKey','NotFound'):raise
-        else:raise ValueError('Already completed; cannot resume')
-        started=json.loads(read(s3,bucket,prefix+'run_started.json'))
-        if (started.get('cohort_id')!=cohort_id or started.get('epochs')!=epochs or started.get('requested_batch_size')!=batch or started.get('training_profile')!=profile_name or started.get('fold_plan_sha256')!=fold_plan['sha256'] or started.get('max_folds')!=max_folds):raise ValueError('Resume configuration mismatch')
-    else:
-        put('fold_plan.json',fold_plan)
-        put('run_started.json',{'fold_plan_sha256':fold_plan['sha256'],'cohort_id':cohort_id,'status':'RUNNING_DEVELOPMENT','training_authorised':False,'training_profile':profile_name,'requested_batch_size':int(batch),'epochs':int(epochs),'fixed_batch':fixed_batch,'max_folds':max_folds,'optimizer':'AdamW','learning_rate':0.001,'weight_decay':0.0001,'seed':42,'sampler':'PageBatchSampler'})
-    total_folds=len(set(foldmap.values()))
+    put('run_started.json',{'cohort_id':cohort_id,'status':'RUNNING_DEVELOPMENT','training_authorised':False})
+    total_folds=len(foldmap)
+    if total_folds != 10: raise ValueError('Pooled threshold selection requires exactly ten source-group folds')
 
-    cache_counts={'local_hit':0,'remote_hit':0,'built':0}
-    training_provider=provider
-    report(stage='streaming_training_ready',phase='streaming_training_ready',
-           tensor_cache_mode='disabled',tensor_bytes_required=0,
-           page_cache_limit_bytes=provider.memory_limit)
+    cache_enabled = os.getenv("PPRINT_CACHE_ENABLED", "0") == "1"
+    cache_upload = os.getenv("PPRINT_CACHE_UPLOAD", "0") == "1"
+    
+    cache_counts = {
+        "local_hit": 0,
+        "remote_hit": 0,
+        "built": 0,
+    }
+    
+    def cache_event(status, count):
+        cache_counts[status] += int(count)
+
+    if cache_enabled:
+        report(stage='building_cache',phase='building_cache',cache_stats=dict(cache_counts))
+        cached_provider=ChannelProvider(provider,stable,eligible,
+            progress=lambda status,n,size: (cache_event(status,n), report(stage='staging_page_channels',phase='staging_page_channels',cache_stats=dict(cache_counts),cache_bytes=size)),cancel=should_cancel,upload=False)
+        report(stage='cache_ready',phase='cache_ready',cache_stats=dict(cache_counts))
+    else:
+        cached_provider=provider
+
+    tensor_cache=None
+    training_provider=cached_provider
+    if os.getenv('PPRINT_TENSOR_CACHE','1')=='1':
+        try:
+            report(stage='building_training_tensors',phase='building_training_tensors',tensor_completed=0)
+            tensor_cache=RunTensorCache(cached_provider,stable,eligible,patches,cancel=should_cancel,
+                progress=lambda done,total,required: report(stage='building_training_tensors',phase='building_training_tensors',tensor_completed=done,tensor_total=total,tensor_bytes_required=required))
+            training_provider=tensor_cache
+            report(stage='training_tensors_ready',phase='training_tensors_ready',tensor_total=tensor_cache.total_patches,tensor_build_seconds=tensor_cache.build_seconds,tensor_bytes_required=tensor_cache.required_bytes)
+        except InsufficientDisk as e:
+            report(stage='tensor_cache_disk_fallback',phase='tensor_cache_disk_fallback',tensor_cache_warning=str(e))
     try:
         for fold in sorted(stable.fold.unique()):
             check_cancel()
             report(stage='preparing_fold',phase='preparing_fold',fold=int(fold),folds_total=total_folds,epoch=0,epochs_total=epochs,progress_percent=int(75*(fold-1)/total_folds))
             tr=stable[stable.fold!=fold];te=stable[stable.fold==fold];allheld=eligible[eligible.fold==fold]
-            if resume_run_id:
-                recovered=committed_fold(s3,bucket,prefix,int(fold),cohort_id,run_id,te,allheld,fold_plan,epochs,profile_name,fixed_batch,int(batch))
-                if recovered is not None:
-                    raw_stable[te.index],raw_eligible[allheld.index],_,saved=recovered
-                    inventory.update(saved)
-                    commit_name=f'fold_evidence/fold{fold}_COMMIT.json'
-                    inventory[commit_name]=sha(read(s3,bucket,prefix+commit_name))
-                    report(last_completed_fold=int(fold),last_fold_evidence_saved=True,stage='verified_fold_reused')
-                    continue
             if set(tr.label.unique())!={0,1}:raise ValueError('Training fold lacks class')
             def on_epoch(epoch,loss):
                 check_cancel()
@@ -162,57 +165,15 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel
                 check_cancel()
                 report(stage=phase,phase=phase,fold=int(fold),epoch=int(epoch),
                        epoch_completed=int(epoch-1),batch_completed=int(done),batches_total=int(total),
-                       progress_percent=int(75*((fold-1)+(epoch-1+done/max(total,1))/epochs)/total_folds),
-                         memory_cache_bytes=provider.cache_bytes,archive_downloads=provider.downloads)
-            if fixed_batch:
-                selected_batch,bench=int(batch),[]
-                report(selected_batch_size=selected_batch,batch_benchmark=[],training_profile=profile_name,batch_selection='fixed_comparison')
-            else:
-                selected_batch,bench=choose_fold_batch(tr,training_provider,'cuda',maximum=batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),report=lambda **f:report(**f))
-            def on_diagnostics(data):
-                report(**({"training_tensor_assessment":data} if data.get("phase")=="memory_assessment" else {"training_timing_last_epoch":data}))
-            with gpu_lane(cancelled=should_cancel):
-                model,history=train_fold(tr,training_provider,'cuda',epochs,selected_batch,on_epoch=on_epoch,on_batch=on_batch,gpu_guard=None,cache_enabled=False,cache_upload=False,cache_event=None,on_diagnostics=on_diagnostics)
+                       progress_percent=int(75*((fold-1)+(epoch-1+done/max(total,1))/epochs)/total_folds))
+            model,history=train_fold(tr,training_provider,'cuda',epochs,batch,on_epoch=on_epoch,on_batch=on_batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)
             check_cancel()
             report(cache_stats=dict(cache_counts),stage='scoring_heldout',phase='scoring_heldout',fold=int(fold),epoch=epochs,batch_completed=0,batches_total=0)
-            with gpu_lane(cancelled=should_cancel):
-                raw_stable[te.index]=predict(model,te,training_provider,'cuda',selected_batch,gpu_guard=None,cache_enabled=False,cache_upload=False,cache_event=None)
+            raw_stable[te.index]=predict(model,te,training_provider,'cuda',batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)
             check_cancel()
-            with gpu_lane(cancelled=should_cancel):
-                raw_eligible[allheld.index]=predict(model,allheld,training_provider,'cuda',selected_batch,gpu_guard=None,cache_enabled=False,cache_event=None)
+            raw_eligible[allheld.index]=predict(model,allheld,training_provider,'cuda',batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)
             put(f'models/fold{fold}.pt',save_model(model))
             put(f'history/fold{fold}.csv',pd.DataFrame(history).to_csv(index=False).encode())
-            # Persist raw held-out predictions and their row identities before fold commit.
-            stable_part=te.copy();stable_part['raw_print']=raw_stable[te.index]
-            eligible_part=allheld.copy();eligible_part['raw_print']=raw_eligible[allheld.index]
-            if not np.isfinite(stable_part.raw_print).all() or not np.isfinite(eligible_part.raw_print).all():
-                raise RuntimeError('Nonfinite fold held-out predictions')
-            for kind,table in [('stable',stable_part),('eligible',eligible_part)]:
-                b=io.BytesIO();table.to_parquet(b,index=False)
-                put(f'fold_evidence/fold{fold}_{kind}.parquet',b.getvalue())
-            fold_files=[f'models/fold{fold}.pt',f'history/fold{fold}.csv',
-                        f'fold_evidence/fold{fold}_stable.parquet',f'fold_evidence/fold{fold}_eligible.parquet']
-            put(f'fold_evidence/fold{fold}_COMMIT.json',{
-                'schema':'pprint-fold-evidence-v1','cohort_id':cohort_id,'run_id':run_id,
-                'fold':int(fold),'heldout_source_groups':sorted(str(g) for g in te.source_group.unique()),'fold_plan_sha256':fold_plan['sha256'],
-                'epochs':int(epochs),'batch_size':int(selected_batch),'training_profile':profile_name,'batch_selection':('fixed' if fixed_batch else 'adaptive'),'optimizer_updates_per_epoch':int(sum((len(g)+selected_batch-1)//selected_batch for _,g in tr.groupby(['dataset_id','page'],sort=False))),
-                'stable_rows':int(len(te)),'eligible_rows':int(len(allheld)),
-                'files':{name:inventory[name] for name in fold_files},
-                'training_authorised':False,'complete_run':False})
-            report(last_completed_fold=int(fold),last_fold_evidence_saved=True)
-
-            if max_folds==1:
-                check_cancel()
-                result={'schema':'pprint-one-fold-development-test-v1','status':'COMPLETED_DEVELOPMENT_TEST',
-                        'run_id':run_id,'cohort_id':cohort_id,'training_profile':profile_name,
-                        'fold':int(fold),'heldout_source_groups':sorted(str(g) for g in te.source_group.unique()),'fold_plan_sha256':fold_plan['sha256'],
-                        'epochs':int(epochs),'batch_size':int(selected_batch),
-                        'fold_commit':f'fold_evidence/fold{fold}_COMMIT.json',
-                        'training_authorised':False,'model_promotion_authorised':False,
-                        'full_oof':False,'calibration_performed':False}
-                put('development_test_summary.json',result)
-                report(stage='completed_development_test',phase='completed_development_test',last_completed_fold=int(fold))
-                return result
             del model;torch.cuda.empty_cache()
         if not np.isfinite(raw_stable).all() or not np.isfinite(raw_eligible).all():raise RuntimeError('Incomplete OOF scores')
         check_cancel()
@@ -228,20 +189,36 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=32,progress=None,should_cancel
         if not np.isfinite(calibrated).all():raise RuntimeError('Incomplete calibration')
         check_cancel()
         report(stage='publishing',progress_percent=95)
+        # Single post-fold selection on labelled stable OOF predictions only.
+        # Stable predictions are calibrated by models fitted without their fold.
+        from .pprint_threshold import select_threshold
+        stable_calibrated=np.full(len(stable),np.nan)
+        for fold in sorted(stable.fold.unique()):
+            check_cancel()
+            tr=stable.fold!=fold;te=stable.fold==fold
+            iso=IsotonicRegression(out_of_bounds='clip').fit(raw_stable[tr],stable.loc[tr,'label'])
+            stable_calibrated[te]=iso.predict(raw_stable[te])
+        if not np.isfinite(stable_calibrated).all(): raise RuntimeError('Incomplete stable calibrated OOF')
+        stable_oof=stable[['fold','source_group','label']].copy()
+        stable_oof['p_print']=stable_calibrated
+        threshold_result=select_threshold(stable_oof)
+        threshold_result.update(run_id=run_id, cohort_id=cohort_id)
+        put('threshold/pooled_oof_selection.json',threshold_result)
         eligible['raw_print']=raw_eligible;eligible['p_print']=calibrated
         # Diagnostic probabilities only: no unsafe claim of registered policy equivalence.
         eligible['decision']='UNCERTAIN'
         eligible.loc[calibrated>=.995,'decision']='PRINT_CANDIDATE'
         buffer=io.BytesIO();eligible.to_parquet(buffer,index=False);put('tables/oof_predictions.parquet',buffer.getvalue())
         summary={'schema':'pprint-oof-development-v1','run_id':run_id,'cohort_id':cohort_id,
-                 'folds':total_folds,'fold_plan_sha256':fold_plan['sha256'],'eligible':len(eligible),'status':'DEVELOPMENT_OOF_SCORED','training_profile':profile_name,'epochs':int(epochs),'requested_batch_size':int(batch),
+                 'folds':len(foldmap),'eligible':len(eligible),'status':'DEVELOPMENT_OOF_SCORED',
                  'policy_replay':'NOT_VALIDATED','catastrophic_safety':'NOT_TESTED',
                  'independent_validation':'NOT_TESTED','training_authorised':False,
-                 'model_promotion_authorised':False}
+                 'model_promotion_authorised':False,
+                 'pooled_oof_threshold':threshold_result}
         put('development_summary.json',summary)
         check_cancel()
         s3.put_object(Bucket=bucket,Key=prefix+'COMMIT.json',Body=json.dumps({'schema':'pprint-development-run-v1','files':inventory,'training_authorised':False}).encode())
         return summary
 
     finally:
-        provider.close()
+        if tensor_cache is not None:tensor_cache.close()
