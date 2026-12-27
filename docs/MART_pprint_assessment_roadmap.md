@@ -18,12 +18,52 @@ threshold, counts and limitations. If no threshold qualifies, all decisions
 are UNCERTAIN. Threshold selection and development scoring share OOF data, so
 the reported precision is selection-biased, not independent validation.
 
-The frozen incumbent keeps its existing policy. A final challenger is not yet
-produced by this trainer: its calibration cohort must be separate from both
-the development cohort used for final-model training and the independent
-validation cohort. Resume and one-fold jobs remain disabled until their fold
-evidence handling is implemented. Whole-page overlay results are not a full
-challenger replacement-policy replay.
+The frozen incumbent keeps its existing policy. The final development trainer
+fits one CNN on all source groups' stable training samples. A separate prepared
+auxiliary cohort is explicitly partitioned by source group: one partition fits
+the calibrator and the other selects a threshold from the final CNN's scores.
+The selected threshold is development evidence, not an independent precision
+estimate. If no threshold qualifies, the saved policy selects no PRINT pixels.
+
+The trainer checks source-group names, dataset identities and exact observed
+page hashes for overlap across these roles. Those checks cannot prove that
+different or edited scans are unrelated. Record and review acquisition provenance
+before training or independent evaluation.
+
+### Running final development training
+
+1. Prepare the development cohort and a separate auxiliary cohort. Use the
+   cohort inspector to list the auxiliary source groups; assign every group
+   exclusively to calibration or threshold selection. Each partition must
+   include both binary truth classes.
+2. Select the development cohort and provide its committed OOF run ID in the
+   final-training form. Run **Verify final training inputs**, then start the
+   GPU job. The same contract can be called via `POST /api/pprint-training/final/preflight`
+   and `POST /api/pprint-training/final/train` with JSON fields `cohort_id`,
+   `development_run_id`, `auxiliary_cohort_id`, `calibration_groups`, and
+   `threshold_groups`.
+3. Use the existing job status to obtain the final run ID, then inspect
+   `GET /api/pprint-training/final/runs/{run_id}`. Committed artifacts live at
+   `music_annotation_evidence/v89_p_print/final_runs/{run_id}/`: model,
+   calibrator, threshold, checkpoint replay, selection predictions and summary.
+   The job is development-only; it does not authorise promotion.
+
+### Gold-standard test evidence
+
+The intended separate namespace is
+`music_annotation_evidence/v89_p_print/gold_standard_testing/`. No folder,
+data, import workflow or independent-test lock is created by final training.
+The gold-standard paired scans, reviewed masks and registered clean references
+have not yet been transferred. Keep them out of development and auxiliary
+cohorts. Do not run them through the current development-only p_print builder;
+an independent-role import and overlap audit must be implemented before use.
+Test evidence must be locked and audited against all development, calibration
+and threshold-selection sources before the frozen final model is evaluated.
+
+Resume and one-fold jobs remain disabled until their fold evidence handling is
+implemented. Whole-page overlay results are not a full challenger
+replacement-policy replay, and final-model independent assessment is not yet
+implemented.
 
 ## Objective
 Determine whether a new p_print challenger improves printed-notation preservation over the frozen incumbent without unacceptable annotation retention or musical-component damage. Keep the trainer and assessment useful for future challengers, not just C.2.

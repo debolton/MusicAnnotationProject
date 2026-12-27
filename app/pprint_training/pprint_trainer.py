@@ -234,6 +234,14 @@ def predict(model,frame,provider,device,batch,on_batch=None,gpu_guard=None,cache
  return np.asarray(scores)
 def save_model(model):
  b=io.BytesIO();torch.save(model.cpu().state_dict(),b);return b.getvalue()
+def replay_model(model,checkpoint,frame,provider,device,batch,gpu_guard=None):
+ model.to(device)
+ clone=TopologyCNN().to(device)
+ clone.load_state_dict(torch.load(io.BytesIO(checkpoint),map_location=device,weights_only=True),strict=True)
+ before=predict(model,frame,provider,device,batch,gpu_guard=gpu_guard)
+ after=predict(clone,frame,provider,device,batch,gpu_guard=gpu_guard)
+ if not np.array_equal(before,after):raise RuntimeError('Final checkpoint prediction replay failed')
+ return before
 def smoke(arrays,frame):
  seed();a=padded(arrays);x=patches(a,frame.y.to_numpy(),frame.x.to_numpy());y=torch.tensor(frame.label.to_numpy(np.int64))
  model=TopologyCNN();opt=torch.optim.AdamW(model.parameters(),lr=.001,weight_decay=.0001);losses=[]

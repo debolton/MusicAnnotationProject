@@ -91,6 +91,7 @@ def inspect_cohort(s3,bucket,cohort_id):
         blocked_reason=str(exc)
     return {'cohort_id':cohort_id,'dataset_ids':[r['dataset_id'] for r in releases],
             'pages':definition['pages'],'source_groups':definition['source_groups'],
+            'source_group_names':sorted(eligible.source_group.astype(str).unique().tolist()),
             'stable_samples':len(stable),'eligible_pixels':len(eligible),
             'trainable':trainable,'training_blocked_reason':blocked_reason,
             'training_authorised':False}
