@@ -17,9 +17,9 @@ Workflow stages remain:
 -->
 
 <nav class="workflow-steps" aria-label="Training workflow">
-  <a href="/dataset-ingestion" data-workflow-step="ingestion"><span class="workflow-steps__number">01</span><span><b>Ingest</b><small>Page + authoritative mask</small></span></a>
+  <a href="{{ '/paired-scan-ingestion' if request.url.path in ['/paired-scan-ingestion', '/paired-scan-review'] else '/dataset-ingestion' }}" data-workflow-step="ingestion"><span class="workflow-steps__number">01</span><span><b>Ingest</b><small>Page + authoritative mask</small></span></a>
   <i aria-hidden="true">›</i>
-  <a href="/training-library" data-workflow-step="review"><span class="workflow-steps__number">02</span><span><b>Review</b><small>Tile-level QA</small></span></a>
+  <a href="{{ '/paired-scan-review' if request.url.path in ['/paired-scan-ingestion', '/paired-scan-review'] else '/training-library' }}" data-workflow-step="review"><span class="workflow-steps__number">02</span><span><b>Review</b><small>Tile-level QA</small></span></a>
   <i aria-hidden="true">›</i>
   <a href="/dataset-releases" data-workflow-step="release"><span class="workflow-steps__number">03</span><span><b>Create dataset</b><small>Immutable release</small></span></a>
   <i aria-hidden="true">›</i>

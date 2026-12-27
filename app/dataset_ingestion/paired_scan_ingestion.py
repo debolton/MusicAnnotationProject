@@ -3,6 +3,7 @@
 YOLO drafts are provisional. Only human-approved masks become authoritative.
 """
 from __future__ import annotations
+import base64
 import hashlib
 import json
 import os
@@ -20,6 +21,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from . import storage as store
+from app.pdf_upload import iter_pdf_pages, pdf_page_count
 # Registration is inlined below from paired_scan_registration_fix.py
 
 
@@ -106,6 +108,88 @@ REG = {'max_feature_dimension': 1800, 'sift_features': 6000,
        'ratio_test': .75, 'ransac_threshold': 3.0,
        'minimum_matches': 20, 'minimum_inliers': 18,
        'minimum_inlier_percentage': 55.0}
+TILED_REG = {'rows': 4, 'columns': 3, 'overlap': .15, 'sift_features': 9000}
+
+
+def tiled_alignment(clean, returned):
+    """Propose one global homography from matches constrained to overlapping tiles."""
+    if clean.ndim != 2 or returned.ndim != 2:
+        raise ValueError('Grayscale images required')
+    h, w = clean.shape
+    rh, rw = returned.shape
+    factor = min(1.0, REG['max_feature_dimension'] / max(h, w))
+    width, height = max(1, round(w * factor)), max(1, round(h * factor))
+    clahe = cv2.createCLAHE(2.0, (8, 8))
+    sift = cv2.SIFT_create(nfeatures=TILED_REG['sift_features'], contrastThreshold=.015, edgeThreshold=15)
+    clean_small = cv2.resize(clean, (width, height), interpolation=cv2.INTER_LINEAR)
+    returned_small = cv2.resize(returned, (width, height), interpolation=cv2.INTER_LINEAR)
+    ck, cd = sift.detectAndCompute(clahe.apply(clean_small), None)
+    rk, rd = sift.detectAndCompute(clahe.apply(returned_small), None)
+    if cd is None or rd is None or len(ck) < 2 or len(rk) < 2:
+        raise ValueError('Missing tiled SIFT descriptors')
+    cp = np.float32([point.pt for point in ck])
+    rp = np.float32([point.pt for point in rk])
+    matches = {}
+    matcher = cv2.BFMatcher()
+    rows, cols, overlap = TILED_REG['rows'], TILED_REG['columns'], TILED_REG['overlap']
+    for y in range(rows):
+        for x in range(cols):
+            x0, x1 = (x - overlap) * width / cols, (x + 1 + overlap) * width / cols
+            y0, y1 = (y - overlap) * height / rows, (y + 1 + overlap) * height / rows
+            ci = np.flatnonzero((cp[:, 0] >= x0) & (cp[:, 0] < x1) & (cp[:, 1] >= y0) & (cp[:, 1] < y1))
+            ri = np.flatnonzero((rp[:, 0] >= x0) & (rp[:, 0] < x1) & (rp[:, 1] >= y0) & (rp[:, 1] < y1))
+            if len(ci) < 2 or len(ri) < 2:
+                continue
+            for pair in matcher.knnMatch(rd[ri], cd[ci], k=2):
+                if len(pair) != 2 or pair[0].distance >= REG['ratio_test'] * pair[1].distance:
+                    continue
+                match = pair[0]
+                source, target = int(ri[match.queryIdx]), int(ci[match.trainIdx])
+                if source not in matches or match.distance < matches[source][1]:
+                    matches[source] = (target, match.distance)
+    unique = []
+    targets = set()
+    for source, (target, distance) in sorted(matches.items(), key=lambda item: (item[1][1], item[0])):
+        if target not in targets:
+            unique.append((source, target))
+            targets.add(target)
+    if len(unique) < REG['minimum_matches']:
+        raise ValueError('Insufficient tiled feature matches')
+    src = np.float32([rk[source].pt for source, _ in unique])
+    dst = np.float32([ck[target].pt for _, target in unique])
+    matrix, inlier = cv2.findHomography(src, dst, cv2.RANSAC, REG['ransac_threshold'] * factor,
+                                         maxIters=15000, confidence=.999)
+    if matrix is None or inlier is None or not np.isfinite(matrix).all():
+        raise ValueError('Tiled homography failed')
+    count = int(inlier.sum())
+    percentage = 100 * count / len(unique)
+    if count < REG['minimum_inliers'] or percentage < REG['minimum_inlier_percentage']:
+        raise ValueError(f'Tiled RANSAC support insufficient: {count} / {len(unique)}')
+    points = dst[inlier.ravel() > 0]
+    quadrants = set(zip((points[:, 0] >= width / 2).astype(int),
+                        (points[:, 1] >= height / 2).astype(int)))
+    if len(quadrants) < 3:
+        raise ValueError('Tiled inliers concentrated in too few page quadrants')
+    homography = np.diag([w / width, h / height, 1.0]) @ matrix @ np.diag([width / rw, height / rh, 1.0])
+    corners = np.float32([[[0, 0]], [[rw - 1, 0]], [[rw - 1, rh - 1]], [[0, rh - 1]]])
+    mapped = cv2.perspectiveTransform(corners, homography).reshape(-1, 2)
+    if not np.isfinite(mapped).all() or cv2.contourArea(mapped.astype(np.float32), oriented=True) <= 0:
+        raise ValueError('Degenerate or flipped tiled transform')
+    aligned = cv2.warpPerspective(returned, homography, (w, h), flags=cv2.INTER_CUBIC, borderValue=255)
+    valid = cv2.warpPerspective(np.full(returned.shape, 255, np.uint8), homography, (w, h),
+                                flags=cv2.INTER_NEAREST) > 0
+    coverage = float(valid.mean())
+    if coverage < .5:
+        raise ValueError('Less than 50% page overlap')
+    agreement = _agreement(clean, aligned, valid)
+    if not all(np.isfinite(value) for value in agreement.values()):
+        raise ValueError('Invalid tiled registration agreement')
+    diagnostics = {'method': 'tiled', 'matches': len(unique), 'inliers': count,
+                   'inlier_percentage': round(percentage, 2), 'inlier_quadrants': len(quadrants),
+                   'overlap_fraction': coverage, 'agreement': agreement,
+                   'registration_settings': dict(REG), 'tiled_settings': dict(TILED_REG),
+                   'gate': 'HUMAN_REVIEW_ONLY'}
+    return homography, aligned, diagnostics
 
 # Provisional settings. Override with the three original Notebook 01 config values.
 YOLO_MODEL_PATH = Path(os.getenv('PAIRED_SCAN_YOLO_MODEL', str(Path(__file__).resolve().parents[2] / 'frozen/yolo_detector/best.pt')))
@@ -330,44 +414,115 @@ def candidate_outputs(batch_id, page, clean, aligned, record):
     return version
 
 
+async def uploaded_pages(uploads):
+    """Expand uploaded PDFs into pages, preserving source identity and order."""
+    if not uploads or len(uploads) > MAX_PAGES:
+        raise HTTPException(422, 'Each set must contain 1 to 100 pages')
+    pages = []
+    for upload in uploads:
+        name = Path((upload.filename or '').replace('\\', '/')).name
+        suffix = Path(name).suffix.lower()
+        if suffix not in ALLOWED | {'.pdf'}:
+            raise HTTPException(400, f'Unsupported file type: {name}')
+        data = await upload.read(MAX_FILE + 1)
+        if len(data) > MAX_FILE:
+            raise HTTPException(413, 'File exceeds 35 MB')
+        if suffix == '.pdf':
+            count = pdf_page_count(data)
+            if len(pages) + count > MAX_PAGES:
+                raise HTTPException(422, 'Each set must contain 1 to 100 pages')
+            source_hash = digest(data)
+            for number, image in iter_pdf_pages(data):
+                array = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2GRAY)
+                if array.size > MAX_PIXELS or min(array.shape) < 100:
+                    raise HTTPException(422, 'Unreadable, oversized or undersized image')
+                pages.append({'name': f'{name} - page {number}', 'stem': f'{Path(name).stem} - page {number}',
+                              'data': png(array), 'source_name': name, 'source_page': number,
+                              'source_sha256': source_hash})
+        else:
+            grayscale(data)
+            pages.append({'name': name, 'stem': Path(name).stem.strip(), 'data': data})
+        if len(pages) > MAX_PAGES:
+            raise HTTPException(422, 'Each set must contain 1 to 100 pages')
+    return pages
+
+
+@router.post('/preview')
+async def preview_uploads(clean: Annotated[list[UploadFile], File()],
+                          returned: Annotated[list[UploadFile], File()]):
+    result = {}
+    for role, uploads in (('clean', clean), ('returned', returned)):
+        pages = await uploaded_pages(uploads)
+        result[role] = []
+        for page in pages:
+            image = grayscale(page['data'])
+            scale = min(1, 200 / max(image.shape))
+            height, width = image.shape
+            thumb = cv2.resize(image, (max(1, round(width * scale)), max(1, round(height * scale))),
+                               interpolation=cv2.INTER_AREA)
+            result[role].append({'name': page['name'], 'stem': page['stem'],
+                                 'thumbnail': base64.b64encode(png(thumb)).decode('ascii')})
+    return result
+
+
 @router.post('/batches')
 async def create_batch(name: Annotated[str, Form()], source_group: Annotated[str, Form()],
                        clean: Annotated[list[UploadFile], File()],
                        returned: Annotated[list[UploadFile], File()],
-                       edition: Annotated[str, Form()] = ''):
+                       edition: Annotated[str, Form()] = '',
+                       pairs: Annotated[str, Form()] = ''):
     if not (1 <= len(name.strip()) <= 120 and 1 <= len(source_group.strip()) <= 120):
         raise HTTPException(422, 'Batch name and source group required')
     if not clean or not returned or len(clean) > MAX_PAGES or len(returned) > MAX_PAGES:
         raise HTTPException(422, 'Each set must contain 1 to 100 scans')
     sets = {}
-    for role, uploads in (('clean', clean), ('returned', returned)):
-        records = {}
-        for upload in uploads:
-            stem = filename_stem(upload.filename or '')
-            if stem in records:
-                raise HTTPException(422, f'Duplicate {role} page stem: {stem}')
-            data = await upload.read(MAX_FILE + 1)
-            if len(data) > MAX_FILE:
-                raise HTTPException(413, 'File exceeds 35 MB')
-            grayscale(data)
-            records[stem] = (upload.filename, data)
-        sets[role] = records
-    if set(sets['clean']) != set(sets['returned']):
-        raise HTTPException(422, {'message': 'Filename stems must match exactly',
-            'unmatched_clean': sorted(set(sets['returned']) - set(sets['clean'])),
-            'unmatched_returned': sorted(set(sets['clean']) - set(sets['returned']))})
+    if pairs:
+        clean_pages = await uploaded_pages(clean)
+        returned_pages = await uploaded_pages(returned)
+        try:
+            mapping = json.loads(pairs)
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(422, 'Invalid page pairing') from exc
+        if (not isinstance(mapping, list) or len(mapping) != len(clean_pages)
+                or len(mapping) != len(returned_pages)
+                or any(not isinstance(i, int) or isinstance(i, bool) for i in mapping)
+                or sorted(mapping) != list(range(len(returned_pages)))):
+            raise HTTPException(422, 'Every clean and returned page must be paired exactly once')
+        sets = {
+            'clean': {f'page-{i + 1:04d}': page for i, page in enumerate(clean_pages)},
+            'returned': {f'page-{i + 1:04d}': returned_pages[j] for i, j in enumerate(mapping)},
+        }
+    else:
+        for role, uploads in (('clean', clean), ('returned', returned)):
+            records = {}
+            for upload in uploads:
+                stem = filename_stem(upload.filename or '')
+                if stem in records:
+                    raise HTTPException(422, f'Duplicate {role} page stem: {stem}')
+                data = await upload.read(MAX_FILE + 1)
+                if len(data) > MAX_FILE:
+                    raise HTTPException(413, 'File exceeds 35 MB')
+                grayscale(data)
+                records[stem] = {'name': upload.filename, 'data': data}
+            sets[role] = records
+        if set(sets['clean']) != set(sets['returned']):
+            raise HTTPException(422, {'message': 'Filename stems must match exactly',
+                'unmatched_clean': sorted(set(sets['returned']) - set(sets['clean'])),
+                'unmatched_returned': sorted(set(sets['clean']) - set(sets['returned']))})
     batch_id = uuid4().hex
     pages = {}
     for stem in sorted(sets['clean']):
         record = {'status': 'UPLOADED', 'review': None, 'registration': None, 'registration_review': None, 'mask_revision': None,
                   'files': {}, 'pair_id': None}
         for role in ('clean', 'returned'):
-            filename, data = sets[role][stem]
+            source = sets[role][stem]
+            filename, data = source['name'], source['data']
             path = page_path(batch_id, stem, f'{role}_original.bin')
             write_verified(path, data, if_none=True)
             record['files'][role] = {'name': filename, 'sha256': digest(data),
                                     'bytes': len(data),
                                     'path': f'pages/{stem}/{role}_original.bin'}
+            record['files'][role].update({k: source[k] for k in ('source_name', 'source_page', 'source_sha256') if k in source})
         pages[stem] = record
     m = {'batch_id': batch_id, 'name': name.strip(), 'source_group': source_group.strip(),
          'edition': edition.strip()[:200], 'created_utc': utc(), 'state': 'DRAFT',
@@ -402,7 +557,8 @@ def get_batch(batch_id: str):
     return {k: m[k] for k in ('batch_id', 'name', 'source_group', 'edition', 'state', 'lock_id')} | {
         'processing_state': m.get('processing_state','DRAFT'), 'statistics': batch_statistics(m), 'pages': [{'page': p, **{k: r[k] for k in ('status', 'registration', 'review', 'pair_id')},
                    'candidate_version': r.get('candidate_version'), 'failure': r.get('failure'), 'files': r.get('files'),
-                     'registration_review': r.get('registration_review'), 'mask_revision': r.get('mask_revision')}
+                     'registration_review': r.get('registration_review'), 'mask_revision': r.get('mask_revision'),
+                     'pending_tiled_proposal': r.get('pending_tiled_proposal')}
                   for p, r in sorted(m['pages'].items())]}
 
 
@@ -790,13 +946,26 @@ def publish_batch(batch_id: str, request: Publish):
 async def import_and_process(name: Annotated[str, Form()], source_group: Annotated[str, Form()],
                              clean: Annotated[list[UploadFile], File()],
                              returned: Annotated[list[UploadFile], File()],
-                             edition: Annotated[str, Form()] = ''):
-    created = await create_batch(name, source_group, clean, returned, edition)
+                             edition: Annotated[str, Form()] = '',
+                             pairs: Annotated[str, Form()] = ''):
+    created = await create_batch(name, source_group, clean, returned, edition, pairs)
     return request_processing(created['batch_id'])
 
 @router.post('/batches/{batch_id}/pages/{page}/retry-alignment')
 def retry_alignment(batch_id: str, page: str):
-    raise HTTPException(409, 'Automatic retry is disabled. Registration rescue requires a separate audited human workflow.')
+    def queue(m):
+        r = page_record(m, page)
+        if m['state'] != 'DRAFT' or r['status'] not in ('RESCUE_REQUIRED', 'REGISTRATION_FAILED'):
+            raise HTTPException(409, 'Only failed pages in draft batches can be retried')
+        if m.get('processing_state') in ('RUNNING', 'QUEUED'):
+            raise HTTPException(409, 'Wait for the background worker to stop')
+        if r.get('pending_tiled_proposal') or (r.get('failure') or {}).get('tiled_attempted'):
+            raise HTTPException(409, 'Tiled registration has already been attempted')
+        r['status'] = 'TILED_PENDING'
+        m['processing_state'] = 'QUEUED'
+        m['processing_updated_utc'] = utc()
+    mutate(batch_id, queue)
+    return {'batch_id': batch_id, 'page': page, 'processing_state': 'QUEUED'}
 
 @router.post('/batches/{batch_id}/finish')
 def finish_batch(batch_id: str):
@@ -814,12 +983,27 @@ def finish_batch(batch_id: str):
         return publish_batch(batch_id, Publish(lock_id=lock_id))
 
 # Background ingestion execution is owned by a dedicated S3-fenced worker.
-from .paired_scan_worker import (request_processing, control_processing,
+from .paired_scan_worker import (request_processing, control_processing, mutate,
                                  rescue_entry, batch_statistics, IngestionWorker)
 
 
 # Rescue proposals are explicitly requested by operators; never invoked by the worker.
 from .paired_scan_rescue import propose as rescue_propose, METHODS as RESCUE_METHODS
+
+
+def create_tiled_proposal(batch_id, page, clean, returned, originals):
+    matrix, aligned, diagnostics = tiled_alignment(clean, returned)
+    proposal_id = uuid4().hex
+    preview = png(aligned)
+    evidence = {'proposal_id': proposal_id, 'batch_id': batch_id, 'page': page, 'created_utc': utc(),
+                'source_sha256': {role: digest(originals[role]) for role in ('clean', 'returned')},
+                'method': 'tiled', 'matrix': matrix.tolist(), 'diagnostics': diagnostics,
+                'aligned_sha256': digest(preview), 'decision': 'PENDING',
+                'scientific_acceptance': 'NOT_VALIDATED'}
+    base = f'rescue/{proposal_id}'
+    write_verified(page_path(batch_id, page, base + '/preview.png'), preview, if_none=True)
+    write_verified(page_path(batch_id, page, base + '/proposal.json'), canonical(evidence), if_none=True)
+    return proposal_id, diagnostics
 
 class RescueProposal(BaseModel):
     method: str
@@ -887,7 +1071,7 @@ def rescue_preview(batch_id:str,page:str,proposal_id:str):
                     media_type='image/png',headers={'Cache-Control':'no-store'})
 
 def _rescue_commit(batch_id, page, proposal):
-    """Idempotent promotion of an explicitly accepted proposal; never alter SIFT gate."""
+    """Idempotent promotion of an explicitly accepted proposal."""
     source = proposal['source_sha256']
     raw_clean = read_obj(page_path(batch_id, page, 'clean_original.bin'))
     raw_returned = read_obj(page_path(batch_id, page, 'returned_original.bin'))
@@ -895,17 +1079,24 @@ def _rescue_commit(batch_id, page, proposal):
         raise HTTPException(409, 'Rescue source images changed')
     clean, returned = grayscale(raw_clean), grayscale(raw_returned)
     matrix = np.asarray(proposal['matrix'], dtype=np.float64)
-    if matrix.shape != (2, 3) or not np.isfinite(matrix).all():
-        raise HTTPException(409, 'Invalid rescue affine matrix')
-    aligned = cv2.warpAffine(returned, matrix, (clean.shape[1], clean.shape[0]),
-                             flags=cv2.INTER_LINEAR, borderValue=255)
+    if not np.isfinite(matrix).all():
+        raise HTTPException(409, 'Invalid rescue matrix')
+    if proposal.get('method') == 'tiled' and matrix.shape == (3, 3):
+        H = matrix
+        aligned = cv2.warpPerspective(returned, H, (clean.shape[1], clean.shape[0]),
+                                      flags=cv2.INTER_CUBIC, borderValue=255)
+    elif proposal.get('method') != 'tiled' and matrix.shape == (2, 3):
+        H = np.vstack([matrix, [0., 0., 1.]])
+        aligned = cv2.warpAffine(returned, matrix, (clean.shape[1], clean.shape[0]),
+                                 flags=cv2.INTER_LINEAR, borderValue=255)
+    else:
+        raise HTTPException(409, 'Invalid rescue matrix')
     aligned_bytes = png(aligned)
     if digest(aligned_bytes) != proposal['aligned_sha256']:
         raise HTTPException(409, 'Rescue preview does not match recorded transformation')
     saved_preview = read_obj(page_path(batch_id, page, f"rescue/{proposal['proposal_id']}/preview.png"))
     if saved_preview != aligned_bytes:
         raise HTTPException(409, 'Stored preview bytes differ from registered image')
-    H = np.vstack([matrix, [0., 0., 1.]])
     objects = {'clean.png': png(clean), 'returned_aligned.png': aligned_bytes,
                'homography.json': canonical(H.tolist())}
     for name, data in objects.items():
@@ -935,9 +1126,10 @@ def rescue_decision(batch_id: str, page: str, request: RescueDecision):
         if prior is None:
             if r['status'] == 'NEEDS_REVIEW':
                 raise HTTPException(409, 'Page already registered')
+            path = 'REGISTERED_TILED_RESCUE' if proposal['method'] == 'tiled' else 'REGISTERED_MANUAL_RESCUE'
             decision = {'proposal_id': request.proposal_id, 'decision': request.decision,
                         'notes': request.notes[:2000], 'decided_utc': utc(),
-                        'registration_path': 'REGISTERED_MANUAL_RESCUE' if request.decision == 'ACCEPT' else None,
+                        'registration_path': path if request.decision == 'ACCEPT' else None,
                         'acceptance_basis': 'EXPLICIT_OPERATOR_VISUAL_ACCEPTANCE',
                         'original_ransac_gate': 'UNCHANGED'}
             write_verified(decision_path, canonical(decision), if_none=True)
@@ -946,6 +1138,9 @@ def rescue_decision(batch_id: str, page: str, request: RescueDecision):
             if decision.get('decision') != request.decision:
                 raise HTTPException(409, 'Conflicting immutable rescue decision')
         if request.decision == 'REJECT':
+            if r.get('pending_tiled_proposal') == request.proposal_id:
+                r['pending_tiled_proposal'] = None
+                save_manifest(batch_id, m, etag)
             return {**decision, 'status': r['status']}
         if r['status'] == 'NEEDS_REVIEW':
             if r.get('rescue_proposal_id') != request.proposal_id:
@@ -960,7 +1155,7 @@ def rescue_decision(batch_id: str, page: str, request: RescueDecision):
         version = _resume_candidate(batch_id, page, clean, aligned, r)
         old_failure = r.get('failure')
         r.update(status='NEEDS_REVIEW', rescue_proposal_id=request.proposal_id,
-                 registration_path='REGISTERED_MANUAL_RESCUE',
+                 registration_path=decision['registration_path'], pending_tiled_proposal=None,
                  registration={'automatic_gate': 'FAIL', 'rescue_method': proposal['method'],
                                'rescue_proposal_id': request.proposal_id,
                                'rescue_diagnostics': proposal['diagnostics'],

@@ -12,6 +12,19 @@ license: mit
 
 Add in paired scan page ingestion - A5_N88 trainer will require annotated/clean scan pairs to train.  These are not otherwise available through the 'normal' ingestion route as the MART starts from the position that it needs to clean the annotated music, and no clean version exists.
 
+Paired scan ingestion and review are separate pages. Select clean and returned
+images or PDFs, preview their pages, and match each clean page to one returned
+page by dragging thumbnails or using the dropdowns. Unique matching filename
+stems are suggested; PDF page suggestions also require matching PDF names and
+page numbers. Every page must be paired before import. Uploads are limited to
+35 MB per file and 100 pages per set. Processing runs in the background; the
+review page retains registration rescue and mask approval. Its batch summary
+shows publication readiness and provides the Finish & Publish action.
+Registration first tries full-page matching, then a tiled matching proposal.
+Tiled proposals require explicit visual acceptance; if unsuccessful or rejected,
+manual registration rescue remains available. Existing failed draft pages can
+be queued for the tiled attempt from the review page.
+
 # Music Annotation Removal Tool - HF-06.1 Alpha
 
 Bug fixes. 

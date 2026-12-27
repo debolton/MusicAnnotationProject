@@ -1,4 +1,4 @@
-"""S3-backed, fenced single-page ingestion worker. No automatic registration retries."""
+"""S3-backed, fenced single-page ingestion worker."""
 import json, re, threading, uuid, time, logging
 from datetime import datetime, timezone, timedelta
 from fastapi import HTTPException
@@ -17,7 +17,8 @@ def statistics(m):
     return dict(total=len(statuses),registered=sum(x in ('REGISTRATION_REVIEW','NEEDS_REVIEW','REVIEWED') for x in statuses),awaiting_review=sum(x in ('REGISTRATION_REVIEW','NEEDS_REVIEW') for x in statuses),rescue_required=sum(x in ('RESCUE_REQUIRED','REGISTRATION_FAILED') for x in statuses),failed_other=statuses.count('FAILED_OTHER'),completed=done,remaining=len(statuses)-done)
 batch_statistics=statistics
 def rescue_entry(batch_id,page,r):
-    return dict(batch_id=batch_id,page=page,status=r['status'],failure=r.get('failure'),files=r.get('files'))
+    return dict(batch_id=batch_id,page=page,status=r['status'],failure=r.get('failure'),files=r.get('files'),
+                pending_tiled_proposal=r.get('pending_tiled_proposal'))
 def mutate(batch_id, fn):
     p=mod()
     for _ in range(8):
@@ -137,6 +138,8 @@ class IngestionWorker:
         p=mod();m,_=p.load_manifest(batch);r=m['pages'][page]
         if r['status'] in TERMINAL:return
         stage='registration'
+        first_failure=None
+        tiled_attempted=False
         try:
             originals={}
             for role in ('clean','returned'):
@@ -148,7 +151,28 @@ class IngestionWorker:
             if recovered:
                 aligned,objects,diag=recovered
             else:
-                aligned,H,diag=p.aligned_pair(clean,returned)
+                if r['status']=='TILED_PENDING':
+                    first_failure=r.get('failure') or {'reason':'Previous registration failed'}
+                else:
+                    try:
+                        aligned,H,diag=p.aligned_pair(clean,returned)
+                    except (ValueError,p.cv2.error) as exc:
+                        first_failure={'reason':str(exc), 'registration_settings':dict(p.REG)}
+                if first_failure is not None:
+                    tiled_attempted=True
+                    proposal,diagnostics=p.create_tiled_proposal(batch,page,clean,returned,originals)
+                    self.check(batch,token)
+                    def tiled_ready(m):
+                        x=m['pages'][page]
+                        if x['status'] in TERMINAL:return
+                        x.update(status='RESCUE_REQUIRED', pending_tiled_proposal=proposal,
+                                 registration={'automatic_gate':'FAIL','error':first_failure.get('reason')},
+                                 failure={'reason':first_failure.get('reason'), 'stage':'registration',
+                                          'original_failure':first_failure, 'tiled_attempted':True,
+                                          'tiled_diagnostics':diagnostics, 'timestamp':iso()})
+                        m['processing_updated_utc']=iso()
+                    mutate(batch,tiled_ready)
+                    return
                 objects={'clean.png':p.png(clean),'returned_aligned.png':p.png(aligned),'homography.json':p.canonical(H.tolist())}
                 for name,data in objects.items():p._immutable_page_object(batch,page,name,data)
             stage='candidate'
@@ -172,6 +196,8 @@ class IngestionWorker:
             match=re.search(r'RANSAC support insufficient:\s*(\d+)\s*/\s*(\d+)',reason)
             if match:inliers,matches=map(int,match.groups())
             failure=dict(reason=reason,stage=stage,matches=matches,inliers=inliers,timestamp=iso(),registration_config_sha256=p.digest(p.canonical(p.REG)),registration_settings=p.REG)
+            if tiled_attempted:
+                failure.update(tiled_attempted=True, original_failure=first_failure, tiled_failure=reason)
             def fail(m):
                 x=m['pages'][page]
                 if x['status'] in TERMINAL:return

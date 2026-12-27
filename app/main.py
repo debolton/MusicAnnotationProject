@@ -466,7 +466,11 @@ def model_evaluation_page(request:Request):
 app.include_router(paired_scan_router)
 @app.get('/paired-scan-ingestion',response_class=HTMLResponse)
 async def paired_scan_ingestion_page(request:Request):
-    return templates.TemplateResponse('paired_scan_ingestion.html',{'request':request})
+    return templates.TemplateResponse('paired_scan_ingestion.html',{'request':request, 'review': False})
+
+@app.get('/paired-scan-review', response_class=HTMLResponse)
+async def paired_scan_review_page(request: Request):
+    return templates.TemplateResponse('paired_scan_ingestion.html', {'request': request, 'review': True})
 
 # Step 7 (UNUSUAL) - A5_N88 dataset creation (CONSIDER HOW THIS ATTACHES AS DIFFERENT TO OTHER PAGES)
 from app.a5_dataset_release.a5_native_mount import mount_a5_native

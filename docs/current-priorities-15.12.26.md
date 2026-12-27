@@ -189,6 +189,12 @@ Before another full OOF run:
 
 # 2. Priority 2: Complete paired-scan background ingestion
 
+**Update, 27 December 2026:** The no-automatic-rescue policy below is superseded.
+After a full-page registration failure, the worker now attempts tiled matching
+and presents any resulting proposal for explicit visual acceptance. Manual
+rescue remains available, and existing failed draft pages can be explicitly
+queued for the tiled attempt. The original full-page thresholds are unchanged.
+
 ## 2.1 Current problem
 
 The existing paired-scan ingestion application processes alignment synchronously inside HTTP requests.

@@ -21,6 +21,8 @@
   let qaLastHover = null;
   let qaRenderPending = false;
   let qaBusy = false;
+  let finishing = false;
+  let batchLoadVersion = 0;
 
   // ============================================================
   // General helpers
@@ -95,6 +97,42 @@
     return span;
   }
 
+  function updateFinish() {
+    const batch = state.batch;
+    const button = $('psi-finish');
+    const status = $('psi-finish-status');
+    if (!batch) {
+      button.disabled = true;
+      status.textContent = 'Select a batch to see its publication status.';
+      return;
+    }
+
+    const total = batch.pages.length;
+    const remaining = batch.pages.filter(page => page.status !== 'REVIEWED').length;
+    const publishable = ['DRAFT', 'PREPARED'].includes(batch.state);
+    button.disabled = finishing || !publishable || !total || remaining > 0;
+    if (!publishable) {
+      status.textContent = `This batch cannot be published in its ${batch.state} state.`;
+    } else if (!total) {
+      status.textContent = 'This batch has no pages to publish.';
+    } else if (remaining) {
+      status.textContent = `${remaining} of ${total} page(s) still need registration or mask approval.`;
+    } else {
+      status.textContent = batch.state === 'PREPARED'
+        ? 'All pages are approved. The prepared batch is ready to publish.'
+        : 'All pages are approved. The batch is ready to finish and publish.';
+    }
+  }
+
+  function clearBatch(summary, preservePage = false) {
+    state.batch = null;
+    if (!preservePage) state.page = null;
+    $('psi-rows').replaceChildren();
+    $('psi-summary').textContent = summary;
+    $('psi-resume').hidden = true;
+    updateFinish();
+  }
+
   // ============================================================
   // Batch listing
   // ============================================================
@@ -131,13 +169,8 @@
     if (select.value) {
       await loadBatch();
     } else {
-      state.batch = null;
-      state.page = null;
-      $('psi-rows').replaceChildren();
-      $('psi-summary').textContent = 'No batch selected.';
-
-      const finish = $('psi-finish');
-      if (finish) finish.disabled = true;
+      batchLoadVersion++;
+      clearBatch('No batch selected.');
     }
   }
 
@@ -147,16 +180,24 @@
 
   async function loadBatch() {
     const selected = $('psi-batches').value;
+    const version = ++batchLoadVersion;
+    const preservePage = Boolean(selected && state.batch?.batch_id === selected);
+    clearBatch(selected ? 'Loading batch...' : 'No batch selected.', preservePage);
 
-    if (!selected) {
-      state.batch = null;
-      $('psi-rows').replaceChildren();
-      return;
+    if (!selected) return;
+
+    let batch;
+    try {
+      batch = await api(`/batches/${selected}`);
+    } catch (error) {
+      if (version !== batchLoadVersion || selected !== $('psi-batches').value) return;
+      $('psi-summary').textContent = 'Could not load batch.';
+      throw error;
     }
 
-    state.batch = await api(`/batches/${selected}`);
+    if (version !== batchLoadVersion || selected !== $('psi-batches').value) return;
 
-    const batch = state.batch;
+    state.batch = batch;
 
     const resumeButton = $('psi-resume');
 
@@ -176,7 +217,7 @@
     $('psi-summary').textContent =
       `${batch.name} · ${batch.source_group} · ` +
       `${batch.pages.length} page(s) · ` +
-      `${batch.state} · ${reviewedCount} reviewed`;
+      `${batch.state} · ${reviewedCount}/${batch.pages.length} reviewed`;
 
     const rows = $('psi-rows');
     rows.replaceChildren();
@@ -191,7 +232,13 @@
         return td;
       }
 
-      cell(page.page);
+      const identity = cell(page.page);
+      if (page.files?.clean?.name && page.files?.returned?.name) {
+        const sources = document.createElement('small');
+        sources.style.display = 'block';
+        sources.textContent = `Clean: ${page.files.clean.name} · Returned: ${page.files.returned.name}`;
+        identity.append(sources);
+      }
 
       // Registration column
       const registration = document.createElement('td');
@@ -200,18 +247,14 @@
         'REGISTRATION_FAILED',
         'RESCUE_REQUIRED'
       ].includes(page.status);
+      const processingFailed = page.status === 'FAILED_OTHER';
+      const pending = ['UPLOADED', 'TILED_PENDING'].includes(page.status) || !page.registration;
 
       const registrationText = failed
-        ? 'FAILED'
-        : page.registration
-          ? 'Processed'
-          : 'Pending';
+        ? (page.pending_tiled_proposal ? 'Tiled proposal ready' : 'Manual rescue needed')
+        : processingFailed ? 'Failed' : pending ? 'Pending' : 'Processed';
 
-      const registrationClass = failed
-        ? 'fail'
-        : page.registration?.automatic_gate === 'REVIEW'
-          ? 'warn'
-          : 'ok';
+      const registrationClass = failed || processingFailed ? 'fail' : pending ? 'warn' : 'ok';
 
       registration.append(
         badge(registrationText, registrationClass)
@@ -232,7 +275,7 @@
 
       status.append(
         badge(
-          page.status,
+          page.status.toLowerCase().replaceAll('_', ' ').replace(/^./, char => char.toUpperCase()),
           page.status === 'REVIEWED'
             ? 'ok'
             : page.status.includes('FAILED')
@@ -245,6 +288,8 @@
 
       // Actions column
       const action = document.createElement('td');
+      const actions = document.createElement('div');
+      actions.className = 'psi-row-actions';
 
       const reviewButton = document.createElement('button');
       reviewButton.type = 'button';
@@ -259,7 +304,20 @@
         busy(event.currentTarget, () => inspect(page.page))
       );
 
-      action.append(reviewButton);
+      actions.append(reviewButton);
+
+      if (failed && !page.pending_tiled_proposal && !page.failure?.tiled_attempted) {
+        const retryButton = document.createElement('button');
+        retryButton.type = 'button';
+        retryButton.textContent = 'Try option 2';
+        retryButton.disabled = ['RUNNING', 'QUEUED'].includes(batch.processing_state);
+        retryButton.addEventListener('click', event => busy(event.currentTarget, async () => {
+          await api(`/batches/${batch.batch_id}/pages/${encodeURIComponent(page.page)}/retry-alignment`, {method: 'POST'});
+          await loadBatch();
+          message('Tiled registration queued. Refresh after processing finishes.');
+        }));
+        actions.append(retryButton);
+      }
 
       if ([
         'REGISTRATION_REVIEW',
@@ -269,7 +327,8 @@
         const rescueButton = document.createElement('button');
 
         rescueButton.type = 'button';
-        rescueButton.textContent = page.status === 'REGISTRATION_REVIEW' ? 'Review registration' : 'Rescue';
+        rescueButton.textContent = page.status === 'REGISTRATION_REVIEW' ? 'Review registration' :
+          page.pending_tiled_proposal ? 'Review option 2' : 'Option 3: manual rescue';
 
         rescueButton.addEventListener('click', () => {
           window.dispatchEvent(
@@ -282,26 +341,16 @@
           );
         });
 
-        action.append(rescueButton);
+        actions.append(rescueButton);
       }
 
+      action.append(actions);
       row.append(action);
       rows.append(row);
     }
 
     // Batch publication eligibility
-    const finishButton = $('psi-finish');
-
-    if (finishButton) {
-      const allReviewed =
-        batch.pages.length > 0 &&
-        batch.pages.every(
-          page => page.status === 'REVIEWED'
-        );
-
-      finishButton.disabled =
-        batch.state !== 'DRAFT' || !allReviewed;
-    }
+    updateFinish();
   }
 
   // ============================================================
@@ -1082,13 +1131,7 @@
           );
         }
 
-        const approvedPageName = state.page;
-
         qaClose();
-
-        message(
-          `${approvedPageName}: reviewed mask saved and approved`
-        );
 
       } catch (error) {
         qaStatus('Approval failed');
@@ -1186,51 +1229,6 @@
   });
 
   // ============================================================
-  // Upload controls
-  // ============================================================
-
-  $('psi-clean').addEventListener(
-    'change',
-    event => {
-      $('psi-clean-count').textContent =
-        `${event.target.files.length} clean file(s)`;
-    }
-  );
-
-  $('psi-returned').addEventListener(
-    'change',
-    event => {
-      $('psi-returned-count').textContent =
-        `${event.target.files.length} returned file(s)`;
-    }
-  );
-
-  $('psi-upload').addEventListener(
-    'submit',
-    event => {
-      event.preventDefault();
-
-      busy(event.submitter, async () => {
-        const data = new FormData(event.target);
-
-        const result = await api(
-          '/batches/process',
-          {
-            method: 'POST',
-            body: data
-          }
-        );
-
-        message(
-          `Batch queued for background processing: ${result.batch_id}.`
-        );
-
-        await listBatches(result.batch_id);
-      });
-    }
-  );
-
-  // ============================================================
   // Resume background processing
   // ============================================================
 
@@ -1295,9 +1293,11 @@
 
   $('psi-finish').addEventListener(
     'click',
-    event => busy(
-      event.currentTarget,
-      async () => {
+    async () => {
+      if (finishing || $('psi-finish').disabled) return;
+      finishing = true;
+      updateFinish();
+      try {
         if (!state.batch) {
           throw new Error('Select a batch first');
         }
@@ -1316,7 +1316,7 @@
         }
 
         if (!confirm(
-          'Finish this batch and publish the reviewed evidence?'
+          'Finish and publish this batch? The reviewed evidence will be locked and published as an immutable record.'
         )) {
           return;
         }
@@ -1337,15 +1337,20 @@
         message(
           `Batch published successfully: ${result.pages} pages.`
         );
+      } catch (error) {
+        message(error.message || String(error), true);
+      } finally {
+        finishing = false;
+        updateFinish();
       }
-    )
+    }
   );
 
   // ============================================================
   // Initialise
   // ============================================================
 
-  listBatches().catch(
+  listBatches(new URLSearchParams(location.search).get('batch')).catch(
     error => message(error.message, true)
   );
 

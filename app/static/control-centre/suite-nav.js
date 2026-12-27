@@ -167,6 +167,7 @@
     'paired-ingestion': 'ingestion',
 
     review: 'review',
+    'paired-review': 'review',
 
     'dataset-releases': 'release',
     release: 'release',

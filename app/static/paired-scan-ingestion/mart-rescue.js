@@ -29,6 +29,7 @@ async function sources(){methodReset();loaded=false;const n=++serial,b=batch(),p
  $('mart-clean').src=images[0].src;$('mart-aligned').src=images[1].src;$('mart-clean').hidden=false;$('mart-aligned').hidden=false;loaded=true;fit();status('Original scans loaded. Run ECC affine to begin.');buttons();}catch(e){if(n===serial)report(e.message);}}
 async function refresh(preferred) {
   invalidate();
+  const requestSerial = serial;
 
   const b = batch();
 
@@ -47,6 +48,7 @@ async function refresh(preferred) {
     const data = await json(
       `${api}/batches/${encodeURIComponent(b)}/rescue`
     );
+    if (requestSerial !== serial || b !== batch()) return;
 
     const sel = $('mart-rescue-page');
     const wanted = preferred || sel.value;
@@ -63,6 +65,18 @@ async function refresh(preferred) {
 
     if (data.pages.length) {
       await sources();
+      const selected = data.pages.find(item => item.page === sel.value);
+      if (selected?.pending_tiled_proposal && loaded) {
+        const n = serial, p = sel.value, id = selected.pending_tiled_proposal;
+        const preview = await img(url(b, p, `rescue/${id}/preview`));
+        if (n !== serial || b !== batch() || p !== page()) return;
+        $('mart-aligned').src = preview.src;
+        proposal = id;
+        report(selected.failure?.tiled_diagnostics || {});
+        status('Option 2 tiled proposal loaded. Inspect it, then accept or reject it; option 3 is available below.');
+        buttons();
+        setZoom(zoom);
+      }
     }
 
   } catch (e) {
@@ -88,7 +102,7 @@ function startRefine(){if(!ecc)return;invalidate();refining=true;resetInputs();b
 async function decide(decision){if(!proposal||busy||timer)return;const id=proposal,b=batch(),p=page();busy=true;buttons();
  try{const result=await json(url(b,p,'rescue/decision'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({proposal_id:id,decision,notes:$('mart-notes').value})});report(result);
  if(decision==='ACCEPT'&&result.status==='NEEDS_REVIEW'){document.dispatchEvent(new CustomEvent('mart:rescue-accepted',{detail:{batch_id:b,page:p}}));$('psi-refresh')?.click();$('mart-rescue-dialog').close();await refresh();}
- else{invalidate();status('Decision recorded.');}}
+ else{invalidate();status('Decision recorded. Select an option 3 method to try manual rescue.');$('psi-refresh')?.click();}}
  catch(e){report(e.message);}finally{busy=false;buttons();}}
 // Automatic SIFT/RANSAC registration review. Never proposes or commits ECC.
 function reviewUI(){
@@ -139,7 +153,7 @@ window.addEventListener('DOMContentLoaded',()=>{
  dialog.append(head);section.hidden=false;dialog.append(section);document.body.append(dialog);
  $('mart-close').onclick=()=>dialog.close();const launch=$('mart-open-rescue');if(launch)launch.onclick=open;
  dialog.addEventListener('close',()=>{invalidate();refining=false;buttons();});
- $('psi-batches').addEventListener('change',()=>refresh());$('mart-rescue-page').addEventListener('change',sources);
+ $('psi-batches').addEventListener('change',()=>refresh());$('mart-rescue-page').addEventListener('change',()=>refresh($('mart-rescue-page').value));
  $('mart-rescue-method').addEventListener('change',()=>{invalidate();ecc=null;refining=false;resetInputs();buttons();status('Method changed. Unsaved adjustments discarded.');});
  $('mart-propose').onclick=()=>proposalRequest(false);$('mart-refine').onclick=startRefine;
  $('mart-save-refine').onclick=()=>{clearTimeout(timer);timer=null;proposalRequest(!!ecc);};
