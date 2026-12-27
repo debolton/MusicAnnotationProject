@@ -84,7 +84,8 @@ def assemble(s3,bucket,ids):
             if page in pages:raise ValueError('Duplicate page '+str(page))
             pages.add(page)
     s=pd.concat(stable,ignore_index=True);e=pd.concat(eligible,ignore_index=True)
-    if s.source_group.nunique()<3:raise ValueError('At least 3 source groups required')
+    groups=s.source_group.nunique()
+    if groups<3:raise ValueError(f'At least 3 distinct source groups with stable training samples are required; selected datasets contain {groups}. Different datasets can share a source group. Inspect each dataset and add releases from independent source groups.')
     if set(s.label.unique())!={0,1}:raise ValueError('Both classes required')
     definition={'schema':'pprint-cohort-v1','datasets':[{'dataset_id':r['dataset_id'],'commit_sha256':r['commit_sha256'],'observable_lock_sha256':r['lock_sha256']} for r in releases], 'pages':len(pages),'source_groups':int(s.source_group.nunique()),'stable_samples':len(s),'eligible_pixels':len(e),'role':'DEVELOPMENT_ONLY','no_array_copy':True}
     return sha(canonical(definition)),definition,releases,s,e

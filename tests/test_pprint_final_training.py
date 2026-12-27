@@ -34,6 +34,39 @@ class Storage:
         return {'Body': io.BytesIO(body), 'ContentLength': len(body)}
 
 
+@pytest.mark.parametrize('groups,accepted', [
+    (['a', 'a', 'b'], False),
+    (['a', 'b', 'c'], True),
+])
+def test_cohort_counts_source_groups_not_datasets(monkeypatch, groups, accepted):
+    ids = ['a' * 64, 'b' * 64, 'c' * 64]
+    releases = {}
+    for index, (dataset_id, group) in enumerate(zip(ids, groups)):
+        rows = pd.DataFrame([{'page': f'p{index}', 'source_group': group,
+                              'y': 0, 'x': label, 'label': label}
+                             for label in (0, 1)])
+        releases[dataset_id] = {'dataset_id': dataset_id, 'stable': rows, 'eligible': rows,
+                                'commit_sha256': 'commit', 'lock_sha256': 'lock'}
+    monkeypatch.setattr(cohorts, 'committed', lambda s3, bucket, dataset_id: releases[dataset_id])
+    if accepted:
+        _, definition, *_ = cohorts.assemble(None, 'bucket', ids)
+        assert definition['source_groups'] == 3
+    else:
+        with pytest.raises(ValueError, match='selected datasets contain 2'):
+            cohorts.assemble(None, 'bucket', ids)
+
+
+def test_dataset_inspection_lists_stable_source_groups(monkeypatch):
+    from app.pprint_training import pprint_training_service as service
+    stable = pd.DataFrame([{'page': 'p1', 'source_group': 'b', 'label': 0},
+                           {'page': 'p2', 'source_group': 'a', 'label': 1},
+                           {'page': 'p3', 'source_group': 'b', 'label': 1}])
+    monkeypatch.setattr(service, 'dataset_info', lambda *args: (None, None, None, None, stable))
+    result = service.inspect(None, 'bucket', 'dataset')
+    assert result['source_groups'] == 2
+    assert result['source_group_names'] == ['a', 'b']
+
+
 @pytest.fixture
 def inputs(monkeypatch):
     s3 = Storage()

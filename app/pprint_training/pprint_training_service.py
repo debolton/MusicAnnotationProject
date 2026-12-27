@@ -27,6 +27,7 @@ def inspect(s3,bucket,dataset_id):
     prefix,files,manifest,lock,stable=dataset_info(s3,bucket,dataset_id)
     classes=sorted(int(x) for x in stable.label.unique());groups=stable.source_group.nunique()
     return {'dataset_id':dataset_id,'pages':int(stable.page.nunique()),'source_groups':int(groups),
+            'source_group_names':sorted(stable.source_group.astype(str).unique().tolist()),
             'stable_samples':len(stable),'classes':classes,'smoke_test_allowed':classes==[0,1],
             'oof_data_prerequisites_met':groups>=3 and classes==[0,1],
             'oof_training_allowed':False,'oof_status':'COHORT_REQUIRED',
