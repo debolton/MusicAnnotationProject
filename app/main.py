@@ -367,9 +367,10 @@ async def mart_space_status():
     import json
     from urllib.parse import quote
 
+    device = get_device()
     space_id = os.getenv("HF_SPACE_ID", "debolton/MusicAnnotationProject-alpha").strip()
     if len(space_id.split("/")) != 2 or not all(space_id.split("/")):
-        return {"stage": "UNKNOWN", "app": "RUNNING", "detail": "Invalid HF_SPACE_ID", "space_id": space_id}
+        return {"stage": "UNKNOWN", "app": "RUNNING", "device": device, "detail": "Invalid HF_SPACE_ID", "space_id": space_id}
 
     def fetch():
         # The dedicated runtime endpoint returns stage for Docker Spaces.
@@ -387,13 +388,13 @@ async def mart_space_status():
         runtime = payload.get("runtime") if isinstance(payload, dict) else None
         data = runtime if isinstance(runtime, dict) else payload
         stage = str(data.get("stage") or "UNKNOWN").upper() if isinstance(data, dict) else "UNKNOWN"
-        return {"stage": stage, "app": "RUNNING", "detail": "HF runtime response", "space_id": space_id}
+        return {"stage": stage, "app": "RUNNING", "device": device, "detail": "HF runtime response", "space_id": space_id}
     except urllib.error.HTTPError as exc:
         detail = {401: "HF authentication rejected", 403: "HF access forbidden", 404: "Space or runtime endpoint not found", 429: "HF rate limited"}.get(exc.code, "HF HTTP error")
-        return {"stage": "UNKNOWN", "app": "RUNNING", "detail": detail, "http_status": exc.code, "error_type": "HTTPError", "space_id": space_id}
+        return {"stage": "UNKNOWN", "app": "RUNNING", "device": device, "detail": detail, "http_status": exc.code, "error_type": "HTTPError", "space_id": space_id}
     except Exception as exc:
         # Return exception class, not potentially sensitive exception text or credentials.
-        return {"stage": "UNKNOWN", "app": "RUNNING", "detail": "HF request failed", "error_type": type(exc).__name__, "space_id": space_id}
+        return {"stage": "UNKNOWN", "app": "RUNNING", "device": device, "detail": "HF request failed", "error_type": type(exc).__name__, "space_id": space_id}
 
 # ---------------------------------------------------------------------------
 # Static UI

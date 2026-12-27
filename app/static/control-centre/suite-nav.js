@@ -18,6 +18,63 @@
     'suite-release-name'
   );
 
+  const badge = document.getElementById('mart-space-status');
+  const spaceId = document.documentElement.dataset.hfSpaceId || body.dataset.hfSpaceId || '';
+  let statusTimer;
+  let statusController;
+
+  function mapStage(stage) {
+    const s = String(stage || '').toUpperCase();
+    if (s.includes('BUILD')) return 'BUILDING';
+    if (s.includes('START') || s.includes('RESTART')) return 'STARTING';
+    if (s === 'RUNNING') return 'RUNNING';
+    if (s.includes('ERROR') || s.includes('FAIL')) return 'ERROR';
+    if (s.includes('SLEEP') || s.includes('PAUSE') || s.includes('STOP')) return 'STOPPED';
+    return 'UNKNOWN';
+  }
+
+  async function readStatus(url, signal) {
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    signal.addEventListener('abort', abort, {once: true});
+    const timer = setTimeout(abort, 4500);
+    try {
+      const response = await fetch(url, {cache: 'no-store', signal: controller.signal});
+      if (!response.ok) throw Error(String(response.status));
+      return await response.json();
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', abort);
+    }
+  }
+
+  async function refreshStatus(signal) {
+    let stage = 'UNKNOWN', app = 'UNREACHABLE', source = 'none', device;
+    try {
+      const result = await readStatus('/api/system/space-status', signal);
+      stage = result.stage;
+      device = result.device;
+      app = 'RUNNING';
+      source = 'MART';
+    } catch (_) {
+      if (spaceId && !signal.aborted) {
+        try {
+          const result = await readStatus('https://huggingface.co/api/spaces/' + encodeURI(spaceId), signal);
+          stage = result.runtime && result.runtime.stage;
+          source = 'Hugging Face';
+        } catch (_) { /* Network or CORS restrictions leave the status unknown. */ }
+      }
+    }
+    if (signal.aborted) return;
+    const status = mapStage(stage);
+    const hardware = device === 'cuda' ? 'GPU' : device === 'cpu' ? 'CPU' : 'UNKNOWN';
+    badge.dataset.stage = status;
+    badge.textContent = 'HF ' + status + ' · APP ' +
+      (app === 'UNREACHABLE' ? 'OFFLINE' : hardware);
+    badge.title = 'HF: ' + String(stage || 'UNKNOWN') + ' | MART: ' + app +
+      ' | Processing device: ' + hardware + ' | Source: ' + source;
+  }
+
   /* ==========================================================
      Workflow stages
      ========================================================== */
@@ -67,6 +124,9 @@
 
     menu.hidden = true;
 
+    clearInterval(statusTimer);
+    if (statusController) statusController.abort();
+
     button.setAttribute(
       'aria-expanded',
       'false'
@@ -79,6 +139,16 @@
     }
 
     menu.hidden = false;
+
+    if (badge) {
+      badge.dataset.stage = 'UNKNOWN';
+      badge.textContent = 'HF CHECKING';
+      badge.title = 'Checking Hugging Face status and application device';
+      statusController = new AbortController();
+      const signal = statusController.signal;
+      refreshStatus(signal);
+      statusTimer = setInterval(() => refreshStatus(signal), 15000);
+    }
 
     button.setAttribute(
       'aria-expanded',
@@ -218,47 +288,4 @@
       body.dataset.releaseName;
   }
 
-})();
-/* MART Space badge: independent public HF API fallback when MART is unavailable. */
-(() => {
-  'use strict';
-  const header = document.querySelector('header') || document.querySelector('.suite-header') || document.querySelector('.site-header');
-  if (!header || document.getElementById('mart-space-status')) return;
-  const badge = document.createElement('button');
-  badge.type = 'button'; badge.id = 'mart-space-status'; badge.className = 'mart-space-status';
-  badge.textContent = 'HF UNKNOWN'; badge.title = 'Hugging Face status not checked';
-  const menu = document.getElementById('suite-release-menu-button') || header.querySelector('button[aria-label*="menu" i]');
-  if (menu && menu.parentNode) menu.parentNode.insertBefore(badge, menu); else header.appendChild(badge);
-  const spaceId = document.documentElement.dataset.hfSpaceId || document.body.dataset.hfSpaceId || '';
-  const map = (stage) => {
-    const s = String(stage || '').toUpperCase();
-    if (s.includes('BUILD')) return 'BUILDING';
-    if (s.includes('START') || s.includes('RESTART') || s.includes('RUNNING_BUILD')) return 'STARTING';
-    if (s === 'RUNNING') return 'RUNNING';
-    if (s.includes('ERROR') || s.includes('FAIL')) return 'ERROR';
-    if (s.includes('SLEEP') || s.includes('PAUSE') || s.includes('STOP')) return 'STOPPED';
-    return 'UNKNOWN';
-  };
-  async function read(url) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4500);
-    try { const r = await fetch(url, {cache:'no-store', signal:controller.signal}); if (!r.ok) throw Error(String(r.status)); return await r.json(); }
-    finally { clearTimeout(timer); }
-  }
-  async function refresh() {
-    let stage = 'UNKNOWN', app = 'UNREACHABLE', source = 'none';
-    try { const r = await read('/api/system/space-status'); stage = r.stage; app = 'RUNNING'; source = 'MART'; }
-    catch (_) {
-      if (spaceId) {
-        try { const r = await read('https://huggingface.co/api/spaces/' + encodeURI(spaceId)); stage = r.runtime && r.runtime.stage; source = 'Hugging Face'; }
-        catch (_) { /* browser CORS or network restrictions: remain UNKNOWN */ }
-      }
-    }
-    const status = map(stage);
-    badge.dataset.stage = status;
-    badge.textContent = 'HF ' + status + (app === 'UNREACHABLE' ? ' · APP OFFLINE' : '');
-    badge.title = 'HF: ' + String(stage || 'UNKNOWN') + ' | MART: ' + app + ' | Source: ' + source;
-  }
-  badge.addEventListener('click', refresh);
-  refresh(); setInterval(refresh, 15000);
 })();

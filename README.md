@@ -17,6 +17,11 @@ Add in paired scan page ingestion - A5_N88 trainer will require annotated/clean 
 Bug fixes. 
 Preparing to deploy to BETA
 
+The application menu shows Hugging Face Space status and the application's
+processing device (CPU or GPU). Status is checked when the menu opens and
+every 15 seconds while it remains open; the device describes the application
+server, which may differ from the configured Space when running locally.
+
 # Music Annotation Removal Tool - HF-06.0
 
 Model evaluator now working.  Redesigned UI for model trainer, model evaluator.  
