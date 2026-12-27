@@ -84,12 +84,15 @@ def inspect_cohort(s3,bucket,cohort_id):
             'trainable':stable.source_group.nunique()>=3 and set(stable.label.unique())=={0,1},
             'training_authorised':False}
 
-def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cancel=None,job_id=None):
+def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cancel=None,job_id=None,max_folds=None,resume_run_id=None,fold_mode="c1_grouped10"):
     from .pprint_jobs import TrainingCancelled
     def check_cancel():
         if should_cancel and should_cancel():raise TrainingCancelled('User requested cancellation')
     def report(**fields):
         if progress:progress(**fields)
+    if max_folds not in (None, 1): raise ValueError('Only one-fold development tests are supported')
+    if fold_mode not in ('logo','grouped10','c1_grouped10'): raise ValueError('Invalid fold mode')
+    if resume_run_id is not None: raise RuntimeError('Resume requires the verified fold-evidence training implementation; no run was changed')
     check_cancel()
     if not pprint_prepare.ready(s3,bucket,cohort_id).get('ready'):raise RuntimeError('CPU preparation is not READY for this cohort')
     if not torch.cuda.is_available():raise RuntimeError('Full OOF training requires a CUDA GPU')
@@ -107,7 +110,8 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
             if set(z.files)!=set(CHANNELS):raise ValueError('Channel schema mismatch')
             arrays={k:z[k] for k in CHANNELS}
         return padded(arrays)
-    foldmap={g:i+1 for i,g in enumerate(sorted(stable.source_group.unique()))}
+    from . import pprint_fold_plan
+    foldmap, fold_plan = pprint_fold_plan.build(stable, mode=fold_mode)
     stable['fold']=stable.source_group.map(foldmap)
     eligible['fold']=eligible.source_group.map(foldmap)
     raw_stable=np.full(len(stable),np.nan);raw_eligible=np.full(len(eligible),np.nan)
@@ -117,9 +121,11 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
         if not isinstance(data,bytes):data=json.dumps(data,indent=2).encode()
         s3.put_object(Bucket=bucket,Key=prefix+name,Body=data)
         inventory[name]=sha(data)
-    put('run_started.json',{'cohort_id':cohort_id,'status':'RUNNING_DEVELOPMENT','training_authorised':False})
+    put('run_started.json',{'cohort_id':cohort_id,'status':'RUNNING_DEVELOPMENT','training_authorised':False,'fold_plan_sha256':fold_plan['sha256'],'fold_mode':fold_mode})
+    put('fold_plan.json',fold_plan)
     total_folds=len(foldmap)
-    if total_folds != 10: raise ValueError('Pooled threshold selection requires exactly ten source-group folds')
+    if max_folds is None and total_folds != 10: raise ValueError('Pooled threshold selection requires exactly ten source-group folds')
+    if max_folds == 1: raise RuntimeError('One-fold test requires separate development evidence handling; no GPU work started')
 
     cache_enabled = os.getenv("PPRINT_CACHE_ENABLED", "0") == "1"
     cache_upload = os.getenv("PPRINT_CACHE_UPLOAD", "0") == "1"

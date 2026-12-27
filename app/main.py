@@ -679,3 +679,6 @@ app.include_router(
         ),
     )
 )
+# Isolated, opt-in CPU diagnostic routes. No production operator mutation.
+from .mart_b05_api import router as mart_b05_router
+app.include_router(mart_b05_router)
