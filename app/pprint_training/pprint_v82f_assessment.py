@@ -1,7 +1,7 @@
 """Read-only paired V8.2f-vs-challenger assessment, CPU-only.
 The frozen provider must supply actual decisions for the SAME coordinates.
 """
-import io,json,re
+import hashlib,io,json,re
 import numpy as np
 import pandas as pd
 from . import pprint_cohorts as cohort
@@ -11,14 +11,52 @@ def load_oof(s3,bucket,run_id):
  if not re.fullmatch('[0-9a-f]{64}',run_id):raise ValueError('Invalid run ID')
  prefix=cohort.RUNS+run_id+'/'
  commit=json.loads(cohort.get(s3,bucket,prefix+'COMMIT.json'))
+ if commit.get('schema')!='pprint-development-run-v1':raise ValueError('Not a committed development run')
  name='tables/oof_predictions.parquet'
  if name not in commit.get('files',{}):raise ValueError('Missing committed OOF table')
  frame=pd.read_parquet(io.BytesIO(cohort.get(s3,bucket,prefix+name,commit['files'][name])))
- required=set(KEYS+['source_group','decision','p_print'])
+ return verify_oof_frame(s3,bucket,run_id,commit,frame)
+
+def verify_oof_frame(s3,bucket,run_id,commit,frame):
+ prefix=cohort.RUNS+run_id+'/'
+ required=set(KEYS+['source_group','fold','label','decision','p_print'])
  if required-set(frame):raise ValueError('Missing OOF columns: '+str(sorted(required-set(frame))))
  if frame.duplicated(KEYS).any():raise ValueError('Duplicate OOF coordinates')
- if not np.isfinite(pd.to_numeric(frame.p_print,errors='coerce')).all():raise ValueError('Invalid probabilities')
+ scores=pd.to_numeric(frame.p_print,errors='coerce')
+ if not np.isfinite(scores).all() or not scores.between(0,1).all():raise ValueError('Invalid probabilities')
  if not frame.decision.isin(['PRINT_CANDIDATE','UNCERTAIN','ANNOTATION']).all():raise ValueError('Unknown challenger decision')
+ if not frame.label.isin([0,1,2]).all():raise ValueError('Invalid OOF labels')
+ for col in ('y','x'):
+  values=pd.to_numeric(frame[col],errors='raise').to_numpy(dtype=float)
+  if not np.isfinite(values).all() or (values<0).any() or (values!=np.floor(values)).any():raise ValueError('Invalid coordinates')
+ files=commit['files']
+ for name in ('development_summary.json','fold_plan.json'):
+  if name not in files:raise ValueError('Missing committed run provenance: '+name)
+ summary=json.loads(cohort.get(s3,bucket,prefix+'development_summary.json',files['development_summary.json']))
+ plan=json.loads(cohort.get(s3,bucket,prefix+'fold_plan.json',files['fold_plan.json']))
+ if summary.get('run_id')!=run_id or summary.get('status')!='DEVELOPMENT_OOF_SCORED':raise ValueError('Run summary identity mismatch')
+ if summary.get('eligible')!=len(frame):raise ValueError('Run summary row count mismatch')
+ plan_body={k:v for k,v in plan.items() if k!='sha256'}
+ digest=hashlib.sha256(json.dumps(plan_body,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+ if plan.get('sha256')!=digest:raise ValueError('Fold plan identity mismatch')
+ _,_,_,eligible=cohort.load(s3,bucket,summary['cohort_id'])
+ columns=KEYS+['source_group','label']
+ expected=eligible[columns]
+ joined=frame[columns+['fold']].merge(expected,on=KEYS,how='outer',validate='one_to_one',indicator=True,suffixes=('_run','_truth'))
+ if len(joined)!=len(frame) or not joined['_merge'].eq('both').all():raise ValueError('OOF eligible roster mismatch')
+ if not joined.source_group_run.eq(joined.source_group_truth).all() or not joined.label_run.eq(joined.label_truth).all():
+  raise ValueError('OOF source group or truth differs from committed cohort')
+ mapping=plan.get('groups',{})
+ if not joined.source_group_run.map(mapping).eq(joined.fold).all():raise ValueError('OOF fold plan mismatch')
+ policy_name='threshold/pooled_oof_selection.json'
+ if policy_name in files:
+  policy=json.loads(cohort.get(s3,bucket,prefix+policy_name,files[policy_name]))
+  if policy.get('schema')=='pprint-page-oof-threshold-v1':
+   if policy.get('run_id')!=run_id or policy.get('cohort_id')!=summary['cohort_id']:raise ValueError('Policy identity mismatch')
+   from .pprint_threshold import apply_page_policy
+   decisions=apply_page_policy(frame,policy.get('threshold'))
+   if not np.array_equal(decisions,frame.decision.eq('PRINT_CANDIDATE').to_numpy()):
+    raise ValueError('Challenger policy replay mismatch')
  return frame
 
 def paired(challenger,incumbent,truth=None,progress=None):
@@ -66,7 +104,11 @@ def paired(challenger,incumbent,truth=None,progress=None):
  groups=a.groupby(['dataset_id','page','source_group'],sort=True)
  total=groups.ngroups
  for completed,((ds,page,group),g) in enumerate(groups,1):
-  out['page_results'].append({'dataset_id':str(ds),'page':str(page),'source_group':str(group),'challenger_only_true':int((g.challenger_only&(g.truth==1)).sum()),'challenger_only_false':int((g.challenger_only&(g.truth==0)).sum()),'incumbent_only_true':int((g.incumbent_only&(g.truth==1)).sum()),'incumbent_only_false':int((g.incumbent_only&(g.truth==0)).sum())})
+  out['page_results'].append({'dataset_id':str(ds),'page':str(page),'source_group':str(group),
+   'challenger_only':int(g.challenger_only.sum()),'incumbent_only':int(g.incumbent_only.sum()),'both':int(g.both.sum()),
+   'challenger_only_true':int((g.challenger_only&(g.truth==1)).sum()),'challenger_only_false':int((g.challenger_only&(g.truth==0)).sum()),'challenger_only_uncertain':int((g.challenger_only&(g.truth==2)).sum()),
+   'incumbent_only_true':int((g.incumbent_only&(g.truth==1)).sum()),'incumbent_only_false':int((g.incumbent_only&(g.truth==0)).sum()),'incumbent_only_uncertain':int((g.incumbent_only&(g.truth==2)).sum()),
+   'both_true':int((g.both&(g.truth==1)).sum()),'both_false':int((g.both&(g.truth==0)).sum()),'both_uncertain':int((g.both&(g.truth==2)).sum())})
   if progress:progress('SCORING_PAGES',completed,total,str(page))
  out['missing_evidence']=['Spatial catastrophic-component audit','Whole-page outside-mask/non-PRINT equivalence','Registered confidence intervals and independent validation']
  return out
@@ -81,13 +123,15 @@ def assess(s3,bucket,run_id,incumbent_adapter,truth_adapter=None,progress=None):
  if progress:progress('TRUTH_ADAPTER',0,None,None)
  truth=truth_adapter(challenger) if truth_adapter else None
  result={'run_id':run_id,**paired(challenger,incumbent,truth,progress)}
- if truth is not None:
-  from .pprint_page_evidence import audit_pages
-  result['whole_page_audit']=audit_pages(challenger,progress)
+ if truth is None:
+  return result
+ from .pprint_page_evidence import audit_pages, audit_components
+ result['whole_page_audit']=audit_pages(challenger,progress)
+ result['development_audit']=audit_components(challenger,incumbent,truth)
  if progress:progress('PROMOTION_GATES',0,None,None)
  from .pprint_promotion_bridge import attach_gateway
  result=attach_gateway(result,challenger)
- from .pprint_gate_evidence_v2 import enrich_assessment, enrich_confidence_bounds
+ from .pprint_gate_evidence_v2 import enrich_assessment, enrich_confidence_bounds, paired_confidence_bounds
  counts=[]
  for (ds,page),g in challenger.groupby(['dataset_id','page'],sort=True):
   counts.append({'dataset_id':str(ds),'page':str(page),'eligible':int(len(g)),
@@ -95,5 +139,6 @@ def assess(s3,bucket,run_id,incumbent_adapter,truth_adapter=None,progress=None):
     'ANNOTATION':int(g.decision.eq('ANNOTATION').sum()),
     'UNCERTAIN':int(g.decision.eq('UNCERTAIN').sum())})
  result=enrich_assessment(result,decision_counts=counts)
+ result=paired_confidence_bounds(result)
  result=enrich_confidence_bounds(result)
  return result

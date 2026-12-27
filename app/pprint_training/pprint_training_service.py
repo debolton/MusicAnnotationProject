@@ -78,10 +78,21 @@ def create_cohort(s3,bucket,dataset_ids):return cohort.create(s3,bucket,dataset_
 
 def inspect_cohort(s3,bucket,cohort_id):
     definition,releases,stable,eligible=cohort.load(s3,bucket,cohort_id)
+    trainable=False
+    blocked_reason=None
+    try:
+        from . import pprint_fold_plan
+        mapping,_=pprint_fold_plan.build(stable,mode='c1_grouped10')
+        pprint_fold_plan.calibration_groups(stable,mapping)
+        if not set(eligible.source_group).issubset(mapping):
+            raise ValueError('Eligible source group missing from fold plan')
+        trainable=True
+    except ValueError as exc:
+        blocked_reason=str(exc)
     return {'cohort_id':cohort_id,'dataset_ids':[r['dataset_id'] for r in releases],
             'pages':definition['pages'],'source_groups':definition['source_groups'],
             'stable_samples':len(stable),'eligible_pixels':len(eligible),
-            'trainable':stable.source_group.nunique()>=3 and set(stable.label.unique())=={0,1},
+            'trainable':trainable,'training_blocked_reason':blocked_reason,
             'training_authorised':False}
 
 def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cancel=None,job_id=None,max_folds=None,resume_run_id=None,fold_mode="c1_grouped10"):
@@ -112,9 +123,16 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
         return padded(arrays)
     from . import pprint_fold_plan
     foldmap, fold_plan = pprint_fold_plan.build(stable, mode=fold_mode)
+    calibration_groups = pprint_fold_plan.calibration_groups(stable, foldmap)
     stable['fold']=stable.source_group.map(foldmap)
     eligible['fold']=eligible.source_group.map(foldmap)
-    raw_stable=np.full(len(stable),np.nan);raw_eligible=np.full(len(eligible),np.nan)
+    if stable.fold.isna().any() or eligible.fold.isna().any():
+        raise ValueError('Eligible or stable source group missing from fold plan')
+    raw_eligible=np.full(len(eligible),np.nan)
+    calibrated=np.full(len(eligible),np.nan)
+    total_folds=len(set(foldmap.values()))
+    if max_folds is None and total_folds != 10: raise ValueError('Pooled threshold selection requires exactly ten source-group folds')
+    if max_folds == 1: raise RuntimeError('One-fold test requires separate development evidence handling; no GPU work started')
     run_id=sha((cohort_id+uuid.uuid4().hex).encode());prefix=RUNS+run_id+'/'
     inventory={}
     def put(name,data):
@@ -123,9 +141,6 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
         inventory[name]=sha(data)
     put('run_started.json',{'cohort_id':cohort_id,'status':'RUNNING_DEVELOPMENT','training_authorised':False,'fold_plan_sha256':fold_plan['sha256'],'fold_mode':fold_mode})
     put('fold_plan.json',fold_plan)
-    total_folds=len(foldmap)
-    if max_folds is None and total_folds != 10: raise ValueError('Pooled threshold selection requires exactly ten source-group folds')
-    if max_folds == 1: raise RuntimeError('One-fold test requires separate development evidence handling; no GPU work started')
 
     cache_enabled = os.getenv("PPRINT_CACHE_ENABLED", "0") == "1"
     cache_upload = os.getenv("PPRINT_CACHE_UPLOAD", "0") == "1"
@@ -162,8 +177,12 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
         for fold in sorted(stable.fold.unique()):
             check_cancel()
             report(stage='preparing_fold',phase='preparing_fold',fold=int(fold),folds_total=total_folds,epoch=0,epochs_total=epochs,progress_percent=int(75*(fold-1)/total_folds))
-            tr=stable[stable.fold!=fold];te=stable[stable.fold==fold];allheld=eligible[eligible.fold==fold]
+            calibration_group=calibration_groups[int(fold)]
+            tr=stable[(stable.fold!=fold)&(stable.source_group!=calibration_group)]
+            calibration=eligible[(eligible.source_group==calibration_group)&eligible.label.isin([0,1])]
+            allheld=eligible[eligible.fold==fold]
             if set(tr.label.unique())!={0,1}:raise ValueError('Training fold lacks class')
+            if set(calibration.label.unique())!={0,1}:raise ValueError('Calibration group lacks class')
             def on_epoch(epoch,loss):
                 check_cancel()
                 report(cache_stats=dict(cache_counts),stage='epoch_complete',phase='epoch_complete',fold=int(fold),epoch=int(epoch),epoch_completed=int(epoch),latest_loss=float(loss),progress_percent=int(75*((fold-1)+epoch/epochs)/total_folds))
@@ -175,49 +194,55 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
             model,history=train_fold(tr,training_provider,'cuda',epochs,batch,on_epoch=on_epoch,on_batch=on_batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)
             check_cancel()
             report(cache_stats=dict(cache_counts),stage='scoring_heldout',phase='scoring_heldout',fold=int(fold),epoch=epochs,batch_completed=0,batches_total=0)
-            raw_stable[te.index]=predict(model,te,training_provider,'cuda',batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)
+            raw_calibration=predict(model,calibration,training_provider,'cuda',batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)
             check_cancel()
             raw_eligible[allheld.index]=predict(model,allheld,training_provider,'cuda',batch,gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,cache_upload=False,cache_event=None)
+            iso=IsotonicRegression(out_of_bounds='clip').fit(raw_calibration,calibration.label)
+            calibrated[allheld.index]=iso.predict(raw_eligible[allheld.index])
+            import joblib
+            b=io.BytesIO();joblib.dump(iso,b)
+            put(f'calibrators/fold{fold}.joblib',b.getvalue())
+            put(f'calibrators/fold{fold}_diagnostics.json',{
+                'schema':'pprint-calibration-diagnostic-v1','fold':int(fold),
+                'calibration_group':calibration_group,'rows':len(calibration),
+                'truth_counts':{str(label):int((calibration.label==label).sum()) for label in (0,1)},
+                'raw_min':float(raw_calibration.min()),'raw_max':float(raw_calibration.max()),
+                'calibrated_min':float(iso.y_thresholds_.min()),
+                'calibrated_max':float(iso.y_thresholds_.max()),
+                'out_of_bounds':'clip'})
             put(f'models/fold{fold}.pt',save_model(model))
             put(f'history/fold{fold}.csv',pd.DataFrame(history).to_csv(index=False).encode())
+            put(f'fold_evidence/fold{fold}_provenance.json',{
+                'schema':'pprint-fold-provenance-v1','fold':int(fold),
+                'fold_plan_sha256':fold_plan['sha256'],
+                'training_groups':sorted(tr.source_group.astype(str).unique().tolist()),
+                'calibration_groups':[calibration_group],
+                'heldout_groups':sorted(allheld.source_group.astype(str).unique().tolist()),
+                'training_pages':tr[['dataset_id','page']].drop_duplicates().astype(str).sort_values(['dataset_id','page']).values.tolist(),
+                'calibration_pages':calibration[['dataset_id','page']].drop_duplicates().astype(str).sort_values(['dataset_id','page']).values.tolist(),
+                'heldout_pages':allheld[['dataset_id','page']].drop_duplicates().astype(str).sort_values(['dataset_id','page']).values.tolist(),
+                'training_rows':len(tr),'calibration_rows':len(calibration),'heldout_rows':len(allheld)})
             del model;torch.cuda.empty_cache()
-        if not np.isfinite(raw_stable).all() or not np.isfinite(raw_eligible).all():raise RuntimeError('Incomplete OOF scores')
-        check_cancel()
-        report(cache_stats=dict(cache_counts),stage='calibrating',phase='calibrating',progress_percent=80)
-        calibrated=np.full(len(eligible),np.nan)
-        import joblib
-        for fold in sorted(stable.fold.unique()):
-            check_cancel()
-            tr=stable.fold!=fold;te=eligible.fold==fold
-            iso=IsotonicRegression(out_of_bounds='clip').fit(raw_stable[tr],stable.loc[tr,'label'])
-            calibrated[te]=iso.predict(raw_eligible[te]);b=io.BytesIO();joblib.dump(iso,b)
-            put(f'calibrators/fold{fold}.joblib',b.getvalue())
-        if not np.isfinite(calibrated).all():raise RuntimeError('Incomplete calibration')
+        if not np.isfinite(raw_eligible).all() or not np.isfinite(calibrated).all():raise RuntimeError('Incomplete OOF scores or calibration')
         check_cancel()
         report(stage='publishing',progress_percent=95)
-        # Single post-fold selection on labelled stable OOF predictions only.
-        # Stable predictions are calibrated by models fitted without their fold.
-        from .pprint_threshold import select_threshold
-        stable_calibrated=np.full(len(stable),np.nan)
-        for fold in sorted(stable.fold.unique()):
-            check_cancel()
-            tr=stable.fold!=fold;te=stable.fold==fold
-            iso=IsotonicRegression(out_of_bounds='clip').fit(raw_stable[tr],stable.loc[tr,'label'])
-            stable_calibrated[te]=iso.predict(raw_stable[te])
-        if not np.isfinite(stable_calibrated).all(): raise RuntimeError('Incomplete stable calibrated OOF')
-        stable_oof=stable[['fold','source_group','label']].copy()
-        stable_oof['p_print']=stable_calibrated
-        threshold_result=select_threshold(stable_oof)
+        from .pprint_threshold import select_page_policy, apply_page_policy
+        eligible['raw_print']=raw_eligible;eligible['p_print']=calibrated
+        threshold_result=select_page_policy(eligible)
         threshold_result.update(run_id=run_id, cohort_id=cohort_id)
         put('threshold/pooled_oof_selection.json',threshold_result)
-        eligible['raw_print']=raw_eligible;eligible['p_print']=calibrated
-        # Diagnostic probabilities only: no unsafe claim of registered policy equivalence.
+        selected=apply_page_policy(eligible,threshold_result['threshold'])
+        if threshold_result['threshold'] is not None:
+            tp=int((selected & (eligible.label.to_numpy()==1)).sum())
+            fp=int((selected & (eligible.label.to_numpy()==0)).sum())
+            if (tp,fp)!=(threshold_result['tp'],threshold_result['fp']):
+                raise RuntimeError('Threshold selection and page-policy replay disagree')
         eligible['decision']='UNCERTAIN'
-        eligible.loc[calibrated>=.995,'decision']='PRINT_CANDIDATE'
+        eligible.loc[selected,'decision']='PRINT_CANDIDATE'
         buffer=io.BytesIO();eligible.to_parquet(buffer,index=False);put('tables/oof_predictions.parquet',buffer.getvalue())
         summary={'schema':'pprint-oof-development-v1','run_id':run_id,'cohort_id':cohort_id,
-                 'folds':len(foldmap),'eligible':len(eligible),'status':'DEVELOPMENT_OOF_SCORED',
-                 'policy_replay':'NOT_VALIDATED','catastrophic_safety':'NOT_TESTED',
+                 'folds':total_folds,'eligible':len(eligible),'status':'DEVELOPMENT_OOF_SCORED',
+                 'policy_replay':'DEVELOPMENT_PAGE_POLICY_REPLAYED','catastrophic_safety':'NOT_TESTED',
                  'independent_validation':'NOT_TESTED','training_authorised':False,
                  'model_promotion_authorised':False,
                  'pooled_oof_threshold':threshold_result}

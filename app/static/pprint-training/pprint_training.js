@@ -75,16 +75,7 @@ $('cancel').addEventListener('click',async()=>{const id=$('job-id').value.trim()
         const info=document.createElement('p');info.textContent=`${row.status} · next fold ${row.next_fold||'?'} · run ${row.run_id}`;
         card.append(title,info);
         if(row.can_request_resume){
-          const button=document.createElement('button');button.type='button';button.textContent='Resume training';
-          button.onclick=async()=>{
-            if(!confirm(`Resume run ${row.run_id.slice(0,12)} at fold ${row.next_fold}? This starts paid GPU training. Confirm the previous worker has stopped.`))return;
-            button.disabled=true;button.textContent='Checking recovery...';$('recovery-status').textContent='Resume requested. Checking saved training evidence...';$('train-status').textContent='Starting recovery. Verifying completed folds before training...';
-              try{const result=await api('development/resume-selected',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({run_id:row.run_id})});
-              $('job-id').value=result.job_id;localStorage.setItem('pprint-active-training-job',result.job_id);startPoll(true);
-                $('recovery-status').textContent='Recovery started. Fold evidence will be verified before reuse.';
-              await refreshRecovery();
-            }catch(e){$('recovery-status').textContent='Resume blocked: '+e.message;button.disabled=false}
-          };card.append(button);
+          const warning=document.createElement('p');warning.textContent='Resume unavailable: verified fold-evidence recovery is not implemented.';card.append(warning);
         }else if(row.lease_present){
           const warning=document.createElement('p');warning.textContent='Training lease present. Check its owner before recovery.';card.append(warning);
             if(row.cohort_id){const review=document.createElement('button');review.type='button';review.textContent='Check lease';

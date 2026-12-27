@@ -175,7 +175,9 @@ def run_details():
             if 'development_summary.json' not in files:continue
             summary=__import__('json').loads(service.read(s3,bucket,base+'development_summary.json',files['development_summary.json']))
             if summary.get('status')!='DEVELOPMENT_OOF_SCORED':continue
-            results.append({'run_id':rid,'cohort_id':summary.get('cohort_id'),'folds':summary.get('folds'),'eligible':summary.get('eligible'),'status':summary.get('status')})
+            selection=summary.get('pooled_oof_threshold') or {}
+            results.append({'run_id':rid,'cohort_id':summary.get('cohort_id'),'folds':summary.get('folds'),'eligible':summary.get('eligible'),'status':summary.get('status'),
+                            'threshold':selection.get('threshold'),'threshold_status':selection.get('status')})
         except Exception:
             continue
     return {'runs':results}
@@ -190,27 +192,7 @@ class OneFoldRequest(BaseModel):
              summary='Start a one-fold p_print training comparison')
 def start_one_fold(req:OneFoldRequest):
     check(req.cohort_id)
-    configurations={
-        'baseline_b32_e12':(32,12),
-        'intermediate_b128_e12':(128,12),
-        'extended_b256_e24':(256,24),
-    }
-    batch,epochs=configurations[req.profile]
-    try:
-        s3,bucket=connection()
-        verified=preparation.ready(s3,bucket,req.cohort_id)
-        if verified.get('ready') is not True:
-            raise ValueError('Prepared evidence not verified')
-        info=service.inspect_cohort(s3,bucket,req.cohort_id)
-        if info.get('trainable') is False or info.get('training_eligible') is False:
-            raise ValueError('Cohort is not training eligible')
-        result=jobs.start(s3,bucket,req.cohort_id,service.train_oof,
-                          epochs=epochs,batch=batch,max_folds=1)
-        return {**result,'profile':req.profile,'development_test':True}
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(409,f'Development test launch blocked: {type(exc).__name__}: {exc}') from exc
+    raise HTTPException(409,'One-fold development testing is unavailable until separate fold evidence handling is implemented')
 
 
 class ResumeRequest(BaseModel):
@@ -223,15 +205,7 @@ class ResumeRequest(BaseModel):
 @router.post('/development/resume',status_code=202)
 def resume_development(req:ResumeRequest):
     check(req.cohort_id);check(req.run_id)
-    if req.fold_mode not in ('logo','grouped10','c1_grouped10'):
-        raise HTTPException(422,'Invalid fold mode')
-    try:
-        s3,bucket=connection()
-        if preparation.ready(s3,bucket,req.cohort_id).get('ready') is not True:
-            raise ValueError('Prepared evidence not verified')
-        return jobs.start(s3,bucket,req.cohort_id,service.train_oof,epochs=req.epochs,batch=req.batch,resume_run_id=req.run_id,fold_mode=req.fold_mode)
-    except Exception as exc:
-        raise HTTPException(409,f'Resume blocked: {type(exc).__name__}: {exc}') from exc
+    raise HTTPException(409,'Resume is unavailable until verified fold-evidence recovery is implemented')
 
 @router.get('/development/recoverable-runs')
 def recoverable_runs():
@@ -243,18 +217,7 @@ class ResumeSelected(BaseModel):
 @router.post('/development/resume-selected',status_code=202)
 def resume_selected(req:ResumeSelected):
     check(req.run_id)
-    try:
-        s3,bucket=connection()
-        matches=[jobs.resume_metadata(s3,bucket,req.run_id)]
-        if len(matches)!=1:raise ValueError('Interrupted run not found')
-        row=matches[0]
-        cid=row['cohort_id']
-        # Fast acceptance: exclusive S3 lease first; worker then checks preparation,
-        # cohort, fold SHA-256 and predictions before any training.
-        return jobs.start(s3,bucket,cid,service.train_oof,epochs=row['epochs'],batch=row['batch'],
-                          resume_run_id=req.run_id,fold_mode=row['fold_mode'],defer_cohort_check=True)
-    except Exception as exc:
-        raise HTTPException(409,f'Recovery blocked: {type(exc).__name__}: {exc}') from exc
+    raise HTTPException(409,'Resume is unavailable until verified fold-evidence recovery is implemented')
 
 class DeleteEmptyRun(BaseModel):
     run_id: str

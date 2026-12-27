@@ -2,6 +2,29 @@
 
 **Status:** Decision record and scoped implementation plan, 24 December 2026. No production policy change authorised.
 
+## Development policy update
+
+New development OOF runs reserve one source group outside each held-out fold for
+calibration. The CNN is trained without either group; its calibrator uses the
+reserved group's eligible binary-labelled pixels. If a disjoint group with both
+classes cannot be reserved, training is blocked. Existing runs are not rewritten.
+
+The challenger threshold is selected from all eligible OOF pixels to maximise
+binary PRINT recall subject to at least 99.5% empirical precision and 30
+binary-labelled selected pixels. Selection applies the page-local, 8-connected
+minimum-two-pixel rule. Label 2 participates in connectivity but not precision
+or support. The committed `threshold/pooled_oof_selection.json` records the
+threshold, counts and limitations. If no threshold qualifies, all decisions
+are UNCERTAIN. Threshold selection and development scoring share OOF data, so
+the reported precision is selection-biased, not independent validation.
+
+The frozen incumbent keeps its existing policy. A final challenger is not yet
+produced by this trainer: its calibration cohort must be separate from both
+the development cohort used for final-model training and the independent
+validation cohort. Resume and one-fold jobs remain disabled until their fold
+evidence handling is implemented. Whole-page overlay results are not a full
+challenger replacement-policy replay.
+
 ## Objective
 Determine whether a new p_print challenger improves printed-notation preservation over the frozen incumbent without unacceptable annotation retention or musical-component damage. Keep the trainer and assessment useful for future challengers, not just C.2.
 

@@ -37,6 +37,13 @@ def committed(s3,bucket,id):
         frames.append(df)
     stable,eligible=frames
     if not set(zip(stable.page,stable.y,stable.x)).issubset(set(zip(eligible.page,eligible.y,eligible.x))):raise ValueError('Stable not eligible')
+    columns=['page','y','x','source_group','label']
+    matched=stable[columns].merge(eligible[columns],on=['page','y','x'],how='left',
+                                  validate='one_to_one',suffixes=('_stable','_eligible'))
+    if not matched.source_group_stable.eq(matched.source_group_eligible).all() or not matched.label_stable.eq(matched.label_eligible).all():
+        raise ValueError('Stable truth or source group differs from eligible manifest')
+    if eligible.groupby('page').source_group.nunique().gt(1).any():
+        raise ValueError('Page belongs to multiple source groups')
     for page in eligible.page.unique():
         if f'observable_channel_cache/{page}/observable_channels.npz' not in files:raise ValueError('Missing page archive')
     return {'dataset_id':id,'commit_sha256':sha(raw),'lock_sha256':files['observable_lock.json'],'manifest':manifest,'files':files,'stable':stable,'eligible':eligible}
