@@ -57,6 +57,12 @@
                 <button id="train-oof" type="button">Train B1 on the cohort above</button>
                 <button id="train-t1" type="button">Train T1 on the cohort above</button>
                 <p id="train-status" role="status"></p>
+                <button id="cancel-run" type="button">Cancel running job</button>
+                <table id="gate-table" aria-label="Proposed gate results"><thead><tr><th>Gate</th><th>Value</th><th>Limit</th><th>Status</th></tr></thead><tbody></tbody></table>
+                <p id="gate-note"></p>
+                <h3>Previous runs</h3>
+                <button id="refresh-runs" type="button">Refresh runs</button>
+                <div id="run-list" role="group" aria-label="Saved runs"></div>
                 <pre id="train-report"></pre>
             </section>
 

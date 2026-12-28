@@ -60,3 +60,25 @@ def test_t1_runs_end_to_end():
     pages = {('d', f'p{g}'): np.full((20, 20), 255, np.uint8) for g in range(4)}
     scores = service.t1_fit_predict(frame, pages, epochs=1)(np.arange(80), np.arange(80, 160))
     assert scores.shape == (80,) and ((scores >= 0) & (scores <= 1)).all()
+
+
+def test_wilson_upper_is_above_the_observed_rate():
+    assert service.wilson_upper(0, 0) is None
+    assert 0.01 < service.wilson_upper(1, 100) < 0.06
+
+
+def test_gates_fail_on_false_removes_and_flag_unevaluated_gates():
+    def m(removed, bad, regions, pages):
+        return {'pages': pages, 'removed': removed, 'false_remove': bad, 'correct_remove': removed - bad,
+                'remove_coverage': 0.5, 'regions_with_false_remove': regions}
+    evaluation = {'challenger_b1': {'pooled': m(1000, 20, 3, 9), 'by_group': {'a': m(500, 20, 3, 5), 'b': m(500, 0, 0, 2)}}}
+    scored = service.score_gates(evaluation)
+    assert scored['overall'] == 'FAIL' and 'catastrophic_regions_proxy' in scored['failed']
+    status = {r['gate']: r['status'] for r in scored['results']}
+    assert status['sparse_hard_negative_false_rate'] == 'NOT_EVALUATED' and status['false_to_true_ratio_per_group'] == 'PASS'
+
+
+def test_cancelled_oof_stops_before_fitting():
+    import pytest
+    with pytest.raises(RuntimeError, match='Cancelled'):
+        service.grouped_oof(synthetic(), 5, cancelled=lambda: True)

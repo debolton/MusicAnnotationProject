@@ -75,13 +75,15 @@ def b1_fit_predict(frame):
     return lambda train, test: new_model().fit(x[train], y[train]).predict_proba(x[test])[:, 1]
 
 
-def grouped_oof(frame, n_folds=None, fit_predict=None):
+def grouped_oof(frame, n_folds=None, fit_predict=None, cancelled=None):
     y = (frame.label.to_numpy() == 0).astype(int)
     folds = fold_assignment(frame.source_group, n_folds or min(MAX_FOLDS, frame.source_group.nunique()))
     k = int(folds.max()) + 1
     fit_predict = fit_predict or b1_fit_predict(frame)
     raw = np.zeros(len(frame))
     for f in range(k):
+        if cancelled and cancelled():
+            raise RuntimeError('Cancelled')
         test = folds == f
         if y[~test].min() == y[~test].max():
             raise ValueError('A training fold contains only one class')
@@ -120,7 +122,7 @@ def region_policy(frame, probability, threshold):
 def metrics(frame, removed, region=None):
     labels = frame.label.map(cohorts.LABEL_NAMES).to_numpy()
     total_remove = int((labels == 'REMOVE').sum())
-    out = {'removed': int(removed.sum()),
+    out = {'pages': int(frame.page.nunique()), 'removed': int(removed.sum()),
            'correct_remove': int((removed & (labels == 'REMOVE')).sum()),
            'false_remove': int((removed & np.isin(labels, FALSE_REMOVE)).sum()),
            'false_remove_protect': int((removed & (labels == 'PROTECT')).sum()),
@@ -136,6 +138,59 @@ def metrics(frame, removed, region=None):
 def per_group(frame, removed, region=None):
     return {str(g): metrics(frame.iloc[i], removed[i], None if region is None else region[i])
             for g, i in frame.groupby('source_group').indices.items()}
+
+
+def wilson_upper(errors, n, z=1.96):
+    if n == 0:
+        return None
+    p = errors / n
+    centre = p + z * z / (2 * n)
+    margin = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
+    return float((centre + margin) / (1 + z * z / n))
+
+
+def score_gates(evaluation, gates=None):
+    """Score the proposed, unfrozen gates. Indicative only; never an approval."""
+    gates = gates or spec.specification()['design']['proposed_numeric_gates']
+    arm = next(k for k in evaluation if k.startswith('challenger_'))
+    pooled, groups = evaluation[arm]['pooled'], evaluation[arm]['by_group']
+    n, bad, good = pooled['removed'], pooled['false_remove'], pooled['correct_remove']
+    rate, upper = (bad / n if n else None), wilson_upper(bad, n)
+    ratio = bad / good if good else None
+    eligible = {g: m for g, m in groups.items() if m['pages'] >= gates['per_group_min_eligible_pages']}
+    group_ratios = {g: (m['false_remove'] / m['correct_remove'] if m['correct_remove'] else None)
+                    for g, m in eligible.items()}
+    catastrophic = sum(m.get('regions_with_false_remove', 0) for m in groups.values())
+
+    def check(name, value, ok, limit):
+        status = 'NOT_EVALUATED' if value is None else ('PASS' if ok else 'FAIL')
+        return {'gate': name, 'value': value, 'limit': limit, 'status': status}
+
+    results = [
+        check('pooled_false_remove_rate', rate, rate is not None and rate <= gates['pooled_false_remove_rate_max'],
+              gates['pooled_false_remove_rate_max']),
+        check('pooled_false_remove_rate_wilson95_upper', upper,
+              upper is not None and upper <= gates['pooled_false_remove_rate_wilson95_upper_max'],
+              gates['pooled_false_remove_rate_wilson95_upper_max']),
+        check('false_to_true_ratio_pooled', ratio, ratio is not None and ratio <= gates['false_to_true_ratio_pooled_max'],
+              gates['false_to_true_ratio_pooled_max']),
+        check('false_to_true_ratio_per_group', (max(v for v in group_ratios.values() if v is not None)
+                                                if any(v is not None for v in group_ratios.values()) else None),
+              all(v is not None and v <= gates['false_to_true_ratio_per_group_max'] for v in group_ratios.values()),
+              gates['false_to_true_ratio_per_group_max']),
+        check('catastrophic_regions_proxy', catastrophic, catastrophic == gates['catastrophic_regions'],
+              gates['catastrophic_regions']),
+        {'gate': 'sparse_hard_negative_false_rate', 'value': None, 'limit': gates['sparse_hard_negative_false_rate_max'],
+         'status': 'NOT_EVALUATED'},
+        {'gate': 'minimum_coverage', 'value': pooled['remove_coverage'], 'limit': gates['minimum_coverage'],
+         'status': 'NOT_EVALUATED'},
+    ]
+    failed = [r['gate'] for r in results if r['status'] == 'FAIL']
+    return {'status': gates['status'], 'overall': 'FAIL' if failed else 'INDICATIVE_PASS_ON_EVALUATED_GATES',
+            'failed': failed, 'results': results,
+            'caveats': ['catastrophic regions are approximated as regions containing any false-REMOVE pixel',
+                        'no page-clustered bootstrap; sparse/hard-negative and coverage gates not evaluated',
+                        'proposed gates are not frozen; this is development evidence, not approval']}
 
 
 def evaluate(frame, probability, arm='b1'):
@@ -247,7 +302,7 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None):
     return fit_predict
 
 
-def train_oof(s3, bucket, cohort_id, arm='b1'):
+def train_oof(s3, bucket, cohort_id, arm='b1', cancelled=None):
     cohort, frame = load_frame(s3, bucket, cohort_id)
     if not cohort.get('enough_groups_for_grouped_oof'):
         raise ValueError(f"Grouped OOF needs at least {cohorts.OOF_GROUPS} source groups; cohort has "
@@ -255,14 +310,15 @@ def train_oof(s3, bucket, cohort_id, arm='b1'):
     fit_predict = None
     if arm == 't1':
         fit_predict = t1_fit_predict(frame, load_pages(s3, bucket, cohort))
-    folds, raw, calibrated = grouped_oof(frame, fit_predict=fit_predict)
+    folds, raw, calibrated = grouped_oof(frame, fit_predict=fit_predict, cancelled=cancelled)
+    evaluation = evaluate(frame, calibrated, arm)
     result = {'schema': 'premove-oof-run-v1', 'run_id': run_id(cohort_id, arm), 'cohort_id': cohort_id,
               'arm': arm, 'model': MODEL_IDS[arm],
               'patch': PATCH if arm == 't1' else None,
               'train_cap_per_fold': T1_TRAIN_CAP if arm == 't1' else None, 'spec_lock_id': spec.spec_lock_id(), 'role': 'DEVELOPMENT_ONLY',
               'folds': int(folds.max()) + 1, 'candidates': len(frame),
               'target': 'REMOVE vs not REMOVE', 'decision_unit': 'page-global 8-connected run, minimum size 2',
-              'evaluation': evaluate(frame, calibrated, arm), 'promotion': 'NOT_AUTHORISED'}
+              'evaluation': evaluation, 'gates': score_gates(evaluation), 'promotion': 'NOT_AUTHORISED'}
     s3.put_object(Bucket=bucket, Key=RUNS + result['run_id'] + '/result.json',
                   Body=json.dumps(result, sort_keys=True).encode())
     return result
@@ -279,6 +335,7 @@ def saved(s3, bucket, rid):
 
 _lock = threading.Lock()
 _jobs = {}
+_stops = {}
 
 
 def start(s3, bucket, cohort_id, arm='b1'):
@@ -289,24 +346,59 @@ def start(s3, bucket, cohort_id, arm='b1'):
         if any(j['state'] == 'running' for j in _jobs.values()):
             raise ValueError('A p_remove training job is already running')
         _jobs[rid] = {'run_id': rid, 'state': 'running', 'started': time.time()}
+        stop = _stops[rid] = threading.Event()
 
     def work():
         try:
-            train_oof(s3, bucket, cohort_id, arm)
+            train_oof(s3, bucket, cohort_id, arm, stop.is_set)
             state = {'state': 'completed'}
         except Exception as exc:
-            state = {'state': 'failed', 'error': f'{type(exc).__name__}: {exc}'}
+            state = {'state': 'cancelled' if stop.is_set() else 'failed', 'error': f'{type(exc).__name__}: {exc}'}
         with _lock:
             _jobs[rid].update(state, finished=time.time())
     threading.Thread(target=work, daemon=True).start()
     return dict(_jobs[rid])
 
 
+def cancel(rid):
+    with _lock:
+        job = _jobs.get(rid)
+        if not job or job['state'] != 'running':
+            raise ValueError('No running job with that ID')
+        _stops[rid].set()
+    return {'run_id': rid, 'state': 'cancelling'}
+
+
+def list_runs(s3, bucket):
+    """Saved runs plus any job active in this process."""
+    ids, token = set(), None
+    while True:
+        kw = {'Bucket': bucket, 'Prefix': RUNS, 'MaxKeys': 1000}
+        if token:
+            kw['ContinuationToken'] = token
+        page = s3.list_objects_v2(**kw)
+        for obj in page.get('Contents', []):
+            if obj['Key'].endswith('/result.json'):
+                ids.add(obj['Key'][len(RUNS):-len('/result.json')])
+        token = page.get('NextContinuationToken')
+        if not page.get('IsTruncated'):
+            break
+    runs = []
+    for rid in sorted(ids):
+        r = saved(s3, bucket, rid)
+        if r:
+            runs.append({'run_id': rid, 'cohort_id': r['cohort_id'], 'arm': r.get('arm', 'b1'),
+                         'gates': r.get('gates', {}).get('overall'), 'state': 'completed'})
+    with _lock:
+        active = [dict(j) for j in _jobs.values() if j['state'] == 'running']
+    return {'runs': runs, 'active': active}
+
+
 def status(s3, bucket, rid):
     with _lock:
         job = dict(_jobs.get(rid, {}))
     result = saved(s3, bucket, rid)
-    if job.get('state') in ('running', 'failed'):
+    if job.get('state') in ('running', 'failed', 'cancelled'):
         return job
     if result:
         return {'run_id': rid, 'state': 'completed', 'result': result}

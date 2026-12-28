@@ -152,3 +152,19 @@ def run_status(run_id: str):
     from . import premove_training_service as service
     check(run_id)
     return invoke(service.status, run_id)
+
+
+@router.get('/runs')
+def list_runs():
+    from . import premove_training_service as service
+    return invoke(service.list_runs)
+
+
+@router.post('/runs/{run_id}/cancel')
+def cancel_run(run_id: str):
+    from . import premove_training_service as service
+    check(run_id)
+    try:
+        return service.cancel(run_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc

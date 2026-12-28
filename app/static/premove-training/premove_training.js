@@ -99,6 +99,39 @@
     if (d?.cohort_id) $('cohort-id').value = d.cohort_id;
   });
   $('inspect-cohort').addEventListener('click', () => execute('cohort-status', 'cohort-report', () => api('cohorts/' + encodeURIComponent($('cohort-id').value.trim()))));
+  let currentRun = null;
+  function showResult(d) {
+    const result = d.result || d;
+    $('train-report').textContent = JSON.stringify(result, null, 2);
+    const body = $('gate-table').querySelector('tbody');
+    body.replaceChildren();
+    const gates = result.gates;
+    for (const r of gates?.results || []) {
+      const tr = document.createElement('tr');
+      for (const v of [r.gate, r.value == null ? '—' : Number(r.value).toPrecision(4), r.limit, r.status]) {
+        const td = document.createElement('td'); td.textContent = v; tr.append(td);
+      }
+      body.append(tr);
+    }
+    $('gate-note').textContent = gates ? `${gates.overall}. ${gates.caveats.join(' ')}` : '';
+  }
+  async function refreshRuns() {
+    try {
+      const d = await api('runs');
+      const items = d.runs.map(r => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = `${r.arm.toUpperCase()} · cohort ${r.cohort_id.slice(-8)} · ${r.gates || 'no gates'}`;
+        b.addEventListener('click', async () => { currentRun = r.run_id; showResult(await api('runs/' + r.run_id)); });
+        return b;
+      });
+      $('run-list').replaceChildren(...items);
+      const active = d.active[0];
+      if (active) { currentRun = active.run_id; $('train-status').textContent = 'Job running...'; poll(active.run_id); }
+    } catch (e) { $('train-status').textContent = 'Blocked: ' + e.message; }
+  }
+  $('refresh-runs').addEventListener('click', refreshRuns);
+  $('cancel-run').addEventListener('click', () => execute('train-status', null, () => api('runs/' + currentRun + '/cancel', { method: 'POST' })));
   let polling = null;
   async function poll(runId) {
     clearInterval(polling);
@@ -108,7 +141,8 @@
         $('train-status').textContent = 'Job ' + d.state + (d.error ? ': ' + d.error : '');
         if (d.state !== 'running') {
           clearInterval(polling);
-          $('train-report').textContent = JSON.stringify(d.result || d, null, 2);
+          showResult(d);
+          refreshRuns();
         }
       } catch (e) { clearInterval(polling); $('train-status').textContent = 'Blocked: ' + e.message; }
     }, 5000);
@@ -116,10 +150,11 @@
   for (const [button, arm] of [['train-oof', 'b1'], ['train-t1', 't1']]) {
     $(button).addEventListener('click', async () => {
       const d = await execute('train-status', null, () => api('train-oof', post({ cohort_id: $('cohort-id').value.trim(), arm })));
-      if (d?.run_id) { $('train-status').textContent = 'Job running...'; poll(d.run_id); }
+      if (d?.run_id) { currentRun = d.run_id; $('train-status').textContent = 'Job running...'; poll(d.run_id); }
     });
   }
   refresh();
+  refreshRuns();
 
   loadStages().catch(e => { $('spec-status').textContent = 'Blocked: ' + e.message; });
 })();
