@@ -298,6 +298,25 @@ def _batch_names(s3, bucket, locks):
     return names
 
 
+def _pprint_identity(s3, bucket, base, dataset_id, commit):
+    identity = _verified_json(s3, bucket, base, commit, 'source_identity.json')
+    if identity and native.HEX.fullmatch(identity.get('source_lock') or '') and isinstance(identity.get('selected_pages'), list):
+        return {'lock_id': identity['source_lock'], 'pages': sorted(identity['selected_pages'])}
+    try:
+        side = json.loads(native.read(s3, bucket, RECON + dataset_id + '.json'))
+    except Exception as exc:
+        if 'NoSuchKey' not in str(exc) and '404' not in str(exc) and 'Not Found' not in str(exc):
+            raise
+        side = None
+    if (side and side.get('schema') == 'a5-pprint-reconciliation-v1' and
+            side.get('dataset_id') == dataset_id and native.HEX.fullmatch(side.get('source_lock') or '') and
+            isinstance(side.get('selected_pages'), list) and side.get('verified') is True):
+        observable = _verified_json(s3, bucket, base, commit, 'observable_lock.json')
+        if observable and sha(json.dumps(observable, sort_keys=True).encode()) == side.get('observable_semantic_json_sha256'):
+            return {'lock_id': side['source_lock'], 'pages': sorted(side['selected_pages'])}
+    return None
+
+
 def _inventory(s3, bucket):
     """One inventory pass per type; source identities are never guessed."""
     global _INDEX_CACHE, _INDEX_EXPIRES
@@ -356,22 +375,10 @@ def _inventory(s3, bucket):
                     any(not isinstance(x,dict) or x.get('eligible') != 0 for x in rows)):
                     raise HTTPException(409,'Invalid zero-pixel completion evidence: '+did)
 
-            identity=_verified_json(s3,bucket,base,commit,'source_identity.json')
-            if identity and native.HEX.fullmatch(identity.get('source_lock') or '') and isinstance(identity.get('selected_pages'),list):
-                pprint[did]={'lock_id':identity['source_lock'],'pages':sorted(identity['selected_pages'])}
+            identity=_pprint_identity(s3,bucket,base,did,commit)
+            if identity:
+                pprint[did]=identity
             else:
-                sidekey=RECON+did+'.json'
-                try:
-                    side=json.loads(native.read(s3,bucket,sidekey))
-                except Exception as exc:
-                    if 'NoSuchKey' not in str(exc) and '404' not in str(exc) and 'Not Found' not in str(exc):
-                        raise
-                    side=None
-                if side and side.get('schema')=='a5-pprint-reconciliation-v1' and side.get('dataset_id')==did and native.HEX.fullmatch(side.get('source_lock') or '') and isinstance(side.get('selected_pages'),list) and side.get('verified') is True:
-                    observable_check=_verified_json(s3,bucket,base,commit,'observable_lock.json')
-                    if observable_check and sha(json.dumps(observable_check,sort_keys=True).encode())==side.get('observable_semantic_json_sha256'):
-                        pprint[did]={'lock_id':side['source_lock'],'pages':sorted(side['selected_pages'])}
-                        continue
                 observable=_verified_json(s3,bucket,base,commit,'observable_lock.json')
                 if observable:
                     legacy.append({'dataset_id':did,'pages':observable.get('pages',[]),

@@ -34,24 +34,8 @@ def _check_observation_separation(s3, bucket, releases, roles):
         ds = release['dataset_id']
         name = 'observable_lock.json'
         lock = json.loads(cohort.get(s3, bucket, cohort.DATASETS + ds + '/' + name, release['files'][name]))
-        pages = lock.get('pages')
-        if not isinstance(pages, list):
-            raise ValueError(f'{ds}: observable page provenance missing')
-        indexed = {}
-        for page in pages:
-            page_id = page.get('page')
-            if not isinstance(page_id, str) or page_id in indexed:
-                raise ValueError(f'{ds}: duplicate or invalid observable page')
-            indexed[page_id] = page
-        expected = release['eligible'][['page', 'source_group']].drop_duplicates()
-        for page_id, group in expected.itertuples(index=False, name=None):
-            record = indexed.get(str(page_id))
-            if not record or record.get('source_group') != group:
-                raise ValueError(f'{ds}/{page_id}: observable source identity mismatch')
-            digest = record.get('observable_semantic_hashes', {}).get('obs')
-            if not isinstance(digest, str) or not cohort.HEX.fullmatch(digest):
-                raise ValueError(f'{ds}/{page_id}: observed image identity missing')
-            role = roles[str(group)]
+        for _, group, digest in cohort.observed_page_hashes(ds, release['eligible'], lock):
+            role = roles[group]
             if digest in seen and seen[digest] != role:
                 raise ValueError('Identical observed page appears in multiple data roles')
             seen[digest] = role

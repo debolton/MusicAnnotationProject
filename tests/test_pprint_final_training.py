@@ -46,7 +46,13 @@ def test_cohort_counts_source_groups_not_datasets(monkeypatch, groups, accepted)
                               'y': 0, 'x': label, 'label': label}
                              for label in (0, 1)])
         releases[dataset_id] = {'dataset_id': dataset_id, 'stable': rows, 'eligible': rows,
-                                'commit_sha256': 'commit', 'lock_sha256': 'lock'}
+                                'commit_sha256': 'commit', 'lock_sha256': 'lock',
+                                'observable_lock': {'pages': [{
+                                    'page': f'p{index}', 'source_group': group,
+                                    'observable_semantic_hashes': {
+                                        'obs': hashlib.sha256(f'p{index}'.encode()).hexdigest()
+                                    }
+                                }]}}
     monkeypatch.setattr(cohorts, 'committed', lambda s3, bucket, dataset_id: releases[dataset_id])
     if accepted:
         _, definition, *_ = cohorts.assemble(None, 'bucket', ids)

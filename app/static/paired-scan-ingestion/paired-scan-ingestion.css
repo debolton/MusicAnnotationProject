@@ -170,7 +170,7 @@
         1px solid
         var(--psi-line-dark);
 
-    border-radius: 3px;
+    border-radius: var(--panel-radius);
 
     background: var(--psi-paper);
 
@@ -191,6 +191,7 @@
     border-bottom:
         1px solid
         var(--psi-line);
+    border-radius: var(--panel-radius) var(--panel-radius) 0 0;
 
     background:
         linear-gradient(
@@ -336,7 +337,8 @@
     transition:
         background-color 140ms ease,
         border-color 140ms ease,
-        box-shadow 140ms ease;
+        box-shadow 140ms ease,
+        transform 140ms ease;
 }
 
 .psi-shell button[hidden] {

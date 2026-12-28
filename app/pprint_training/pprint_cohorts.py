@@ -46,7 +46,7 @@ def committed(s3,bucket,id):
         raise ValueError('Page belongs to multiple source groups')
     for page in eligible.page.unique():
         if f'observable_channel_cache/{page}/observable_channels.npz' not in files:raise ValueError('Missing page archive')
-    return {'dataset_id':id,'commit_sha256':sha(raw),'lock_sha256':files['observable_lock.json'],'manifest':manifest,'files':files,'stable':stable,'eligible':eligible}
+    return {'dataset_id':id,'commit_sha256':sha(raw),'lock_sha256':files['observable_lock.json'],'manifest':manifest,'files':files,'stable':stable,'eligible':eligible,'observable_lock':lock}
 def discoverable(s3,bucket,id):
     return discoverable_details(s3,bucket,id) is not None
 
@@ -72,17 +72,42 @@ def discoverable_details(s3,bucket,id):
                     if isinstance(page,dict) and isinstance(page.get('page'),str)]
     return {'pages':page_names}
 
-def assemble(s3,bucket,ids):
+def observed_page_hashes(dataset_id, eligible, lock):
+    pages=lock.get('pages') if isinstance(lock,dict) else None
+    if not isinstance(pages,list):
+        raise ValueError(f'{dataset_id}: observable page provenance missing')
+    indexed={}
+    for record in pages:
+        page=record.get('page') if isinstance(record,dict) else None
+        if not isinstance(page,str) or page in indexed:
+            raise ValueError(f'{dataset_id}: duplicate or invalid observable page')
+        indexed[page]=record
+    for page,group in eligible[['page','source_group']].drop_duplicates().itertuples(index=False,name=None):
+        record=indexed.get(str(page))
+        if not record or record.get('source_group')!=group:
+            raise ValueError(f'{dataset_id}/{page}: observable source identity mismatch')
+        hashes=record.get('observable_semantic_hashes')
+        digest=hashes.get('obs') if isinstance(hashes,dict) else None
+        if not isinstance(digest,str) or not HEX.fullmatch(digest):
+            raise ValueError(f'{dataset_id}/{page}: observed image identity missing')
+        yield str(page),str(group),digest
+
+def assemble(s3,bucket,ids,*,check_duplicate_content=True):
     if not isinstance(ids,list) or not 1<=len(ids)<=100 or len(ids)!=len(set(ids)):raise ValueError('Distinct releases required')
     releases=[committed(s3,bucket,id) for id in sorted(ids)]
     # Lock hashes identify different releases; compare schema above instead.
-    stable=[];eligible=[];pages=set()
+    stable=[];eligible=[];pages=set();observations={}
     for r in releases:
         for name,target in [('stable',stable),('eligible',eligible)]:
             df=r[name].copy();df['dataset_id']=r['dataset_id'];target.append(df)
         for page in r['eligible'].page.unique():
-            if page in pages:raise ValueError('Duplicate page '+str(page))
-            pages.add(page)
+            pages.add((r['dataset_id'],page))
+        if check_duplicate_content:
+            for page,_,digest in observed_page_hashes(r['dataset_id'],r['eligible'],r['observable_lock']):
+                if digest in observations:
+                    previous_dataset,previous_page=observations[digest]
+                    raise ValueError(f'Duplicate observed page content: {previous_dataset}/{previous_page} and {r["dataset_id"]}/{page}')
+                observations[digest]=(r['dataset_id'],page)
     s=pd.concat(stable,ignore_index=True);e=pd.concat(eligible,ignore_index=True)
     groups=s.source_group.nunique()
     if groups<3:raise ValueError(f'At least 3 distinct source groups with stable training samples are required; selected datasets contain {groups}. Different datasets can share a source group. Inspect each dataset and add releases from independent source groups.')
@@ -101,6 +126,7 @@ def create(s3,bucket,ids):
 def load(s3,bucket,cid):
     if not HEX.fullmatch(cid):raise ValueError('Invalid cohort')
     d=json.loads(get(s3,bucket,COHORTS+cid+'/cohort.json'))
-    got,rebuilt,releases,s,e=assemble(s3,bucket,[x['dataset_id'] for x in d['datasets']])
+    # Existing cohorts predate content-based duplicate checks.
+    got,rebuilt,releases,s,e=assemble(s3,bucket,[x['dataset_id'] for x in d['datasets']],check_duplicate_content=False)
     if got!=cid or rebuilt!=d:raise ValueError('Cohort changed')
     return d,releases,s,e

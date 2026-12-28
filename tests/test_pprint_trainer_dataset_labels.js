@@ -17,7 +17,7 @@ class Element {
   replaceChildren(...items) { this.children = items; }
 }
 
-test('trainer shows page names and preserves dataset IDs in checkbox values', async () => {
+test('trainer shows batch and page names and preserves dataset IDs in checkbox values', async () => {
   const elements = new Map();
   const getElement = id => {
     if (!elements.has(id)) elements.set(id, new Element());
@@ -25,9 +25,15 @@ test('trainer shows page names and preserves dataset IDs in checkbox values', as
   };
   const firstId = 'a'.repeat(64);
   const secondId = 'b'.repeat(64);
+  const thirdId = 'c'.repeat(64);
+  const fourthId = 'd'.repeat(64);
+  const fifthId = 'e'.repeat(64);
   const datasetDetails = [
-    {dataset_id: firstId, pages: ['Page Alpha']},
-    {dataset_id: secondId, pages: ['Page Alpha']}
+    {dataset_id: firstId, batch_name: ' Winter scans ', pages: ['Page Alpha']},
+    {dataset_id: secondId, batch_name: 'Winter scans', pages: ['Page Alpha']},
+    {dataset_id: thirdId, batch_name: 'Summer scans', pages: ['Page Alpha', 'Page Beta', 'Page Gamma', 'Page Delta']},
+    {dataset_id: fourthId, pages: ['Historical page']},
+    {dataset_id: fifthId, batch_name: ' ', pages: []}
   ];
   const document = {
     getElementById: getElement,
@@ -55,7 +61,7 @@ test('trainer shows page names and preserves dataset IDs in checkbox values', as
       fetch: async url => ({
         ok: true,
         json: async () => url.endsWith('/datasets')
-          ? {datasets: [firstId, secondId], dataset_details: datasetDetails, excluded: 0}
+          ? {datasets: [firstId, secondId, thirdId, fourthId, fifthId], dataset_details: datasetDetails, excluded: 0}
           : {cohorts: [], runs: []}
       }),
       localStorage: {getItem: () => null, setItem() {}},
@@ -71,10 +77,13 @@ test('trainer shows page names and preserves dataset IDs in checkbox values', as
   const labels = getElement('dataset-list').children;
   assert.deepEqual(
     labels.map(label => label.children[1].textContent),
-    [`Page Alpha · ${firstId.slice(-8)}`, `Page Alpha · ${secondId.slice(-8)}`]
+    [`Winter scans · Page Alpha · ${firstId.slice(-8)}`,
+      `Winter scans · Page Alpha · ${secondId.slice(-8)}`,
+      'Summer scans · Page Alpha, Page Beta, Page Gamma +1 more',
+      'Historical page', `Dataset ${fifthId.slice(0, 8)}`]
   );
   assert.deepEqual(
     labels.map(label => label.children[0].value),
-    [firstId, secondId]
+    [firstId, secondId, thirdId, fourthId, fifthId]
   );
 });

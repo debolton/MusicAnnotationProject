@@ -9,10 +9,13 @@ async function refresh(){
     $('dataset-list').replaceChildren();
     const details=new Map((d.dataset_details||[]).map(item=>[item.dataset_id,item]));
     const labels=d.datasets.map(id=>{
-      const pages=details.get(id)?.pages||[];
-      const name=pages.length
+      const detail=details.get(id);
+      const pages=Array.isArray(detail?.pages)?detail.pages.filter(page=>typeof page==='string'&&page):[];
+      const pageLabel=pages.length
         ? pages.slice(0,3).join(', ')+(pages.length>3?` +${pages.length-3} more`:'')
         : `Dataset ${id.slice(0,8)}`;
+      const batchName=typeof detail?.batch_name==='string'?detail.batch_name.trim():'';
+      const name=batchName?`${batchName} · ${pageLabel}`:pageLabel;
       return [id,name];
     });
     const counts=new Map();
