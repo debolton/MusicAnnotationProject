@@ -41,7 +41,7 @@ def test_stage_queues_include_batch_name_and_preserve_missing_names(monkeypatch)
         'paired': [lock, historical_lock],
         'n87': {release: {'lock_id': lock, 'pages': ['page-1']}},
         'n88': {dataset: {'n87_id': release, 'lock_id': lock, 'pages': ['page-1']}},
-        'pprint': {}, 'legacy': [], 'batch_names': {lock: 'Winter scans'},
+        'pprint': {}, 'premove': {}, 'legacy': [], 'batch_names': {lock: 'Winter scans'},
     }
     monkeypatch.setattr(routes.native, 'connection', lambda: ('s3', 'bucket'))
     monkeypatch.setattr(routes, '_inventory', lambda s3, bucket: index)
@@ -50,6 +50,7 @@ def test_stage_queues_include_batch_name_and_preserve_missing_names(monkeypatch)
     result = routes.stage_queues()
     assert result['n87'] == [{'lock_id': historical_lock, 'batch_name': None, 'pages': ['page-2']}]
     assert result['pprint'][0]['batch_name'] == 'Winter scans'
+    assert result['premove'][0]['batch_name'] == 'Winter scans'
 
     index['n88'] = {}
     assert routes.stage_queues()['n88'][0]['batch_name'] == 'Winter scans'

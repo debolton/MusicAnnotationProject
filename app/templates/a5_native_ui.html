@@ -32,7 +32,7 @@
 <h1>A5 Native Dataset Centre</h1>
 
 <p>
-Build N87, N88 and V8.9 p_print evidence directly from eligible published
+Build N87, N88, V8.9 p_print and V8.9 p_remove evidence directly from eligible published
 paired-scan releases.
 All processing and storage are handled by Hugging Face
 and S3.
@@ -46,7 +46,9 @@ and S3.
   <select id="stage-n88"><option value="">Loading...</option></select>
   <label for="stage-pprint">Ready for p_print: N88 datasets linked to paired-scan releases</label>
   <select id="stage-pprint"><option value="">Loading...</option></select>
-  <button type="button" id="refresh">Refresh all three lists</button>
+  <label for="stage-premove">Ready for p_remove: N88 datasets without a p_remove dataset</label>
+  <select id="stage-premove"><option value="">Loading...</option></select>
+  <button type="button" id="refresh">Refresh all lists</button>
   <p id="release-status" class="status" role="status"></p>
 </section>
 
@@ -78,9 +80,9 @@ Only pages with approved masks and accepted registration are selectable. Dataset
 
   <section id="dataset-runner">
     <h2>3. Build datasets</h2>
-    <p>Run N87 evidence, N88 observable channels and V8.9 p_print dataset creation for the selected approved pages.</p>
+    <p>Run N87 evidence, N88 observable channels, V8.9 p_print and V8.9 p_remove dataset creation for the selected approved pages.</p>
     <button type="button" id="build-all" disabled>Build datasets</button>
-    <p id="build-all-status" class="status" role="status" aria-live="polite">Select an item from one of the three lists.</p>
+    <p id="build-all-status" class="status" role="status" aria-live="polite">Select an item from one of the lists.</p>
     <ol id="build-all-progress" aria-label="Dataset build stages"></ol>
 </section>
 </main>

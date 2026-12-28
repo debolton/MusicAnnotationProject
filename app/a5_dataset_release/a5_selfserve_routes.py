@@ -20,6 +20,7 @@ from . import a5_native_pipeline as native
 router = APIRouter(prefix='/api/a5-native', tags=['A5 self-serve'])
 N87 = 'music_annotation_evidence/a5_n87/releases/'
 N88 = 'music_annotation_evidence/a5_n88/datasets/'
+PREMOVE = 'music_annotation_evidence/v89_p_remove/datasets/'
 RECON = 'music_annotation_evidence/v89_p_print/reconciliation/v1/'
 
 
@@ -328,6 +329,7 @@ def _inventory(s3, bucket):
         n87_ids = list_commits(s3, bucket, N87)
         n88_ids = list_commits(s3, bucket, N88)
         pp_ids = list_commits(s3, bucket, pp.PREFIX)
+        pr_ids = list_commits(s3, bucket, PREMOVE)
         n87 = {}
         for rid in n87_ids:
             base = N87 + rid + '/'
@@ -383,7 +385,19 @@ def _inventory(s3, bucket):
                 if observable:
                     legacy.append({'dataset_id':did,'pages':observable.get('pages',[]),
                                    'operator_sha256':observable.get('operator_source_sha256')})
-        result={'paired':paired,'n87':n87,'n88':n88,'pprint':pprint,'legacy':legacy,
+        premove = {}
+        for did in pr_ids:
+            base=PREMOVE+did+'/'
+            commit=native.json_at(s3,bucket,base+'COMMIT.json')
+            if commit.get('schema')!='a5-build-only-v1':
+                continue
+            manifest=_verified_json(s3,bucket,base,commit,'dataset_manifest.json')
+            if not manifest or manifest.get('status') not in ('BUILD_COMPLETE_TRAINING_BLOCKED','NO_CANDIDATES'):
+                continue
+            identity=_verified_json(s3,bucket,base,commit,'source_identity.json')
+            if identity and native.HEX.fullmatch(identity.get('source_lock') or '') and isinstance(identity.get('selected_pages'),list):
+                premove[did]={'lock_id':identity['source_lock'],'pages':sorted(identity['selected_pages'])}
+        result={'paired':paired,'n87':n87,'n88':n88,'pprint':pprint,'premove':premove,'legacy':legacy,
                 'batch_names':_batch_names(s3, bucket, set(paired))}
         _INDEX_CACHE=result
         _INDEX_EXPIRES=time.monotonic()+_INDEX_TTL_SECONDS
@@ -409,7 +423,10 @@ def _stage_plan(s3,bucket,lock_id,pages,index=None):
               if n87 and row['n87_id']==n87[0]),None)
     pp=next(((did,row) for did,row in index['pprint'].items()
              if row['lock_id']==lock_id and row['pages']==roster),None)
+    pr=next(((did,row) for did,row in index['premove'].items()
+             if row['lock_id']==lock_id and row['pages']==roster),None)
     return {'n87':{'status':'complete' if n87 else 'missing','id':n87[0] if n87 else None},
+            'premove':{'status':'complete' if pr else 'missing','id':pr[0] if pr else None},
             'n88':{'status':'complete' if n88 else 'missing','id':n88[0] if n88 else None},
             'pprint':{'status':'complete' if pp else 'unverified' if any(sorted(p.get('page') for p in row['pages'] if isinstance(p,dict))==roster for row in index['legacy']) else 'missing',
                       'id':pp[0] if pp else None}}
@@ -443,7 +460,12 @@ def stage_queues():
         ready_pprint.append({'dataset_id':did,'lock_id':row['lock_id'],
                             'batch_name':batch_names.get(row['lock_id']),'pages':row['pages'],
                             'status':'reconciliation_required' if any(sorted(p.get('page') for p in legacy['pages'] if isinstance(p,dict))==row['pages'] for legacy in idx['legacy']) else 'ready'})
-    return {'n87':ready_n87,'n88':ready_n88,'pprint':ready_pprint,
+    premove_done={(row['lock_id'],tuple(row['pages'])) for row in idx['premove'].values()}
+    ready_premove=[{'dataset_id':did,'n87_id':row['n87_id'],'lock_id':row['lock_id'],
+                    'batch_name':batch_names.get(row['lock_id']),'pages':row['pages']}
+                   for did,row in idx['n88'].items()
+                   if (row['lock_id'],tuple(row['pages'])) not in premove_done]
+    return {'n87':ready_n87,'n88':ready_n88,'pprint':ready_pprint,'premove':ready_premove,
             'historical_unverified':len(idx['legacy'])}
 
 

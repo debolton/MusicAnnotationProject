@@ -492,12 +492,18 @@ from app.a5_dataset_release.a5_pprint_routes import router as pprint_router
 app.include_router(pprint_router)
 from app.a5_dataset_release.a5_pprint_validation import router as pprint_validation_router
 app.include_router(pprint_validation_router)
+from app.a5_dataset_release.a5_premove_routes import router as premove_dataset_router
+app.include_router(premove_dataset_router)
 from app.a5_dataset_release.a5_pprint_v82_equivalence import router as v82_equivalence_router
 app.include_router(v82_equivalence_router)
 
 # Step 8 - p_print trainer
 from app.pprint_training.pprint_training_mount import mount_pprint_training
 mount_pprint_training(app)
+
+# Step 8B - p_remove trainer
+from app.premove_training.premove_mount import mount_premove_training
+mount_premove_training(app)
 
 # ---------------------------------------------------------------------------
 # Step 9 - P_PRINT challenger assessment
