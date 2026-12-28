@@ -119,3 +119,24 @@ def test_label_diagnostics_reports_shares_and_reference():
 def test_t1_run_id_depends_on_budget():
     assert service.run_id('c', 't1') != service.run_id('c', 't1', 100_000, 3)
     assert service.run_id('c', 'b1') == service.run_id('c', 'b1', 100_000, 3)
+
+
+def test_publish_stores_predictions_models_calibrators_and_manifest_before_result():
+    frame = synthetic(groups=5).assign(dataset_id='d', candidate_id=lambda d: np.arange(len(d)))
+    models, calibrators = [], []
+    folds, raw, calibrated = service.grouped_oof(frame, 5, fit_predict=service.b1_fit_predict(frame, models),
+                                                 calibrators=calibrators)
+    stored = {}
+
+    class S3:
+        def put_object(self, Bucket, Key, Body):
+            stored[Key] = Body
+    result = {'run_id': 'r', 'cohort_id': 'c', 'spec_lock_id': 's', 'model': 'm'}
+    service.publish(S3(), 'b', result, frame, folds, raw, calibrated, models, calibrators, 'b1')
+    names = [k.split('/', 4)[-1] for k in stored]
+    assert names[-1] == 'result.json' and 'oof_predictions.parquet' in names and 'run_manifest.json' in names
+    assert sum(n.startswith('models/') for n in names) == 5 and sum(n.startswith('calibrators/') for n in names) == 5
+    import io
+    saved = pd.read_parquet(io.BytesIO(stored[service.RUNS + 'r/oof_predictions.parquet']))
+    assert len(saved) == len(frame) and {'fold', 'raw_score', 'calibrated_score', 'region_id'} <= set(saved.columns)
+    assert 'result.json' in result['artifacts']
