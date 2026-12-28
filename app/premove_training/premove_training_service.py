@@ -23,8 +23,14 @@ from . import premove_spec as spec
 RUNS = 'music_annotation_evidence/v89_p_remove/runs/'
 MODEL_IDS = {'b1': 'premove-b1-hgb-isotonic-v1', 't1': 'premove-t1-cnn33-isotonic-v1'}
 PATCH = 33
-T1_TRAIN_CAP = 200_000
-T1_EPOCHS = 6
+T1_TRAIN_CAP = 600_000
+T1_EPOCHS = 10
+# A region is catastrophic when it contains enough false-REMOVE pixels, absolutely or as a fraction of its size.
+# Proposed development definition; not frozen.
+CATASTROPHIC_MIN_FALSE_PIXELS = 5
+CATASTROPHIC_MIN_FALSE_FRACTION = 0.25
+# Reference share of REMOVE rows in the incumbent's Notebook 50 development population (25,469 of 34,444).
+INCUMBENT_REMOVE_SHARE = 25469 / 34444
 INCUMBENT_THRESHOLD = 0.995
 THRESHOLD_GRID = (0.9, 0.95, 0.98, 0.99, 0.995, 0.999)
 MAX_FOLDS = 10
@@ -134,10 +140,52 @@ def metrics(frame, removed, region=None):
            'uncertain_removed': int((removed & (labels == 'UNCERTAIN')).sum())}
     out['remove_coverage'] = out['correct_remove'] / total_remove if total_remove else None
     if region is not None:
-        bad = np.unique(region[removed & np.isin(labels, FALSE_REMOVE)])
-        out['regions'] = int(len(np.unique(region[removed])))
-        out['regions_with_false_remove'] = int(len(bad))
+        ids, size = np.unique(region[removed], return_counts=True)
+        false_ids, false = np.unique(region[removed & np.isin(labels, FALSE_REMOVE)], return_counts=True)
+        fraction = false / size[np.searchsorted(ids, false_ids)]
+        out['regions'] = int(len(ids))
+        out['regions_with_false_remove'] = int(len(false_ids))
+        out['catastrophic_regions'] = int(((false >= CATASTROPHIC_MIN_FALSE_PIXELS)
+                                           | (fraction >= CATASTROPHIC_MIN_FALSE_FRACTION)).sum())
     return out
+
+
+def worst_regions(frame, removed, region, limit=25):
+    """Regions with false-REMOVE pixels, largest first, for manual inspection."""
+    labels = frame.label.map(cohorts.LABEL_NAMES).to_numpy()
+    false = removed & np.isin(labels, FALSE_REMOVE)
+    if not false.any():
+        return []
+    ids, size = np.unique(region[removed], return_counts=True)
+    sizes = dict(zip(ids.tolist(), size.tolist()))
+    rows = []
+    for rid in np.unique(region[false]):
+        inside = np.flatnonzero(removed & (region == rid))
+        bad = int(false[inside].sum())
+        first = frame.iloc[inside[0]]
+        rows.append({'source_group': str(first.source_group), 'page': str(first.page), 'region_size': sizes[int(rid)],
+                     'false_pixels': bad, 'false_fraction': bad / sizes[int(rid)],
+                     'y_range': [int(frame.y.to_numpy()[inside].min()), int(frame.y.to_numpy()[inside].max())],
+                     'x_range': [int(frame.x.to_numpy()[inside].min()), int(frame.x.to_numpy()[inside].max())],
+                     'catastrophic': bool(bad >= CATASTROPHIC_MIN_FALSE_PIXELS
+                                          or bad / sizes[int(rid)] >= CATASTROPHIC_MIN_FALSE_FRACTION)})
+    return sorted(rows, key=lambda r: (-r['false_pixels'], r['page']))[:limit]
+
+
+def label_diagnostics(frame):
+    """Label mix for sanity-checking the label rule. The incumbent's per-pixel diagnostic_class table is not in
+    the repository, so only the aggregate REMOVE share can be compared."""
+    names = frame.label.map(cohorts.LABEL_NAMES)
+    counts = names.value_counts()
+    total = int(len(frame))
+    share = lambda c: {n: float(c.get(n, 0) / max(int(c.sum()), 1)) for n in cohorts.LABEL_NAMES.values()}
+    return {'candidates': total, 'counts': {n: int(counts.get(n, 0)) for n in cohorts.LABEL_NAMES.values()},
+            'shares': share(counts),
+            'by_group_shares': {str(g): share(names.iloc[i].value_counts())
+                                for g, i in frame.groupby('source_group').indices.items()},
+            'incumbent_population_remove_share': INCUMBENT_REMOVE_SHARE,
+            'note': 'RECONSTRUCT is expected to be near-empty inside M3; a large share suggests the label rule '
+                    'or registration needs review'}
 
 
 def per_group(frame, removed, region=None):
@@ -165,7 +213,7 @@ def score_gates(evaluation, gates=None):
     eligible = {g: m for g, m in groups.items() if m['pages'] >= gates['per_group_min_eligible_pages']}
     group_ratios = {g: (m['false_remove'] / m['correct_remove'] if m['correct_remove'] else None)
                     for g, m in eligible.items()}
-    catastrophic = sum(m.get('regions_with_false_remove', 0) for m in groups.values())
+    catastrophic = sum(m.get('catastrophic_regions', 0) for m in groups.values())
 
     def check(name, value, ok, limit):
         status = 'NOT_EVALUATED' if value is None else ('PASS' if ok else 'FAIL')
@@ -183,7 +231,7 @@ def score_gates(evaluation, gates=None):
                                                 if any(v is not None for v in group_ratios.values()) else None),
               all(v is not None and v <= gates['false_to_true_ratio_per_group_max'] for v in group_ratios.values()),
               gates['false_to_true_ratio_per_group_max']),
-        check('catastrophic_regions_proxy', catastrophic, catastrophic == gates['catastrophic_regions'],
+        check('catastrophic_regions', catastrophic, catastrophic == gates['catastrophic_regions'],
               gates['catastrophic_regions']),
         {'gate': 'sparse_hard_negative_false_rate', 'value': None, 'limit': gates['sparse_hard_negative_false_rate_max'],
          'status': 'NOT_EVALUATED'},
@@ -193,7 +241,12 @@ def score_gates(evaluation, gates=None):
     failed = [r['gate'] for r in results if r['status'] == 'FAIL']
     return {'status': gates['status'], 'overall': 'FAIL' if failed else 'INDICATIVE_PASS_ON_EVALUATED_GATES',
             'failed': failed, 'results': results,
-            'caveats': ['catastrophic regions are approximated as regions containing any false-REMOVE pixel',
+            'catastrophic_definition': {'min_false_pixels': CATASTROPHIC_MIN_FALSE_PIXELS,
+                                        'min_false_fraction': CATASTROPHIC_MIN_FALSE_FRACTION,
+                                        'rule': 'region with false-REMOVE pixels >= min_false_pixels or '
+                                                'false fraction >= min_false_fraction (proposed, not frozen)'},
+            'caveats': ['p_print was trained on these same pages, so the p_print predictor is in-sample and '
+                        'results may be optimistic',
                         'no page-clustered bootstrap; sparse/hard-negative and coverage gates not evaluated',
                         'proposed gates are not frozen; this is development evidence, not approval']}
 
@@ -204,6 +257,8 @@ def evaluate(frame, probability, arm='b1'):
         removed, region = region_policy(frame, probability, t)
         thresholds[str(t)] = {'pooled': metrics(frame, removed, region), 'by_group': per_group(frame, removed, region)}
     headline = thresholds[str(INCUMBENT_THRESHOLD)]
+    removed, region = region_policy(frame, probability, INCUMBENT_THRESHOLD)
+    headline = dict(headline, worst_false_regions=worst_regions(frame, removed, region))
     incumbent = frame.safe_remove.to_numpy().astype(bool)
     return {'challenger_' + arm: headline, 'incumbent_b0': {'pooled': metrics(frame, incumbent),
                                                         'by_group': per_group(frame, incumbent)},
@@ -211,8 +266,9 @@ def evaluate(frame, probability, arm='b1'):
             'headline_threshold': INCUMBENT_THRESHOLD, 'thresholds_frozen': False}
 
 
-def run_id(cohort_id, arm='b1'):
-    return hashlib.sha256(f'{cohort_id}|{spec.spec_lock_id()}|{MODEL_IDS[arm]}'.encode()).hexdigest()
+def run_id(cohort_id, arm='b1', train_cap=None, epochs=None):
+    budget = f'|{train_cap or T1_TRAIN_CAP}|{epochs or T1_EPOCHS}' if arm == 't1' else ''
+    return hashlib.sha256(f'{cohort_id}|{spec.spec_lock_id()}|{MODEL_IDS[arm]}{budget}'.encode()).hexdigest()
 
 
 def load_pages(s3, bucket, cohort):
@@ -268,15 +324,16 @@ def gather(frame, stacks, index):
     return out
 
 
-def t1_fit_predict(frame, pages, seed=42, epochs=None, report=None):
+def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=None):
     import torch
     from torch import nn
+    train_cap = train_cap or T1_TRAIN_CAP
     stacks = page_stacks(frame, pages)
     y = (frame.label.to_numpy() == 0).astype(np.float32)
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
     if report:
         report(device=torch.cuda.get_device_name(0) if device == 'cuda' else 'cpu', epochs_total=epochs or T1_EPOCHS,
-               train_cap=T1_TRAIN_CAP)
+               train_cap=train_cap)
 
     def block(i, o):
         return nn.Sequential(nn.Conv2d(i, o, 3, padding=1), nn.BatchNorm2d(o), nn.ReLU(), nn.MaxPool2d(2))
@@ -284,8 +341,8 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None, report=None):
     def fit_predict(train, test):
         torch.manual_seed(seed)
         rng = np.random.default_rng(seed)
-        if len(train) > T1_TRAIN_CAP:
-            train = rng.choice(train, T1_TRAIN_CAP, replace=False)
+        if len(train) > train_cap:
+            train = rng.choice(train, train_cap, replace=False)
         net = nn.Sequential(block(3, 16), block(16, 32), block(32, 64), nn.AdaptiveAvgPool2d(1),
                             nn.Flatten(), nn.Linear(64, 1)).to(device)
         positive = float(y[train].mean())
@@ -323,7 +380,7 @@ def require_gpu():
         raise RuntimeError('T1 training requires a CUDA GPU')
 
 
-def train_oof(s3, bucket, cohort_id, arm='b1', cancelled=None, report=None):
+def train_oof(s3, bucket, cohort_id, arm='b1', cancelled=None, report=None, train_cap=None, epochs=None):
     if arm == 't1':
         require_gpu()
     report = report or (lambda **fields: None)
@@ -339,7 +396,7 @@ def train_oof(s3, bucket, cohort_id, arm='b1', cancelled=None, report=None):
         report(stage='loading_pages', progress_percent=3)
         pages = load_pages(s3, bucket, cohort)
         report(stage='building_patches', progress_percent=5)
-        fit_predict = t1_fit_predict(frame, pages, report=report)
+        fit_predict = t1_fit_predict(frame, pages, epochs=epochs, train_cap=train_cap, report=report)
         from app.pprint_training.pprint_gpu_lane import gpu_lane
         report(stage='waiting_for_gpu')
         lane = gpu_lane(cancelled)
@@ -347,10 +404,11 @@ def train_oof(s3, bucket, cohort_id, arm='b1', cancelled=None, report=None):
         folds, raw, calibrated = grouped_oof(frame, fit_predict=fit_predict, cancelled=cancelled, report=report)
     report(stage='evaluating', progress_percent=95)
     evaluation = evaluate(frame, calibrated, arm)
-    result = {'schema': 'premove-oof-run-v1', 'run_id': run_id(cohort_id, arm), 'cohort_id': cohort_id,
+    result = {'schema': 'premove-oof-run-v1', 'run_id': run_id(cohort_id, arm, train_cap, epochs), 'cohort_id': cohort_id,
               'arm': arm, 'model': MODEL_IDS[arm],
               'patch': PATCH if arm == 't1' else None,
-              'train_cap_per_fold': T1_TRAIN_CAP if arm == 't1' else None, 'spec_lock_id': spec.spec_lock_id(), 'role': 'DEVELOPMENT_ONLY',
+              'train_cap_per_fold': (train_cap or T1_TRAIN_CAP) if arm == 't1' else None,
+              'epochs': (epochs or T1_EPOCHS) if arm == 't1' else None, 'label_diagnostics': label_diagnostics(frame), 'spec_lock_id': spec.spec_lock_id(), 'role': 'DEVELOPMENT_ONLY',
               'folds': int(folds.max()) + 1, 'candidates': len(frame),
               'target': 'REMOVE vs not REMOVE', 'decision_unit': 'page-global 8-connected run, minimum size 2',
               'evaluation': evaluation, 'gates': score_gates(evaluation), 'promotion': 'NOT_AUTHORISED'}
@@ -374,12 +432,12 @@ _jobs = {}
 _stops = {}
 
 
-def start(s3, bucket, cohort_id, arm='b1'):
+def start(s3, bucket, cohort_id, arm='b1', train_cap=None, epochs=None):
     if arm not in MODEL_IDS:
         raise ValueError('Unknown arm')
     if arm == 't1':
         require_gpu()
-    rid = run_id(cohort_id, arm)
+    rid = run_id(cohort_id, arm, train_cap, epochs)
     with _lock:
         if any(j['state'] == 'running' for j in _jobs.values()):
             raise ValueError('A p_remove training job is already running')
@@ -392,7 +450,7 @@ def start(s3, bucket, cohort_id, arm='b1'):
 
     def work():
         try:
-            train_oof(s3, bucket, cohort_id, arm, stop.is_set, report)
+            train_oof(s3, bucket, cohort_id, arm, stop.is_set, report, train_cap, epochs)
             state = {'state': 'completed'}
         except Exception as exc:
             state = {'state': 'cancelled' if stop.is_set() else 'failed', 'error': f'{type(exc).__name__}: {exc}'}

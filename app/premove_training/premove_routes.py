@@ -3,7 +3,7 @@ import json
 import re
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import premove_cohorts as cohorts
 from . import premove_spec as spec
@@ -34,6 +34,8 @@ class Cohort(BaseModel):
 class CohortRun(BaseModel):
     cohort_id: str
     arm: str = 'b1'
+    train_cap: int | None = Field(None, ge=10_000, le=3_000_000)
+    epochs: int | None = Field(None, ge=1, le=50)
 
 
 def connection():
@@ -142,7 +144,7 @@ def train_oof(req: CohortRun):
         info = cohorts.load(s3, bucket, req.cohort_id)
         if not info.get('enough_groups_for_grouped_oof'):
             raise ValueError(f"Grouped OOF needs at least {cohorts.OOF_GROUPS} source groups")
-        return service.start(s3, bucket, req.cohort_id, req.arm)
+        return service.start(s3, bucket, req.cohort_id, req.arm, req.train_cap, req.epochs)
     except Exception as exc:
         raise HTTPException(409, f'Training launch blocked: {type(exc).__name__}: {exc}') from exc
 
