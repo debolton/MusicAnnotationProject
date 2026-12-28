@@ -11,6 +11,11 @@ from app.dataset_ingestion import paired_scan_ingestion as paired
 from app.dataset_ingestion import paired_scan_worker as worker
 
 
+def test_registration_decision_notes_are_optional():
+    assert paired.RegistrationDecision(accepted=True).notes == ''
+    assert paired.RegistrationDecision(accepted=False, notes='').notes == ''
+
+
 def synthetic_page(seed=42):
     rng = np.random.default_rng(seed)
     page = np.full((1000, 800), 255, dtype=np.uint8)
