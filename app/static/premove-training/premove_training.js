@@ -132,13 +132,29 @@
   }
   $('refresh-runs').addEventListener('click', refreshRuns);
   $('cancel-run').addEventListener('click', () => execute('train-status', null, () => api('runs/' + currentRun + '/cancel', { method: 'POST' })));
+  const STAGES = { loading_cohort: 'Loading cohort', loading_pages: 'Loading observed pages', building_patches: 'Preparing patches',
+    waiting_for_gpu: 'Waiting for GPU', training_fold: 'Training', epoch_complete: 'Training', scoring_heldout: 'Scoring held-out groups',
+    calibrating: 'Calibrating (cross-fitted)', evaluating: 'Evaluating policy and gates', publishing: 'Saving result' };
+  function describe(d) {
+    if (d.state !== 'running') return 'Job ' + d.state + (d.error ? ': ' + d.error : '');
+    const parts = [STAGES[d.stage] || 'Working'];
+    if (d.device) parts[0] += ' on ' + (d.device === 'cpu' ? 'CPU' : 'GPU (' + d.device + ')');
+    if (d.fold) parts.push(`fold ${d.fold}/${d.folds_total}`);
+    if (d.epochs_total && d.epoch !== undefined && d.fold) parts.push(`epoch ${d.epoch}/${d.epochs_total}`);
+    if (d.latest_loss !== undefined && d.epoch) parts.push('loss ' + Number(d.latest_loss).toFixed(4));
+    if (d.progress_percent !== undefined) parts.push(d.progress_percent + '%');
+    if (d.candidates) parts.push(`${d.candidates.toLocaleString()} candidates, ${d.source_groups} groups`);
+    if (d.warning) parts.push('WARNING: ' + d.warning);
+    return parts.join(' · ');
+  }
   let polling = null;
   async function poll(runId) {
     clearInterval(polling);
     polling = setInterval(async () => {
       try {
         const d = await api('runs/' + runId);
-        $('train-status').textContent = 'Job ' + d.state + (d.error ? ': ' + d.error : '');
+        $('train-status').textContent = describe(d);
+        if (d.state === 'running') $('train-report').textContent = JSON.stringify(d, null, 2);
         if (d.state !== 'running') {
           clearInterval(polling);
           showResult(d);
