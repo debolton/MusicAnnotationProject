@@ -20,6 +20,7 @@ test('opens a tiled proposal and leaves manual rescue available after rejection'
     addEventListener(name, callback) { this.handlers[name] = callback; }
     setAttribute() {}
     append() {}
+    insertBefore(element) { this.inserted = element; }
     replaceChildren(...options) { this.value = options[0]?.value || ''; }
     showModal() { this.open = true; }
     close() { this.open = false; }
@@ -55,12 +56,22 @@ test('opens a tiled proposal and leaves manual rescue available after rejection'
       const result = url.endsWith('/rescue') ? {pages: [{page: 'page-1', pending_tiled_proposal: 'proposal1',
         failure: {tiled_diagnostics: {inlier_percentage: 55.29}}}, {page: 'page-2',
         pending_tiled_proposal: 'proposal2', failure: {tiled_diagnostics: {inlier_percentage: 60}}}]} :
+        url.endsWith('/registration-review') ? {status: 'NEEDS_REVIEW'} :
+        url === '/api/paired-scan-ingestion/batches/batch1' ? {pages: [{page: 'page-3', status: 'REGISTRATION_REVIEW'}]} :
         {status: 'RESCUE_REQUIRED'};
       return {ok: true, json: async () => result};
     },
     queueMicrotask, setTimeout, clearTimeout, encodeURIComponent
   });
   windowHandlers.DOMContentLoaded();
+  const legend = elements['mart-viewport'].inserted;
+  assert.match(legend.innerHTML, /Black: clean page \(fixed\)/);
+  assert.match(legend.innerHTML, /Red: annotated page \(overlay\)/);
+  elements['mart-alpha'].value = '0';
+  elements['mart-alpha'].oninput();
+  assert.equal(elements['mart-aligned'].style.opacity, 0);
+  elements['mart-alpha'].value = '50';
+  elements['mart-alpha'].oninput();
   elements['psi-batches'].value = 'batch1';
   windowHandlers['mart:rescue-page']({detail: {page: 'page-1'}});
   await new Promise(resolve => setImmediate(resolve));
@@ -76,4 +87,10 @@ test('opens a tiled proposal and leaves manual rescue available after rejection'
   const decision = requests.find(request => request.url.endsWith('/rescue/decision'));
   assert.equal(JSON.parse(decision.options.body).decision, 'REJECT');
   assert.equal(elements['mart-propose'].disabled, false);
+
+  await windowHandlers['mart:registration-review-page']({detail: {page: 'page-3'}});
+  elements['mart-auto-notes'].value = '';
+  await elements['mart-auto-accept'].onclick();
+  const registrationDecision = requests.find(request => request.url.endsWith('/registration-review'));
+  assert.equal(JSON.parse(registrationDecision.options.body).notes, '');
 });

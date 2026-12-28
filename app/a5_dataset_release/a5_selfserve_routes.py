@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 import tempfile
 import uuid
 import time
@@ -113,23 +114,6 @@ def completed_n88_sources(s3, bucket):
                 manifest.get('training_ready') is False):
             completed.add(source)
     return completed
-
-
-@router.get('/n87-releases')
-def n87_releases():
-    s3, bucket = native.connection()
-    return {'releases': sorted(set(list_commits(s3, bucket, N87)) - completed_n88_sources(s3, bucket))}
-
-
-@router.get('/n88-datasets')
-def n88_datasets():
-    s3, bucket = native.connection()
-    rows = []
-    for identity in list_commits(s3, bucket, N88):
-        m = native.json_at(s3, bucket, N88 + identity + '/dataset_manifest.json')
-        rows.append({'dataset_id': identity, 'pages': m['pages'],
-                     'status': m['status'], 'training_ready': False, 'source_n87_release': m.get('source_n87_release')})
-    return {'datasets': rows}
 
 
 @router.post('/publish-n87')
@@ -294,6 +278,26 @@ def _verified_json(s3, bucket, base, commit, filename):
     return json.loads(raw)
 
 
+def _batch_names(s3, bucket, locks):
+    base = native.PREFIX.removesuffix('releases/') + 'batches/'
+    names = {}
+    paginator = s3.get_paginator('list_objects_v2')
+    for result in paginator.paginate(Bucket=bucket, Prefix=base):
+        for item in result.get('Contents', []):
+            key = item['Key']
+            match = re.fullmatch(re.escape(base) + r'([a-f0-9]{32})/manifest\.json', key)
+            if not match:
+                continue
+            manifest = native.json_at(s3, bucket, key)
+            lock = manifest.get('lock_id')
+            name = manifest.get('name')
+            if (manifest.get('batch_id') == match.group(1) and
+                    manifest.get('state') == 'PUBLISHED' and lock in locks and
+                    isinstance(name, str) and name.strip()):
+                names[lock] = name.strip()
+    return names
+
+
 def _inventory(s3, bucket):
     """One inventory pass per type; source identities are never guessed."""
     global _INDEX_CACHE, _INDEX_EXPIRES
@@ -372,7 +376,8 @@ def _inventory(s3, bucket):
                 if observable:
                     legacy.append({'dataset_id':did,'pages':observable.get('pages',[]),
                                    'operator_sha256':observable.get('operator_source_sha256')})
-        result={'paired':paired,'n87':n87,'n88':n88,'pprint':pprint,'legacy':legacy}
+        result={'paired':paired,'n87':n87,'n88':n88,'pprint':pprint,'legacy':legacy,
+                'batch_names':_batch_names(s3, bucket, set(paired))}
         _INDEX_CACHE=result
         _INDEX_EXPIRES=time.monotonic()+_INDEX_TTL_SECONDS
         return result
@@ -416,10 +421,11 @@ def build_plan(lock_id: str, pages: str):
 def stage_queues():
     s3,bucket=native.connection()
     idx=_inventory(s3,bucket)
+    batch_names=idx['batch_names']
     locks_with_n87={row['lock_id'] for row in idx['n87'].values()}
-    ready_n87=[{'lock_id':lock,'pages':native.list_pages(s3,bucket,lock)}
+    ready_n87=[{'lock_id':lock,'batch_name':batch_names.get(lock),'pages':native.list_pages(s3,bucket,lock)}
                for lock in idx['paired'] if lock not in locks_with_n87]
-    ready_n88=[{'release_id':rid,'lock_id':row['lock_id'],'pages':row['pages']}
+    ready_n88=[{'release_id':rid,'lock_id':row['lock_id'],'batch_name':batch_names.get(row['lock_id']),'pages':row['pages']}
                for rid,row in idx['n87'].items()
                if not any(n['n87_id']==rid for n in idx['n88'].values())]
     completed={(row['lock_id'],tuple(row['pages'])) for row in idx['pprint'].values()}
@@ -428,7 +434,7 @@ def stage_queues():
         if (row['lock_id'],tuple(row['pages'])) in completed:
             continue
         ready_pprint.append({'dataset_id':did,'lock_id':row['lock_id'],
-                            'pages':row['pages'],
+                            'batch_name':batch_names.get(row['lock_id']),'pages':row['pages'],
                             'status':'reconciliation_required' if any(sorted(p.get('page') for p in legacy['pages'] if isinstance(p,dict))==row['pages'] for legacy in idx['legacy']) else 'ready'})
     return {'n87':ready_n87,'n88':ready_n88,'pprint':ready_pprint,
             'historical_unverified':len(idx['legacy'])}

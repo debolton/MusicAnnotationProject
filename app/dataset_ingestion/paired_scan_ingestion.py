@@ -308,7 +308,7 @@ def review_preview(clean: np.ndarray, aligned: np.ndarray, mask: np.ndarray):
 
 class RegistrationDecision(BaseModel):
     accepted: bool
-    notes: str = Field(min_length=5, max_length=2000)
+    notes: str = Field(default='', max_length=2000)
 
 class Review(BaseModel):
     approved: bool

@@ -110,7 +110,7 @@ function reviewUI(){
  if(!panel){
   panel=document.createElement('section');panel.id='mart-auto-review';
   panel.style.cssText='padding:12px;border:1px solid #aab7c5;background:#f5f8fc;margin:12px 0';
-  panel.innerHTML='<strong>Review existing SIFT/RANSAC alignment</strong><p id="mart-auto-summary"></p><label>Decision notes <input id="mart-auto-notes" type="text" minlength="5" style="width:65%" placeholder="Reason for decision"></label> <button id="mart-auto-accept" type="button">Accept existing registration</button> <button id="mart-auto-reject" type="button">Reject registration</button>';
+  panel.innerHTML='<strong>Review existing SIFT/RANSAC alignment</strong><p id="mart-auto-summary"></p><label>Decision notes (optional) <input id="mart-auto-notes" type="text" style="width:65%" placeholder="Reason for decision"></label> <button id="mart-auto-accept" type="button">Accept existing registration</button> <button id="mart-auto-reject" type="button">Reject registration</button>';
   $('mart-viewport').parentElement.insertBefore(panel,$('mart-viewport'));
   $('mart-auto-accept').onclick=()=>reviewDecision(true);
   $('mart-auto-reject').onclick=()=>reviewDecision(false);
@@ -137,7 +137,7 @@ async function startRegistrationReview(p){
 }
 async function reviewDecision(accepted){
  if(busy||!loaded||!reviewPage)return;
- const notes=$('mart-auto-notes').value.trim();if(notes.length<5){report('Enter at least 5 characters of decision notes.');return;}
+ const notes=$('mart-auto-notes').value.trim();
  busy=true;$('mart-auto-accept').disabled=true;$('mart-auto-reject').disabled=true;
  try{
   const result=await json(url(batch(),reviewPage,'registration-review'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({accepted,notes})});
@@ -162,7 +162,10 @@ window.addEventListener('DOMContentLoaded',()=>{
  $('mart-alpha').oninput=()=>{$('mart-aligned').style.opacity=Number($('mart-alpha').value)/100;};
  $('mart-fit').onclick=fit;$('mart-one').onclick=()=>setZoom(1);$('mart-minus').onclick=()=>setZoom(zoom/1.25);$('mart-plus').onclick=()=>setZoom(zoom*1.25);
  $('mart-full').onclick=()=>{$('mart-viewport').requestFullscreen();};
- const v=$('mart-viewport');v.addEventListener('wheel',e=>{if(!loaded)return;e.preventDefault();setZoom(zoom*(e.deltaY<0?1.15:1/1.15));},{passive:false});
+ const v=$('mart-viewport'),legend=document.createElement('div');legend.className='mart-overlay-legend';
+ legend.innerHTML='<svg width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute"><filter id="mart-annotated-tint" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="0 0 0 0 1  .2126 .7152 .0722 0 0  .2126 .7152 .0722 0 0  0 0 0 1 0"/></filter></svg><strong class="mart-legend-clean">Black: clean page (fixed)</strong> | <strong class="mart-legend-annotated">Red: annotated page (overlay)</strong><br>Overlapping ink appears black. Use overlay opacity to show or hide the annotated page.';
+ v.insertBefore(legend,$('mart-stage'));
+ v.addEventListener('wheel',e=>{if(!loaded)return;e.preventDefault();setZoom(zoom*(e.deltaY<0?1.15:1/1.15));},{passive:false});
  v.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,l:v.scrollLeft,t:v.scrollTop};v.setPointerCapture(e.pointerId);});
  v.addEventListener('pointermove',e=>{if(drag){v.scrollLeft=drag.l+drag.x-e.clientX;v.scrollTop=drag.t+drag.y-e.clientY;}});
  for(const name of ['pointerup','pointercancel'])v.addEventListener(name,()=>drag=null);

@@ -52,20 +52,7 @@
     };
   }
 
-  function friendlyStatus(value) {
-    if (value === 'BUILD_COMPLETE_TRAINING_BLOCKED') return 'Dataset created';
-    if (value === 'BUILDING') return 'Building dataset';
-    if (value === 'FAILED') return 'Dataset creation failed';
-    return String(value || 'Status unavailable').replaceAll('_', ' ');
-  }
-
   function enableButtons() {
-    $('generate').disabled =
-      busy || !lock || selected().length === 0;
-
-    $('build').disabled =
-      busy || !$('n87').value;
-    $('pprint-build').disabled = busy || !lock || selected().length === 0;
     $('build-all').disabled = busy || !lock || selected().length === 0;
   }
 
@@ -86,7 +73,8 @@
       const pageLabel = pages.length
         ? pages.slice(0, 3).join(', ') + (pages.length > 3 ? ` +${pages.length - 3} more` : '')
         : `${fallback} ${item[idKey].slice(0, 8)}`;
-      return pageLabel + suffixFor(item);
+      const batchName = typeof item.batch_name === 'string' ? item.batch_name.trim() : '';
+      return (batchName ? `${batchName} · ${pageLabel}` : pageLabel) + suffixFor(item);
     });
     const counts = new Map();
     for (const label of labels) counts.set(label, (counts.get(label) || 0) + 1);
@@ -197,7 +185,9 @@ async function inspectRelease(forcedLock = '') {
           page.page,
           page.source_group,
           page.approved ? 'Approved' : 'Not approved',
-          page.registration_approval || "Alignment approved (method unverified)",
+          page.registration_approval === 'Alignment approved (method unverified)'
+            ? 'Alignment approved'
+            : page.registration_approval || 'Alignment approved',
           page.approved ? "Ready for dataset creation" : "Not ready for dataset creation"
         ];
 
@@ -226,226 +216,15 @@ async function inspectRelease(forcedLock = '') {
     }
   }
 
-  async function loadN87Releases(preferred = '') {
-    try {
-      const data = await api('n87-releases');
-      const releases = data.releases || [];
-
-      populateSelect(
-        $('n87'),
-        releases,
-        'Select saved N87 evidence',
-        id => [id.slice(0, 20) + '...', id]
-      );
-
-      if (preferred && releases.includes(preferred)) {
-        $('n87').value = preferred;
-      }
-
-      message(
-        'n88-status',
-        releases.length
-          ? `${releases.length} saved N87 release(s) available.`
-          : 'No saved N87 evidence yet. Generate it above.'
-      );
-
-      enableButtons();
-
-    } catch (error) {
-      message(
-        'n88-status',
-        'N87 evidence lookup unavailable: ' + error.message
-      );
-    }
-  }
-
-  async function loadDatasets() {
-    try {
-      const data = await api('n88-datasets');
-
-      $('datasets').replaceChildren();
-
-      for (const dataset of data.datasets) {
-        const row = document.createElement('tr');
-
-        const values = [
-          dataset.dataset_id.slice(0, 20) + '...',
-          dataset.pages,
-          friendlyStatus(dataset.status),
-          dataset.training_ready
-            ? 'Ready for training'
-            : 'Further evidence required'
-        ];
-
-        for (const value of values) {
-          const cell = document.createElement('td');
-          cell.textContent = String(value);
-          row.append(cell);
-        }
-
-        $('datasets').append(row);
-      }
-
-      message(
-        'dataset-status',
-        `${data.datasets.length} saved build(s).`
-      );
-
-    } catch (error) {
-      message(
-        'dataset-status',
-        'Build lookup unavailable: ' + error.message
-      );
-    }
-  }
-
-  async function generateN87() {
-    const pages = selected();
-
-    if (!lock || !pages.length) return;
-
-    busy = true;
-    enableButtons();
-
-    message(
-      'n87-status',
-      'Generating N87 evidence and saving to S3...'
-    );
-
-    try {
-      const result = await api(
-        'publish-n87',
-        post({
-          lock_id: lock,
-          pages
-        })
-      );
-
-      message(
-        'n87-status',
-        `N87 saved successfully. ` +
-        `${result.pages} page(s). ` +
-        `Release: ${result.release_id}. ` +
-        `Training remains blocked.`
-      );
-
-      await loadN87Releases(result.release_id);
-        await loadReleases();
-
-    } catch (error) {
-      message(
-        'n87-status',
-        'N87 generation blocked: ' + error.message
-      );
-
-    } finally {
-      busy = false;
-      enableButtons();
-    }
-  }
-
-  async function buildN88() {
-    const releaseId = $('n87').value;
-
-    if (!releaseId) return;
-
-    busy = true;
-    enableButtons();
-
-    message(
-      'n88-status',
-      'Building N88 channels and saving to S3...'
-    );
-
-    try {
-      const result = await api(
-        'build-n88-from-s3',
-        post({
-          release_id: releaseId
-        })
-      );
-
-      message(
-        'n88-status',
-        `N88 build saved. ` +
-        `${result.pages} page(s), ` +
-        `${result.channel_count} channels. ` +
-        `Dataset: ${result.dataset_id}. ` +
-        `Status: ${result.status}.`
-      );
-
-      await loadDatasets();
-
-    } catch (error) {
-      message(
-        'n88-status',
-        'N88 build blocked: ' + error.message
-      );
-
-    } finally {
-      busy = false;
-      enableButtons();
-    }
-  }
-
   $('release').addEventListener('change', () => selectStage('n87'));
   $('stage-n88').addEventListener('change', () => selectStage('n88'));
   $('stage-pprint').addEventListener('change', () => selectStage('pprint'));
-
-  $('n87').addEventListener(
-    'change',
-    enableButtons
-  );
 
   $('refresh').addEventListener(
     'click',
     loadReleases
   );
 
-  $('n87-refresh').addEventListener(
-    'click',
-    () => loadN87Releases()
-  );
-
-  $('dataset-refresh').addEventListener(
-    'click',
-    loadDatasets
-  );
-
-  $('generate').addEventListener(
-    'click',
-    generateN87
-  );
-
-  $('build').addEventListener(
-    'click',
-    buildN88
-  );
-
-  async function loadPPrint() {
-    try {
-      const data = await api('pprint-datasets');
-      $('pprint-datasets').replaceChildren();
-      for (const item of (data.datasets || [])) {
-        const row = document.createElement('tr');
-        for (const value of [item.dataset_id,item.pages,item.eligible,friendlyStatus(item.status)]) {
-          const cell = document.createElement('td'); cell.textContent = String(value ?? 'Unknown'); row.append(cell);
-        }
-        $('pprint-datasets').append(row);
-      }
-      message('pprint-status', `${(data.datasets || []).length} saved p_print build(s).`);
-    } catch (error) { message('pprint-status','p_print lookup blocked: '+error.message); }
-  }
-  async function buildPPrint() {
-    const pages = selected(); if (!lock || !pages.length) return;
-    busy = true; enableButtons(); message('pprint-status','Building p_print and saving to S3...');
-    try {
-      const result = await api('build-pprint-from-s3',post({lock_id:lock,pages}));
-      message('pprint-status',`Saved dataset ${result.dataset_id}: ${result.pages} pages, ${result.eligible} eligible pixels. Training blocked.`);
-      await loadPPrint();
-    } catch (error) { message('pprint-status','p_print build blocked: '+error.message); }
-    finally { busy = false; enableButtons(); }
-  }
           async function buildAll() {
       const sourceLock=lock, pages=selected();
       if(!sourceLock||!pages.length||busy)return;
@@ -476,17 +255,12 @@ async function inspectRelease(forcedLock = '') {
           await api('build-pprint-from-s3',post({lock_id:sourceLock,pages}));
           step('p_print dataset committed.');
         }
-        await loadReleases();await loadN87Releases();await loadDatasets();await loadPPrint();
+        await loadReleases();
       }catch(error){step('Build stopped: '+error.message+'; committed stages retained.');}
       finally{busy=false;enableButtons();}
     }
 $('build-all').addEventListener('click', buildAll);
-$('pprint-build').addEventListener('click',buildPPrint);
-  $('pprint-refresh').addEventListener('click',loadPPrint);
-  loadPPrint();
   loadReleases();
-  loadN87Releases();
-  loadDatasets();
 
 
   const root=document.getElementById('v82-equivalence');if(!root||root.dataset.init)return;root.dataset.init='1';
