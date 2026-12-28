@@ -39,3 +39,24 @@ def test_singleton_candidates_are_not_removed():
                           'label': 0, 'safe_remove': 0})
     removed, region = service.region_policy(frame, np.ones(4), 0.9)
     assert removed.tolist() == [False, False, True, True] and region[2] == region[3]
+
+
+def test_patches_are_centred_and_padded_with_paper():
+    frame = pd.DataFrame({'dataset_id': 'd', 'page': 'p', 'y': [0, 4], 'x': [0, 5], 'p_print': [1.0, 0.0],
+                          'label': 0, 'source_group': 'g'})
+    page = np.zeros((10, 10), np.uint8)
+    stacks = service.page_stacks(frame, {('d', 'p'): page})
+    patches = service.gather(frame, stacks, np.array([0, 1]))
+    c = service.PATCH // 2
+    assert patches.shape == (2, 3, 33, 33)
+    assert patches[0, 1, c, c] == 1 and patches[0, 2, c, c] == 1 and patches[1, 1, c, c] == 1
+    assert patches[0, 0, 0, 0] == 1 and patches[0, 0, c, c] == 0
+
+
+def test_t1_runs_end_to_end():
+    import pytest
+    pytest.importorskip('torch')
+    frame = synthetic(groups=4, per_group=40).assign(dataset_id='d')
+    pages = {('d', f'p{g}'): np.full((20, 20), 255, np.uint8) for g in range(4)}
+    scores = service.t1_fit_predict(frame, pages, epochs=1)(np.arange(80), np.arange(80, 160))
+    assert scores.shape == (80,) and ((scores >= 0) & (scores <= 1)).all()

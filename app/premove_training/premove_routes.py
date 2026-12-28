@@ -15,7 +15,7 @@ STAGES = [
     ("P1", "Build and lock candidates from frozen V8.9 evidence", "IMPLEMENTED_IN_DATASET_PAGE"),
     ("P2", "Build predictors and clean-truth labels", "IMPLEMENTED_IN_DATASET_PAGE"),
     ("P2", "Assemble cohorts from p_remove datasets", "IMPLEMENTED"),
-    ("P2", "Grouped OOF B1 training, cross-fitted calibration and region policy", "IMPLEMENTED"),
+    ("P2", "Grouped OOF B1 and T1 training, cross-fitted calibration and region policy", "IMPLEMENTED"),
     ("P3", "Combined V8.9 challenger evaluation", "NOT_IMPLEMENTED"),
 ]
 
@@ -33,6 +33,7 @@ class Cohort(BaseModel):
 
 class CohortRun(BaseModel):
     cohort_id: str
+    arm: str = 'b1'
 
 
 def connection():
@@ -141,7 +142,7 @@ def train_oof(req: CohortRun):
         info = cohorts.load(s3, bucket, req.cohort_id)
         if not info.get('enough_groups_for_grouped_oof'):
             raise ValueError(f"Grouped OOF needs at least {cohorts.OOF_GROUPS} source groups")
-        return service.start(s3, bucket, req.cohort_id)
+        return service.start(s3, bucket, req.cohort_id, req.arm)
     except Exception as exc:
         raise HTTPException(409, f'Training launch blocked: {type(exc).__name__}: {exc}') from exc
 

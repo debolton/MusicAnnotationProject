@@ -113,10 +113,12 @@
       } catch (e) { clearInterval(polling); $('train-status').textContent = 'Blocked: ' + e.message; }
     }, 5000);
   }
-  $('train-oof').addEventListener('click', async () => {
-    const d = await execute('train-status', null, () => api('train-oof', post({ cohort_id: $('cohort-id').value.trim() })));
-    if (d?.run_id) { $('train-status').textContent = 'Job running...'; poll(d.run_id); }
-  });
+  for (const [button, arm] of [['train-oof', 'b1'], ['train-t1', 't1']]) {
+    $(button).addEventListener('click', async () => {
+      const d = await execute('train-status', null, () => api('train-oof', post({ cohort_id: $('cohort-id').value.trim(), arm })));
+      if (d?.run_id) { $('train-status').textContent = 'Job running...'; poll(d.run_id); }
+    });
+  }
   refresh();
 
   loadStages().catch(e => { $('spec-status').textContent = 'Blocked: ' + e.message; });

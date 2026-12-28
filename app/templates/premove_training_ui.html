@@ -52,9 +52,10 @@
             </section>
 
             <section>
-                <h2>3. Train B1 and compare with the incumbent</h2>
-                <p>Source-group out-of-fold B1 (gradient boosting, cross-fitted isotonic calibration) with the page-global region policy, compared with the frozen incumbent. Development-only; thresholds are sensitivity evidence and are not frozen. Needs ten source groups.</p>
+                <h2>3. Train B1 or T1 and compare with the incumbent</h2>
+                <p>Source-group out-of-fold B1 (gradient boosting) or T1 (compact 33-pixel patch CNN on observed pixels, mask and p_print; T1 needs datasets built with observed pages), each with cross-fitted isotonic calibration with the page-global region policy, compared with the frozen incumbent. Development-only; thresholds are sensitivity evidence and are not frozen. Needs ten source groups.</p>
                 <button id="train-oof" type="button">Train B1 on the cohort above</button>
+                <button id="train-t1" type="button">Train T1 on the cohort above</button>
                 <p id="train-status" role="status"></p>
                 <pre id="train-report"></pre>
             </section>

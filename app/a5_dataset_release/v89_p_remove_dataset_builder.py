@@ -84,6 +84,7 @@ def build(source, out, operator_path, print_bundle, remove_bundle, device='cpu')
     operator = load_operator(operator_path, print_bundle, remove_bundle, device)
     out.mkdir(parents=True)
     predictors, incumbent, audit, page_inputs, bundles = [], [], [], [], set()
+    observed_pages = {}
     # Stage A: observable only; no clean page is opened.
     for p in pages:
         page = p.name
@@ -107,7 +108,9 @@ def build(source, out, operator_path, print_bundle, remove_bundle, device='cpu')
         incumbent.append(features[['page', 'y', 'x'] + INCUMBENT_COLUMNS])
         audit.append({'page': page, 'source_group': group, 'candidates': len(features),
                       'observed_sha256': sha(p / 'observed.png'),
+                      'observed_pixels_sha256': hashlib.sha256(observed.tobytes()).hexdigest(),
                       'incumbent_safe_remove': int(features.safe_remove.sum()) if len(features) else 0})
+        observed_pages[page] = observed
         page_inputs.append({'page': page, 'clean_path': str(p / 'clean.png'),
                             'observed_sha256': sha(p / 'observed.png'),
                             'reviewed_mask_sha256': sha(p / 'reviewed_seed.png')})
@@ -120,6 +123,8 @@ def build(source, out, operator_path, print_bundle, remove_bundle, device='cpu')
     frame['candidate_id'] = np.arange(len(frame), dtype=np.int64)
     frame.to_parquet(out / 'candidate_predictors.parquet', index=False)
     shadow.to_parquet(out / 'incumbent_audit.parquet', index=False)
+    # Observed pixels only; lets spatial challengers rebuild patches without re-reading the source release.
+    np.savez_compressed(out / 'observed_pages.npz', **observed_pages)
     operator_bundle, print_id, remove_id = next(iter(bundles))
     lock = {'schema': 'v89-premove-candidate-lock-v1', 'spec_version': spec.SPEC_VERSION,
             'spec_lock_id': spec.spec_lock_id(),
