@@ -45,17 +45,30 @@ def datasets():
         token=r.get('NextContinuationToken')
         if not token:raise HTTPException(502,'Incomplete S3 listing')
     from . import pprint_cohorts as cohorts
+    from app.a5_dataset_release import a5_selfserve_routes as native_routes
     eligible=[];details=[];excluded=0
+    locks={}
     for dataset_id in sorted(set(ids)):
         try:
             description=cohorts.discoverable_details(s3,bucket,dataset_id)
             if description is not None:
                 eligible.append(dataset_id)
                 details.append({'dataset_id':dataset_id,**description})
+                base=service.DATASETS+dataset_id+'/'
+                commit=native_routes.native.json_at(s3,bucket,base+'COMMIT.json')
+                identity=native_routes._pprint_identity(s3,bucket,base,dataset_id,commit)
+                if identity:locks[dataset_id]=identity['lock_id']
             else:excluded+=1
         except Exception as exc:
             # A corrupt or unreadable committed dataset must not silently enter training.
             raise HTTPException(502,f'Dataset discovery verification failed for {dataset_id}: {exc}') from exc
+    if locks:
+        try:
+            batch_names=native_routes._batch_names(s3,bucket,set(locks.values()))
+        except Exception as exc:
+            raise HTTPException(502,f'Batch name discovery failed: {exc}') from exc
+        for detail in details:
+            detail['batch_name']=batch_names.get(locks.get(detail['dataset_id']))
     return {'datasets':eligible,'dataset_details':details,'excluded':excluded}
 @router.get('/inspect')
 def inspect(dataset_id:str):check(dataset_id);return invoke(service.inspect,dataset_id)

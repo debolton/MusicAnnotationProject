@@ -25,23 +25,26 @@ p { line-height: 1.5; }
   padding: 12px;
   border-radius: 5px;
 }
-select, button {
+main select, main button {
   font: inherit;
   padding: 10px;
   border-radius: 7px;
   border: 1px solid #839bb9;
 }
-select {
+main select {
   width: 100%;
   max-width: 100%;
 }
-button {
+main button {
   background: #1858a5;
   color: white;
   cursor: pointer;
   margin: 8px 8px 8px 0;
 }
-button:disabled {
+main button:hover:not(:disabled) {
+  background: #124784;
+}
+main button:disabled {
   opacity: .45;
   cursor: not-allowed;
 }
