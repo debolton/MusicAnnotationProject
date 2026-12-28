@@ -115,10 +115,10 @@
             </section>
 
             <section id="pprint-assessment-v82f">
-                <h2>7. Challenger versus frozen V8.2f</h2>
-                <p>Read-only paired assessment. No automatic promotion. Missing evidence is reported explicitly.</p>
-                <label for="v82f-run">Challenger run ID</label>
-                <select id="v82f-run"><option value="">Select completed challenger run</option></select><label><input type="checkbox" id="v82f-all-runs"> Show all historical runs</label><button id="v82f-refresh-runs" type="button">Refresh challenger runs</button>
+                <h2>7. OOF development runs versus frozen V8.2f</h2>
+                <p>Assesses held-out fold predictions, not the final CNN. Read-only; no automatic promotion. Missing evidence is reported explicitly.</p>
+                <label for="v82f-run">OOF development run</label>
+                <select id="v82f-run"><option value="">Select completed OOF run</option></select><label><input type="checkbox" id="v82f-all-runs"> Show all historical runs</label><button id="v82f-refresh-runs" type="button">Refresh OOF runs</button>
                 <button type="button" id="v82f-assess">Compare with frozen V8.2f</button>
                 <p id="v82f-status" role="status" aria-live="polite"></p>
                 <div id="v82f-progress" hidden aria-label="Assessment activity" style="margin:12px 0 18px;padding:15px;border:1px solid #b7cce1;border-radius:9px;background:#f5f9fd;color:#10233e;max-width:900px">
@@ -132,12 +132,28 @@
                   <button id="v82f-download" type="button" disabled>Download decision JSON</button>
                   <details style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">Full machine-readable assessment response</summary><pre id="v82f-report" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:440px;overflow:auto"></pre></details>
             </section>
+            <section id="pprint-final-assessment">
+                <h2>8. Final development CNN versus frozen V8.2f</h2>
+                <p>Compare the frozen final model and policy with V8.2f on a separate development cohort. This is not independent validation or a whole-page safety assessment and cannot authorise promotion.</p>
+                <label for="final-assess-run">Completed final run</label>
+                <select id="final-assess-run"><option value="">Select completed final run</option></select>
+                <button id="final-assess-refresh" type="button">Refresh final runs</button>
+                <label for="final-assess-cohort">Separate evaluation cohort ID</label>
+                <input id="final-assess-cohort" type="text" spellcheck="false" placeholder="64-character development cohort ID">
+                <p>The evaluation cohort must not overlap the training or auxiliary cohorts by source group, dataset release or exact observed page. These checks cannot identify all related or altered scans; review provenance separately.</p>
+                <button id="final-assess-start" type="button">Compare final CNN with V8.2f</button>
+                <p id="final-assess-status" role="status" aria-live="polite"></p>
+                <div id="final-assess-summary" aria-live="polite"></div>
+                <button id="final-assess-download" type="button" disabled>Download comparison JSON</button>
+                <details><summary>Full machine-readable comparison</summary><pre id="final-assess-report"></pre></details>
+            </section>
         </main>
         
         {% include 'partials/footer.html' %}
 
         <script src="/static/pprint-training/pprint_training.js" defer></script>
         <script src="/static/pprint-training/pprint_assessment_v82f.js" defer></script>
+        <script src="/static/pprint-training/pprint_final_assessment.js" defer></script>
         <script src="/static/control-centre/suite-nav.js" defer></script>
     </body>
 </html>
