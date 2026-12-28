@@ -30,4 +30,15 @@
 .final-assessment-evidence h4,.final-assessment-context-panel h4{margin:8px 0}
 .final-assessment-evidence ul{margin:6px 0;padding-left:22px}
 .final-assessment-takeaway{margin:12px 0 0;padding:10px 12px;border-radius:6px;background:#eef3f8;font-weight:600}
+.final-assessment-gates{margin:16px 0;padding:16px;border:1px solid #c9d7e5;border-radius:9px;background:#fff;color:#14243c}
+.final-assessment-gates>p{line-height:1.5}
+.final-assessment-gate-metrics,.final-assessment-gate-table{width:100%;border-collapse:collapse;margin:10px 0 16px;font-size:13px}
+.final-assessment-gate-metrics th,.final-assessment-gate-metrics td,.final-assessment-gate-table th,.final-assessment-gate-table td{padding:7px;border-bottom:1px solid #dbe3ed;text-align:left;vertical-align:top}
+.final-assessment-gate-metrics thead,.final-assessment-gate-table thead{background:#edf2f7}
+.final-assessment-gate-stage{margin:8px 0;border:1px solid #d3dce8;border-radius:7px;padding:10px}
+.final-assessment-gate-stage summary{cursor:pointer;font-weight:700}
+.final-assessment-gate-table .gate-fail{color:#b42318;font-weight:700}
+.final-assessment-gate-table .gate-pending{color:#925900;font-weight:700}
+.final-assessment-gate-table .gate-pass{color:#087443;font-weight:700}
+.final-assessment-gate-note{padding:10px 12px;border-left:4px solid #925900;background:#fff8e8}
 @media(max-width:640px){.final-assessment-metrics,.final-assessment-groups{font-size:12px}.final-assessment-metrics th,.final-assessment-metrics td,.final-assessment-groups th,.final-assessment-groups td{padding:6px}}

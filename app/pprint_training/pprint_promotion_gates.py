@@ -74,9 +74,16 @@ def evaluate(evidence: dict[str, Any], stage: str = 'development') -> dict[str, 
     group_records=groups if isinstance(groups,list) and groups else None
     group_ok=None
     if group_records is not None:
-        group_ok=all(isinstance(g.get('pages'),int) and isinstance(g.get('true_print'),int)
-                     and isinstance(g.get('false_annotation'),int) and isinstance(g.get('catastrophic_components'),int)
-                     and (g['pages']<3 or (g['catastrophic_components']==0 and (g['false_annotation']/g['true_print'] if g['true_print']>0 else (math.inf if g['false_annotation'] else 0))<=.25)) for g in group_records)
+        group_counts_valid=all(isinstance(g.get('pages'),int) and isinstance(g.get('true_print'),int)
+                               and isinstance(g.get('false_annotation'),int)
+                               and isinstance(g.get('catastrophic_components'),int)
+                               for g in group_records)
+        if group_counts_valid:
+            group_ok=all(g['pages']<3 or (
+                g['catastrophic_components']==0 and
+                (g['false_annotation']/g['true_print'] if g['true_print']>0 else
+                 (math.inf if g['false_annotation'] else 0))<=.25)
+                for g in group_records)
     if stage=='development':
         gate(1,{'schema_valid':flag('schema_valid'),'no_leakage':flag('no_leakage'),'finite_inputs':flag('finite_inputs'),'replay_exact':flag('replay_exact')})
         gate(2,{'outside_mask_drift_zero':eq0('outside_mask_drift'),'nonprint_drift_zero':eq0('nonprint_drift')})
