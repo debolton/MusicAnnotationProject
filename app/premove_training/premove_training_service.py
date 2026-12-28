@@ -2,6 +2,7 @@
 
 Development only. Thresholds reported here are sensitivity evidence and are not frozen.
 """
+import contextlib
 import hashlib
 import io
 import json
@@ -75,7 +76,7 @@ def b1_fit_predict(frame):
     return lambda train, test: new_model().fit(x[train], y[train]).predict_proba(x[test])[:, 1]
 
 
-def grouped_oof(frame, n_folds=None, fit_predict=None, cancelled=None):
+def grouped_oof(frame, n_folds=None, fit_predict=None, cancelled=None, report=None):
     y = (frame.label.to_numpy() == 0).astype(int)
     folds = fold_assignment(frame.source_group, n_folds or min(MAX_FOLDS, frame.source_group.nunique()))
     k = int(folds.max()) + 1
@@ -84,10 +85,14 @@ def grouped_oof(frame, n_folds=None, fit_predict=None, cancelled=None):
     for f in range(k):
         if cancelled and cancelled():
             raise RuntimeError('Cancelled')
+        if report:
+            report(stage='training_fold', fold=f + 1, folds_total=k, epoch=0, progress_percent=int(90 * f / k))
         test = folds == f
         if y[~test].min() == y[~test].max():
             raise ValueError('A training fold contains only one class')
         raw[test] = fit_predict(np.flatnonzero(~test), np.flatnonzero(test))
+    if report:
+        report(stage='calibrating', progress_percent=92)
     # Cross-fitted calibration: each fold is calibrated using only other folds' out-of-fold scores.
     calibrated = np.zeros(len(frame))
     for f in range(k):
@@ -263,12 +268,15 @@ def gather(frame, stacks, index):
     return out
 
 
-def t1_fit_predict(frame, pages, seed=42, epochs=None):
+def t1_fit_predict(frame, pages, seed=42, epochs=None, report=None):
     import torch
     from torch import nn
     stacks = page_stacks(frame, pages)
     y = (frame.label.to_numpy() == 0).astype(np.float32)
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
+    if report:
+        report(device=torch.cuda.get_device_name(0) if device == 'cuda' else 'cpu', epochs_total=epochs or T1_EPOCHS,
+               train_cap=T1_TRAIN_CAP)
 
     def block(i, o):
         return nn.Sequential(nn.Conv2d(i, o, 3, padding=1), nn.BatchNorm2d(o), nn.ReLU(), nn.MaxPool2d(2))
@@ -283,16 +291,23 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None):
         positive = float(y[train].mean())
         loss_fn = nn.BCEWithLogitsLoss(pos_weight=torch.tensor((1 - positive) / max(positive, 1e-6), device=device))
         optimiser = torch.optim.AdamW(net.parameters(), lr=2e-3, weight_decay=1e-4)
-        for _ in range(epochs or T1_EPOCHS):
+        for epoch in range(epochs or T1_EPOCHS):
             net.train()
+            total = 0.0
             order = rng.permutation(train)
             for start in range(0, len(order), 512):
                 batch = order[start:start + 512]
                 x = torch.from_numpy(gather(frame, stacks, batch)).to(device)
                 optimiser.zero_grad()
-                loss_fn(net(x).squeeze(1), torch.from_numpy(y[batch]).to(device)).backward()
+                loss = loss_fn(net(x).squeeze(1), torch.from_numpy(y[batch]).to(device))
+                loss.backward()
                 optimiser.step()
+                total += float(loss) * len(batch)
+            if report:
+                report(stage='epoch_complete', epoch=epoch + 1, latest_loss=total / len(order))
         net.eval()
+        if report:
+            report(stage='scoring_heldout')
         scores = []
         with torch.no_grad():
             for start in range(0, len(test), 2048):
@@ -302,15 +317,35 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None):
     return fit_predict
 
 
-def train_oof(s3, bucket, cohort_id, arm='b1', cancelled=None):
+def require_gpu():
+    import torch
+    if not torch.cuda.is_available():
+        raise RuntimeError('T1 training requires a CUDA GPU')
+
+
+def train_oof(s3, bucket, cohort_id, arm='b1', cancelled=None, report=None):
+    if arm == 't1':
+        require_gpu()
+    report = report or (lambda **fields: None)
+    report(stage='loading_cohort', arm=arm, progress_percent=1)
     cohort, frame = load_frame(s3, bucket, cohort_id)
+    report(candidates=len(frame), source_groups=int(frame.source_group.nunique()), pages=int(frame.page.nunique()))
     if not cohort.get('enough_groups_for_grouped_oof'):
         raise ValueError(f"Grouped OOF needs at least {cohorts.OOF_GROUPS} source groups; cohort has "
                          f"{cohort['source_groups']}")
     fit_predict = None
+    lane = contextlib.nullcontext()
     if arm == 't1':
-        fit_predict = t1_fit_predict(frame, load_pages(s3, bucket, cohort))
-    folds, raw, calibrated = grouped_oof(frame, fit_predict=fit_predict, cancelled=cancelled)
+        report(stage='loading_pages', progress_percent=3)
+        pages = load_pages(s3, bucket, cohort)
+        report(stage='building_patches', progress_percent=5)
+        fit_predict = t1_fit_predict(frame, pages, report=report)
+        from app.pprint_training.pprint_gpu_lane import gpu_lane
+        report(stage='waiting_for_gpu')
+        lane = gpu_lane(cancelled)
+    with lane:
+        folds, raw, calibrated = grouped_oof(frame, fit_predict=fit_predict, cancelled=cancelled, report=report)
+    report(stage='evaluating', progress_percent=95)
     evaluation = evaluate(frame, calibrated, arm)
     result = {'schema': 'premove-oof-run-v1', 'run_id': run_id(cohort_id, arm), 'cohort_id': cohort_id,
               'arm': arm, 'model': MODEL_IDS[arm],
@@ -319,6 +354,7 @@ def train_oof(s3, bucket, cohort_id, arm='b1', cancelled=None):
               'folds': int(folds.max()) + 1, 'candidates': len(frame),
               'target': 'REMOVE vs not REMOVE', 'decision_unit': 'page-global 8-connected run, minimum size 2',
               'evaluation': evaluation, 'gates': score_gates(evaluation), 'promotion': 'NOT_AUTHORISED'}
+    report(stage='publishing', progress_percent=99)
     s3.put_object(Bucket=bucket, Key=RUNS + result['run_id'] + '/result.json',
                   Body=json.dumps(result, sort_keys=True).encode())
     return result
@@ -341,6 +377,8 @@ _stops = {}
 def start(s3, bucket, cohort_id, arm='b1'):
     if arm not in MODEL_IDS:
         raise ValueError('Unknown arm')
+    if arm == 't1':
+        require_gpu()
     rid = run_id(cohort_id, arm)
     with _lock:
         if any(j['state'] == 'running' for j in _jobs.values()):
@@ -348,9 +386,13 @@ def start(s3, bucket, cohort_id, arm='b1'):
         _jobs[rid] = {'run_id': rid, 'state': 'running', 'started': time.time()}
         stop = _stops[rid] = threading.Event()
 
+    def report(**fields):
+        with _lock:
+            _jobs[rid].update(fields)
+
     def work():
         try:
-            train_oof(s3, bucket, cohort_id, arm, stop.is_set)
+            train_oof(s3, bucket, cohort_id, arm, stop.is_set, report)
             state = {'state': 'completed'}
         except Exception as exc:
             state = {'state': 'cancelled' if stop.is_set() else 'failed', 'error': f'{type(exc).__name__}: {exc}'}

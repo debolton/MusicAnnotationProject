@@ -82,3 +82,10 @@ def test_cancelled_oof_stops_before_fitting():
     import pytest
     with pytest.raises(RuntimeError, match='Cancelled'):
         service.grouped_oof(synthetic(), 5, cancelled=lambda: True)
+
+
+def test_oof_reports_fold_progress():
+    seen = []
+    service.grouped_oof(synthetic(), 5, report=lambda **f: seen.append(f))
+    folds = [f['fold'] for f in seen if f.get('stage') == 'training_fold']
+    assert folds == [1, 2, 3, 4, 5] and seen[-1]['stage'] == 'calibrating'
