@@ -70,10 +70,10 @@ def test_wilson_upper_is_above_the_observed_rate():
 def test_gates_fail_on_false_removes_and_flag_unevaluated_gates():
     def m(removed, bad, regions, pages):
         return {'pages': pages, 'removed': removed, 'false_remove': bad, 'correct_remove': removed - bad,
-                'remove_coverage': 0.5, 'regions_with_false_remove': regions}
+                'remove_coverage': 0.5, 'catastrophic_regions': regions}
     evaluation = {'challenger_b1': {'pooled': m(1000, 20, 3, 9), 'by_group': {'a': m(500, 20, 3, 5), 'b': m(500, 0, 0, 2)}}}
     scored = service.score_gates(evaluation)
-    assert scored['overall'] == 'FAIL' and 'catastrophic_regions_proxy' in scored['failed']
+    assert scored['overall'] == 'FAIL' and 'catastrophic_regions' in scored['failed']
     status = {r['gate']: r['status'] for r in scored['results']}
     assert status['sparse_hard_negative_false_rate'] == 'NOT_EVALUATED' and status['false_to_true_ratio_per_group'] == 'PASS'
 
@@ -89,3 +89,33 @@ def test_oof_reports_fold_progress():
     service.grouped_oof(synthetic(), 5, report=lambda **f: seen.append(f))
     folds = [f['fold'] for f in seen if f.get('stage') == 'training_fold']
     assert folds == [1, 2, 3, 4, 5] and seen[-1]['stage'] == 'calibrating'
+
+
+def test_catastrophic_regions_ignore_single_stray_pixels():
+    import pandas as pd
+    # Region A: 40 pixels, 1 false (stray). Region B: 40 pixels, 5 false (catastrophic).
+    frame = pd.DataFrame({'page': 'p', 'source_group': 'g', 'y': 0, 'x': np.arange(100),
+                          'label': [0] * 100})
+    labels = np.zeros(100, int)
+    labels[0] = 1
+    labels[50:55] = 1
+    frame['label'] = labels
+    region = np.full(100, -1)
+    region[:40], region[50:90] = 1, 2
+    removed = region > 0
+    out = service.metrics(frame, removed, region)
+    assert out['regions_with_false_remove'] == 2 and out['catastrophic_regions'] == 1
+    worst = service.worst_regions(frame, removed, region)
+    assert [w['false_pixels'] for w in worst] == [5, 1] and worst[0]['catastrophic'] and not worst[1]['catastrophic']
+
+
+def test_label_diagnostics_reports_shares_and_reference():
+    frame = synthetic()
+    report = service.label_diagnostics(frame)
+    assert report['candidates'] == len(frame) and abs(sum(report['shares'].values()) - 1) < 1e-9
+    assert 0 < report['incumbent_population_remove_share'] < 1
+
+
+def test_t1_run_id_depends_on_budget():
+    assert service.run_id('c', 't1') != service.run_id('c', 't1', 100_000, 3)
+    assert service.run_id('c', 'b1') == service.run_id('c', 'b1', 100_000, 3)
