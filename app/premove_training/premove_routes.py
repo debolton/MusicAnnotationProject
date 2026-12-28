@@ -15,7 +15,7 @@ STAGES = [
     ("P1", "Build and lock candidates from frozen V8.9 evidence", "IMPLEMENTED_IN_DATASET_PAGE"),
     ("P2", "Build predictors and clean-truth labels", "IMPLEMENTED_IN_DATASET_PAGE"),
     ("P2", "Assemble cohorts from p_remove datasets", "IMPLEMENTED"),
-    ("P2", "Grouped OOF training and calibration", "NOT_IMPLEMENTED"),
+    ("P2", "Grouped OOF B1 training, cross-fitted calibration and region policy", "IMPLEMENTED"),
     ("P3", "Combined V8.9 challenger evaluation", "NOT_IMPLEMENTED"),
 ]
 
@@ -29,6 +29,10 @@ class Predictors(BaseModel):
 
 class Cohort(BaseModel):
     dataset_ids: list[str]
+
+
+class CohortRun(BaseModel):
+    cohort_id: str
 
 
 def connection():
@@ -126,3 +130,24 @@ def create_cohort(req: Cohort):
 def inspect_cohort(cohort_id: str):
     check(cohort_id)
     return invoke(cohorts.load, cohort_id)
+
+
+@router.post('/train-oof', status_code=202)
+def train_oof(req: CohortRun):
+    from . import premove_training_service as service
+    check(req.cohort_id)
+    try:
+        s3, bucket = connection()
+        info = cohorts.load(s3, bucket, req.cohort_id)
+        if not info.get('enough_groups_for_grouped_oof'):
+            raise ValueError(f"Grouped OOF needs at least {cohorts.OOF_GROUPS} source groups")
+        return service.start(s3, bucket, req.cohort_id)
+    except Exception as exc:
+        raise HTTPException(409, f'Training launch blocked: {type(exc).__name__}: {exc}') from exc
+
+
+@router.get('/runs/{run_id}')
+def run_status(run_id: str):
+    from . import premove_training_service as service
+    check(run_id)
+    return invoke(service.status, run_id)

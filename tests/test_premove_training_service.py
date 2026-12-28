@@ -1,0 +1,41 @@
+import numpy as np
+import pandas as pd
+
+from app.premove_training import premove_spec as spec
+from app.premove_training import premove_training_service as service
+
+
+def synthetic(groups=10, per_group=60, seed=0):
+    rng = np.random.default_rng(seed)
+    rows = []
+    for g in range(groups):
+        for k in range(per_group):
+            remove = k % 3 != 0
+            row = {name: rng.normal() for name in spec.PREDICTOR_ALLOWLIST}
+            row['p_print'] = rng.uniform(0, .1) if remove else rng.uniform(.9, 1)
+            rows.append({**row, 'page': f'p{g}', 'source_group': f'g{g}', 'y': k // 6, 'x': k % 6,
+                         'label': 0 if remove else 1, 'safe_remove': int(remove)})
+    return pd.DataFrame(rows)
+
+
+def test_folds_never_split_a_source_group():
+    frame = synthetic()
+    folds = service.fold_assignment(frame.source_group, 5)
+    assert frame.groupby('source_group').apply(lambda d: folds[d.index].tolist().count(folds[d.index[0]]) == len(d)).all()
+
+
+def test_oof_policy_removes_only_runs_and_reports_false_removes():
+    frame = synthetic()
+    folds, raw, calibrated = service.grouped_oof(frame, 5)
+    assert set(folds) == set(range(5)) and calibrated.min() >= 0 and calibrated.max() <= 1
+    evaluation = service.evaluate(frame, calibrated)
+    pooled = evaluation['challenger_b1']['pooled']
+    assert pooled['correct_remove'] > 300 and pooled['false_remove'] <= 3
+    assert evaluation['thresholds_frozen'] is False and set(evaluation['challenger_b1']['by_group']) == set(frame.source_group)
+
+
+def test_singleton_candidates_are_not_removed():
+    frame = pd.DataFrame({'page': 'p', 'source_group': 'g', 'y': [0, 5, 9, 9], 'x': [0, 5, 3, 4],
+                          'label': 0, 'safe_remove': 0})
+    removed, region = service.region_policy(frame, np.ones(4), 0.9)
+    assert removed.tolist() == [False, False, True, True] and region[2] == region[3]

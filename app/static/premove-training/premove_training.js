@@ -99,6 +99,24 @@
     if (d?.cohort_id) $('cohort-id').value = d.cohort_id;
   });
   $('inspect-cohort').addEventListener('click', () => execute('cohort-status', 'cohort-report', () => api('cohorts/' + encodeURIComponent($('cohort-id').value.trim()))));
+  let polling = null;
+  async function poll(runId) {
+    clearInterval(polling);
+    polling = setInterval(async () => {
+      try {
+        const d = await api('runs/' + runId);
+        $('train-status').textContent = 'Job ' + d.state + (d.error ? ': ' + d.error : '');
+        if (d.state !== 'running') {
+          clearInterval(polling);
+          $('train-report').textContent = JSON.stringify(d.result || d, null, 2);
+        }
+      } catch (e) { clearInterval(polling); $('train-status').textContent = 'Blocked: ' + e.message; }
+    }, 5000);
+  }
+  $('train-oof').addEventListener('click', async () => {
+    const d = await execute('train-status', null, () => api('train-oof', post({ cohort_id: $('cohort-id').value.trim() })));
+    if (d?.run_id) { $('train-status').textContent = 'Job running...'; poll(d.run_id); }
+  });
   refresh();
 
   loadStages().catch(e => { $('spec-status').textContent = 'Blocked: ' + e.message; });
