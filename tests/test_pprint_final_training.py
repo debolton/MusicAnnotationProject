@@ -293,7 +293,8 @@ def test_final_assessment_scores_saved_policy_and_checks_replay(final_assessment
         path = Path(pprint_final_assessment.__file__).parent / name
         sources[name] = hashlib.sha256(path.read_bytes()).hexdigest()
     policy = {'schema': 'pprint-final-threshold-v1', 'run_id': FINAL_RUN,
-              'threshold': .6, 'minimum_component_pixels': 2, 'connectivity': 8}
+              'threshold': .6, 'minimum_component_pixels': 2, 'connectivity': 8,
+              'target_precision': .995}
     summary.update(channels=['obs'], patch=33, threshold_selection=policy,
                    software={'source_sha256': sources, 'scikit_learn': sklearn.__version__})
     calibration = frames[AUX][-1]
@@ -343,6 +344,7 @@ def test_final_assessment_scores_saved_policy_and_checks_replay(final_assessment
     assert result['incumbent']['false_annotation'] == 1
     assert result['independent_validation'] == 'NOT_TESTED'
     assert result['promotion_authorised'] is False
+    assert result['threshold_selection_target_precision'] == .995
     no_policy = {**policy, 'threshold': None}
     summary['status'] = 'FINAL_NO_FEASIBLE_THRESHOLD'
     summary['threshold_selection'] = no_policy

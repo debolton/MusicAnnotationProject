@@ -89,6 +89,11 @@ access to this comparison to trusted operators.
 
 The report compares the fixed final policy and the incumbent's actual p_print
 decisions on the same eligible coordinates and includes per-page truth counts.
+The page also renders a contextual summary of binary precision, recovered
+PRINT-labelled pixels, annotation-labelled selections, uncertain-truth
+selections and source-group coverage. Source names containing “gold standard”
+trigger a provenance warning because the comparison still reports
+`independent_validation=NOT_TESTED`.
 It is a development diagnostic, not independent validation, a whole-page
 replacement-policy replay, or authorisation to promote. Saved comparison results
 can be downloaded as JSON; job status is process-local and does not survive a
