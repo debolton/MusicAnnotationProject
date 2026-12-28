@@ -95,11 +95,14 @@ selections and source-group coverage. Source names containing â€œgold standardâ€
 trigger a provenance warning because the comparison still reports
 `independent_validation=NOT_TESTED`.
 Section 8 also reports all registered D1-D12 and I1-I12 gate statuses and
-their missing/failed checks. D-series results are a development-stage screen;
-even a complete pass is only eligible for independent review. I-series gates
-require an independently locked cohort and passing them only permits supervised
-review under the preregistered specification. Formal approval is still required,
-and promotion is never automatic.
+their missing/failed checks. It shows conditional I-series metric diagnostics
+where the cohort's measurements support them, but keeps the official
+independent-stage gates pending until the cohort lock and provenance are
+authenticated. D-series results are a development-stage screen; even a complete
+pass is only eligible for independent review. I-series gates require an
+independently locked cohort and passing them only permits supervised review
+under the preregistered specification. Formal approval is still required, and
+promotion is never automatic.
 It is a development diagnostic, not independent validation, a whole-page
 replacement-policy replay, or authorisation to promote. Saved comparison results
 can be downloaded as JSON; job status is process-local and does not survive a

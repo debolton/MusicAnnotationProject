@@ -360,11 +360,30 @@ def test_final_assessment_scores_saved_policy_and_checks_replay(final_assessment
     assert result['promotion_gateway']['development']['gates'][1]['status'] == 'PASS'
     assert result['promotion_gateway']['independent']['status'] == 'INSUFFICIENT_EVIDENCE'
     assert result['promotion_gateway']['independent']['pending_gates'] == [f'I{i}' for i in range(1, 13)]
-    for stage in ('development', 'independent'):
+    diagnostic = result['promotion_gateway']['independent_diagnostic']
+    assert diagnostic['status'] == 'PROVISIONAL_NOT_AUTHENTICATED'
+    assert diagnostic['gates'][2]['status'] == 'PASS'
+    assert diagnostic['gates'][3]['status'] == 'PASS'
+    assert diagnostic['gates'][4]['status'] == 'FAIL'
+    assert diagnostic['gates'][6]['status'] == 'FAIL'
+    assert diagnostic['gates'][9]['status'] == 'PASS'
+    for stage in ('development', 'independent', 'independent_diagnostic'):
         gate_record = result['promotion_gateway'][stage]
         payload = {key: value for key, value in gate_record.items() if key != 'sha256'}
         digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
         assert gate_record['sha256'] == digest
+    monkeypatch.setattr(pprint_page_evidence, 'audit_components', lambda *args: {
+        'components': [], 'components_complete': False,
+    })
+    incomplete_components = pprint_final_assessment.assess_final(
+        s3, 'bucket', FINAL_RUN, EVALUATION, incumbent, truth)
+    provisional = incomplete_components['promotion_gateway']['independent_diagnostic']
+    assert provisional['gates'][2]['status'] == 'PENDING'
+    assert provisional['gates'][5]['status'] == 'PENDING'
+    assert provisional['gates'][7]['checks']['group_ratio_and_catastrophe_safety'] is None
+    monkeypatch.setattr(pprint_page_evidence, 'audit_components', lambda *args: {
+        'components': [], 'components_complete': True,
+    })
     audit_pages[0]['outside_mask_drift'] = 1
     drift_result = pprint_final_assessment.assess_final(s3, 'bucket', FINAL_RUN, EVALUATION, incumbent, truth)
     assert drift_result['promotion_gateway']['development']['gates'][1]['status'] == 'FAIL'

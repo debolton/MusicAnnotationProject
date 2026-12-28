@@ -41,7 +41,8 @@ def _final_gate_audit(result, rows, summary, whole_page, components):
         pages.append({
             **page,
             'challenger_only': int(page['challenger_only']),
-            'catastrophic_components': by_page_components.get(key, 0),
+            'catastrophic_components': (
+                by_page_components.get(key, 0) if catastrophic_components is not None else None),
             **{name: audit_by_page.get(key, {}).get(name) for name in (
                 'outside_mask_drift', 'nonprint_drift', 'changed_not_observed',
                 'frozen_operator_replay_exact')},
@@ -56,13 +57,19 @@ def _final_gate_audit(result, rows, summary, whole_page, components):
         group['pages'] += 1
         group['true_print'] += page['challenger_only_true']
         group['false_annotation'] += page['challenger_only_false']
-        group['catastrophic_components'] += page['catastrophic_components']
+        if page['catastrophic_components'] is None:
+            group['catastrophic_components'] = None
+        elif group['catastrophic_components'] is not None:
+            group['catastrophic_components'] += page['catastrophic_components']
     group_rows = [{'source_group': name, **values} for name, values in sorted(groups.items())]
 
     page_true = np.asarray([page['challenger_only_true'] for page in pages], dtype=np.int64)
     page_false = np.asarray([page['challenger_only_false'] for page in pages], dtype=np.int64)
     page_selected = np.asarray([page['challenger_only'] for page in pages], dtype=np.int64)
-    page_catastrophe = np.asarray([page['catastrophic_components'] for page in pages], dtype=np.int64)
+    page_catastrophe = np.asarray([
+        page['catastrophic_components'] if page['catastrophic_components'] is not None else 0
+        for page in pages
+    ], dtype=np.int64)
     if len(pages) != len(page_results) or int(page_true.sum()) != true_print or int(page_false.sum()) != false_annotation:
         raise ValueError('Final gate page evidence does not reconcile')
     rng = np.random.default_rng(42)
@@ -119,7 +126,9 @@ def _final_gate_audit(result, rows, summary, whole_page, components):
         'benefiting_groups': len({page['source_group'] for page in pages if page['challenger_only_true'] >= 10}),
         'groups': [{
             **group,
-            'utility': group['true_print'] - 5 * group['false_annotation'] - 500 * group['catastrophic_components'],
+            'utility': (
+                group['true_print'] - 5 * group['false_annotation'] - 500 * group['catastrophic_components']
+                if group['catastrophic_components'] is not None else None),
         } for group in group_rows],
         'hard_negative_catastrophes': None,
         'hard_negative_false_rate': None,
@@ -133,21 +142,58 @@ def _final_gate_audit(result, rows, summary, whole_page, components):
         'top_50_uncertain_reviewed': None,
         'no_systematic_failure': None,
     }
+    truth_counts = result['release2_diagnostics'].get('truth_counts', {})
+    binary_annotation_total = int(truth_counts.get('0', 0))
+    independent_evidence = {
+        'run_id': result['run_id'],
+        'independent_lock_valid': None,
+        'replay_exact': None,
+        'immutable_release': None,
+        'integrity_violations': 0,
+        'true_print': true_print,
+        'false_annotation': false_annotation,
+        'challenger_only': selected,
+        'catastrophic_components': catastrophic_components,
+        'confidence': evidence['confidence'],
+        'benefiting_pages': evidence['benefiting_pages'],
+        'benefiting_groups': evidence['benefiting_groups'],
+        'groups': evidence['groups'],
+        'hard_negative_catastrophes': None,
+        'hard_negative_false_rate': None,
+        'uncertain_rate': uncertain_rate,
+        'print_coverage': evidence['print_coverage'],
+        'false_annotation_rejection': (
+            1 - false_annotation / binary_annotation_total if binary_annotation_total else None),
+        'within_development_safety_ceilings': None,
+        'no_new_failure_mode': None,
+        'no_group_negative_utility': (
+            all(group['utility'] >= 0 for group in evidence['groups'])
+            if catastrophic_components is not None and evidence['groups'] else None),
+        'no_hidden_concentration': None,
+        'independent_visual_audit_complete': None,
+        'written_supervised_only_signoff': None,
+    }
     gateway = {
         'specification': 'observed-print-v1.1',
         'cohort_role': 'SEPARATE_DEVELOPMENT_EVALUATION',
         'development': evaluate(evidence, 'development'),
         'independent': evaluate({}, 'independent'),
+        'independent_diagnostic': evaluate(independent_evidence, 'independent'),
         'independent_evidence_status': 'NOT_TESTED',
+        'independent_diagnostic_status': 'PROVISIONAL_NOT_AUTHENTICATED',
         'promotion_authorised': False,
         'limitations': [
             'Development-cohort scores cannot satisfy independent I-series gates.',
+            'Provisional I-series diagnostics are conditional on an unverified independence claim and do not satisfy independent gates.',
             'Final model evaluation is not source-group-held-out OOF evidence; D1 no-leakage here means strict evaluation-role separation.',
             'CPU replay is checked against the saved exact training replay within tolerance; it is not an exact CPU/GPU bitwise replay.',
             'Hard-negative review, registered nonlearned baseline, and human visual review are not supplied by this assessment.',
         ],
     }
     gateway['independent']['run_id'] = result['run_id']
+    gateway['independent_diagnostic']['run_id'] = result['run_id']
+    gateway['independent_diagnostic']['cohort_role'] = 'CLAIMED_BUT_UNVERIFIED'
+    gateway['independent_diagnostic']['status'] = 'PROVISIONAL_NOT_AUTHENTICATED'
     gates = gateway['development']['gates']
     from .pprint_gate_evidence_v2 import _set
     _set(gates, 'D2', d2)
@@ -157,7 +203,8 @@ def _final_gate_audit(result, rows, summary, whole_page, components):
                        None if ratio_upper is None else ratio_upper <= .20})
     _set(gates, 'D5', {'rate_le_0_005': None if rate is None else rate <= .005,
                        'wilson_upper_le_0_01': None if wilson is None else wilson <= .01})
-    _set(gates, 'D6', {'bootstrap_lower_positive': utility_lower > 0})
+    _set(gates, 'D6', {'bootstrap_lower_positive':
+                       None if utility_lower is None else utility_lower > 0})
     _set(gates, 'D8', {'groups_with_ge_3_pages_ratio_le_0_25_and_no_catastrophe':
                        (all((group['false_annotation'] / max(group['true_print'], 1) <= .25
                              and group['catastrophic_components'] == 0)
@@ -178,16 +225,34 @@ def _final_gate_audit(result, rows, summary, whole_page, components):
         'bootstrap_resamples': 10_000,
         'bootstrap_seed': 42,
         'catastrophic_components': catastrophic_components,
+        'benefiting_pages': evidence['benefiting_pages'],
+        'benefiting_groups': evidence['benefiting_groups'],
     })
-    for record in (gateway['development'], gateway['independent']):
+    gateway['independent_diagnostic']['metrics'].update({
+        'false_true_ratio': ratio,
+        'false_preservation_rate': rate,
+        'wilson_95_upper': wilson,
+        'bootstrap_false_true_95_upper': ratio_upper,
+        'bootstrap_utility_95_lower': utility_lower,
+        'bootstrap_resamples': 10_000,
+        'bootstrap_seed': 42,
+        'catastrophic_components': catastrophic_components,
+        'benefiting_pages': evidence['benefiting_pages'],
+        'benefiting_groups': evidence['benefiting_groups'],
+        'false_annotation_rejection': independent_evidence['false_annotation_rejection'],
+        'uncertain_rate': uncertain_rate,
+        'print_coverage': evidence['print_coverage'],
+    })
+    for record in (gateway['development'], gateway['independent'], gateway['independent_diagnostic']):
         record['failed_gates'] = [gate['id'] for gate in record['gates'] if gate['status'] == 'FAIL']
         record['pending_gates'] = [gate['id'] for gate in record['gates'] if gate['status'] == 'PENDING']
-        record['status'] = ('FAIL_SAFETY' if any(gate['category'] == 'safety' and gate['status'] == 'FAIL'
-                                                for gate in record['gates']) else
-                            'FAIL_BENEFIT' if record['failed_gates'] else
-                            'INSUFFICIENT_EVIDENCE' if record['pending_gates'] else
-                            'PASS_ELIGIBLE_FOR_INDEPENDENT_VALIDATION' if record['stage'] == 'development' else
-                            'PASS_ELIGIBLE_FOR_SUPERVISED_TEST')
+        if record is not gateway['independent_diagnostic']:
+            record['status'] = ('FAIL_SAFETY' if any(gate['category'] == 'safety' and gate['status'] == 'FAIL'
+                                                    for gate in record['gates']) else
+                                'FAIL_BENEFIT' if record['failed_gates'] else
+                                'INSUFFICIENT_EVIDENCE' if record['pending_gates'] else
+                                'PASS_ELIGIBLE_FOR_INDEPENDENT_VALIDATION' if record['stage'] == 'development' else
+                                'PASS_ELIGIBLE_FOR_SUPERVISED_TEST')
         record.pop('sha256', None)
         record['sha256'] = hashlib.sha256(json.dumps(
             record, sort_keys=True, allow_nan=False, separators=(',', ':')).encode()).hexdigest()

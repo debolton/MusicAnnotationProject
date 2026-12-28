@@ -66,6 +66,24 @@ test('final assessment lists final runs and submits the separate evaluation coho
           id: `I${index+1}`, name: `Independent gate ${index+1}`, status: 'PENDING',
           failed_checks: [], missing_checks: ['independent evidence not supplied'], category: 'safety'
         }))
+      },
+      independent_diagnostic: {
+        stage: 'independent', status: 'PROVISIONAL_NOT_AUTHENTICATED',
+        metrics: {
+          false_true_ratio: .0418, bootstrap_false_true_95_upper: .1789,
+          false_preservation_rate: .0223, wilson_95_upper: .0285, utility: 1155,
+          bootstrap_utility_95_lower: 900, catastrophic_components: 0,
+          true_print: 1460, benefiting_pages: 9, benefiting_groups: 3,
+          false_annotation_rejection: .9997, uncertain_rate: .9928, print_coverage: .0072
+        },
+        failed_gates: ['I5', 'I7'], pending_gates: ['I1', 'I2', 'I8', 'I9', 'I11', 'I12'],
+        gates: Array.from({length: 12}, (_, index) => ({
+          id: `I${index+1}`, name: `Independent gate ${index+1}`,
+          status: [2, 3, 5, 9].includes(index) ? 'PASS' : [4, 6].includes(index) ? 'FAIL' : 'PENDING',
+          failed_checks: index === 4 ? ['wilson_upper_le_0_01'] : index === 6 ? ['benefiting_pages_ge_15'] : [],
+          missing_checks: [0, 1, 7, 8, 10, 11].includes(index) ? ['evidence_not_supplied'] : [],
+          category: 'safety'
+        }))
       }
     },
     page_results: [
@@ -113,8 +131,15 @@ test('final assessment lists final runs and submits the separate evaluation coho
   assert.match(contextual, /formal approval/i);
   assert.match(contextual, /Development D-series: FAIL SAFETY · 1 failed · 4 pending · 7 passed/);
   assert.match(contextual, /D5 · False-preservation rate/);
-  assert.match(contextual, /I-series gates require a separately locked independent cohort/);
+  assert.match(contextual, /Official I-series results require a separately locked independent cohort/);
   assert.match(contextual, /Independent I-series: INSUFFICIENT EVIDENCE · 0 failed · 12 pending · 0 passed/);
   assert.match(contextual, /I12 · Independent gate 12/);
+  assert.match(contextual, /Provisional I-series diagnostics: PROVISIONAL NOT AUTHENTICATED · 2 failed · 6 pending · 4 passed/);
+  assert.match(contextual, /Conditional diagnostics only. The cohort is not authenticated as independent/);
+  assert.match(contextual, /I5 · Independent gate 5/);
+  assert.match(contextual, /I4 · False \/ true ratio0\.042≤ 0\.10/);
+  assert.match(contextual, /I5 · Wilson 95% upper2\.8500%≤ 1\.00%/);
+  assert.match(contextual, /I7 · Benefiting pages9≥ 15/);
+  assert.match(contextual, /I10 · False-annotation rejection99\.9700%≥ 90%/);
   assert.equal(get('final-assess-download').disabled, false);
 });

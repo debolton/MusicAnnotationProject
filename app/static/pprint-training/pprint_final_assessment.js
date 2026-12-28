@@ -112,7 +112,7 @@ function renderPromotionGates(gateway){
  const wrapper=node('section',undefined,'final-assessment-gates');
  wrapper.append(node('h3','Promotion-gate evidence'));
  wrapper.append(node('p',
-  'D-series gates assess development evidence; passing them only makes a challenger eligible for independent review. I-series gates require a separately locked independent cohort. Even passing I gates supports supervised review, not automatic promotion. The preregistered specification also requires formal approval.'));
+  'D-series gates assess development evidence; passing them only makes a challenger eligible for independent review. Official I-series results require a separately locked independent cohort. Provisional I-series diagnostics below show which calculations this cohort could support if its independence claim is confirmed. Even passing I gates supports supervised review, not automatic promotion. The preregistered specification also requires formal approval.'));
  const metricSpecs=[
   ['D4','False / true ratio',m=>m.false_true_ratio,'≤ 0.10',3],
   ['D4','Page-bootstrap 95% upper',m=>m.bootstrap_false_true_95_upper,'≤ 0.20',3],
@@ -121,6 +121,8 @@ function renderPromotionGates(gateway){
   ['D6','Net safety utility',m=>m.utility,'> 0',0],
   ['D6','Page-bootstrap 95% lower',m=>m.bootstrap_utility_95_lower,'> 0',0],
   ['D7','Correct incremental PRINT',m=>m.true_print,'≥ 500',0],
+  ['D7','Benefiting pages',m=>m.benefiting_pages,'≥ 10',0],
+  ['D7','Benefiting groups',m=>m.benefiting_groups,'≥ 3',0],
   ['D3','Catastrophic components',m=>m.catastrophic_components,'0',0],
  ];
  const development=gateway.development||{},metrics=development.metrics||{};
@@ -141,9 +143,45 @@ function renderPromotionGates(gateway){
  }
  metricTable.append(tbody);wrapper.append(metricTable);
 
+ const provisional=gateway.independent_diagnostic||{};
+ const provisionalMetrics=provisional.metrics||{};
+ const iMetricTable=node('table',undefined,'final-assessment-gate-metrics');
+ const iHead=node('tr');
+ for(const name of ['Provisional I metric','Observed','Registered criterion'])iHead.append(node('th',name));
+ const iThead=node('thead');iThead.append(iHead);iMetricTable.append(iThead);
+ const iBody=node('tbody');
+ const iMetrics=[
+  ['I3','Catastrophic components',provisionalMetrics.catastrophic_components,'0',0],
+  ['I4','False / true ratio',provisionalMetrics.false_true_ratio,'≤ 0.10',3],
+  ['I4','Page-bootstrap 95% upper',provisionalMetrics.bootstrap_false_true_95_upper,'≤ 0.20',3],
+  ['I5','False-preservation rate',provisionalMetrics.false_preservation_rate,'≤ 0.50%',4,true],
+  ['I5','Wilson 95% upper',provisionalMetrics.wilson_95_upper,'≤ 1.00%',4,true],
+  ['I6','Net safety utility',provisionalMetrics.utility,'> 0',0],
+  ['I6','Page-bootstrap 95% lower',provisionalMetrics.bootstrap_utility_95_lower,'> 0',0],
+  ['I7','Correct incremental PRINT',provisionalMetrics.true_print,'≥ 1,000',0],
+  ['I7','Benefiting pages',provisionalMetrics.benefiting_pages,'≥ 15',0],
+  ['I7','Benefiting groups',provisionalMetrics.benefiting_groups,'≥ 4',0],
+  ['I10','False-annotation rejection',provisionalMetrics.false_annotation_rejection,'≥ 90%',4,true],
+  ['I10','Uncertain rate',provisionalMetrics.uncertain_rate,'Report',4,true],
+  ['I10','PRINT coverage',provisionalMetrics.print_coverage,'Report',4,true],
+ ];
+ for(const [gate,label,raw,criterion,digits,percent] of iMetrics){
+  let value=raw;
+  if(value!==null&&value!==undefined&&Number.isFinite(Number(value))){
+   value=Number(value);
+   if(percent)value=`${fmt(value*100,digits)}%`;
+   else value=fmt(value,digits);
+  }else value='Pending';
+  const row=node('tr');row.append(node('th',`${gate} · ${label}`),node('td',value),node('td',criterion));iBody.append(row);
+ }
+ iMetricTable.append(iBody);
+ wrapper.append(node('h4','Provisional I-series metrics (unverified cohort role)'));
+ wrapper.append(iMetricTable);
+
  for(const [stage,title,record] of [
   ['development','Development D-series',development],
   ['independent','Independent I-series',gateway.independent||{}],
+  ['independent_diagnostic','Provisional I-series diagnostics',gateway.independent_diagnostic||{}],
  ]){
   const gates=record.gates||[];
   const failed=gates.filter(gate=>gate.status==='FAIL').length;
@@ -152,6 +190,9 @@ function renderPromotionGates(gateway){
   const section=node('details',undefined,'final-assessment-gate-stage');
   const summaryLine=node('summary',`${title}: ${String(record.status||'NOT EVALUATED').replaceAll('_',' ')} · ${failed} failed · ${pending} pending · ${passed} passed`);
   section.append(summaryLine);
+  if(stage==='independent_diagnostic'){
+   section.append(node('p','Conditional diagnostics only. The cohort is not authenticated as independent; these gate outcomes are not official I-series results and cannot support promotion.'));
+  }
   const table=node('table',undefined,'final-assessment-gate-table');
   const heading=node('tr');
   for(const name of ['Gate','Status','Outstanding / failed checks'])heading.append(node('th',name));
