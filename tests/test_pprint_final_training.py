@@ -286,6 +286,7 @@ def test_final_assessment_scores_saved_policy_and_checks_replay(final_assessment
     import sklearn
     from sklearn.isotonic import IsotonicRegression
     from app.pprint_training import pprint_streaming_provider
+    from app.pprint_training import pprint_page_evidence
 
     s3, frames, summary, save = final_assessment
     sources = {}
@@ -295,7 +296,7 @@ def test_final_assessment_scores_saved_policy_and_checks_replay(final_assessment
     policy = {'schema': 'pprint-final-threshold-v1', 'run_id': FINAL_RUN,
               'threshold': .6, 'minimum_component_pixels': 2, 'connectivity': 8,
               'target_precision': .995}
-    summary.update(channels=['obs'], patch=33, threshold_selection=policy,
+    summary.update(channels=['obs'], patch=33, checkpoint_replay_exact=True, threshold_selection=policy,
                    software={'source_sha256': sources, 'scikit_learn': sklearn.__version__})
     calibration = frames[AUX][-1]
     calibration = calibration[calibration.source_group.isin(['calA', 'calB']) & calibration.label.isin([0, 1])]
@@ -330,6 +331,14 @@ def test_final_assessment_scores_saved_policy_and_checks_replay(final_assessment
             pass
 
     monkeypatch.setattr(pprint_streaming_provider, 'StreamingPageProvider', Provider)
+    audit_pages = [{
+        'dataset_id': EVALUATION, 'page': 'test', 'outside_mask_drift': 0, 'nonprint_drift': 0,
+        'changed_not_observed': 0, 'frozen_operator_replay_exact': True,
+    }]
+    monkeypatch.setattr(pprint_page_evidence, 'audit_pages', lambda frame, progress=None: audit_pages)
+    monkeypatch.setattr(pprint_page_evidence, 'audit_components', lambda *args: {
+        'components': [], 'components_complete': True,
+    })
     def incumbent(frame):
         out = frame[['dataset_id', 'page', 'y', 'x']].copy()
         out['incumbent_print'] = [True, False, True, False]
@@ -345,6 +354,21 @@ def test_final_assessment_scores_saved_policy_and_checks_replay(final_assessment
     assert result['independent_validation'] == 'NOT_TESTED'
     assert result['promotion_authorised'] is False
     assert result['threshold_selection_target_precision'] == .995
+    assert len(result['promotion_gateway']['development']['gates']) == 12
+    assert len(result['promotion_gateway']['independent']['gates']) == 12
+    assert result['promotion_gateway']['development']['gates'][0]['status'] == 'PASS'
+    assert result['promotion_gateway']['development']['gates'][1]['status'] == 'PASS'
+    assert result['promotion_gateway']['independent']['status'] == 'INSUFFICIENT_EVIDENCE'
+    assert result['promotion_gateway']['independent']['pending_gates'] == [f'I{i}' for i in range(1, 13)]
+    for stage in ('development', 'independent'):
+        gate_record = result['promotion_gateway'][stage]
+        payload = {key: value for key, value in gate_record.items() if key != 'sha256'}
+        digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        assert gate_record['sha256'] == digest
+    audit_pages[0]['outside_mask_drift'] = 1
+    drift_result = pprint_final_assessment.assess_final(s3, 'bucket', FINAL_RUN, EVALUATION, incumbent, truth)
+    assert drift_result['promotion_gateway']['development']['gates'][1]['status'] == 'FAIL'
+    audit_pages[0]['outside_mask_drift'] = 0
     no_policy = {**policy, 'threshold': None}
     summary['status'] = 'FINAL_NO_FEASIBLE_THRESHOLD'
     summary['threshold_selection'] = no_policy

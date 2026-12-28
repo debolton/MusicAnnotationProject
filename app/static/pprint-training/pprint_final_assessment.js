@@ -105,6 +105,73 @@ function renderContext(data){
   `${added&&Number(data.incumbent_print)===0?'Takeaway: this is a useful development signal because the challenger recovered PRINT-labelled pixels where the incumbent selected none.':'Takeaway: interpret this paired result only within the tested cohort.'} ${caveats.join('; ')} mean it is not yet evidence of safe end-to-end improvement.`,
   'final-assessment-takeaway'));
  context.append(panel);
+ renderPromotionGates(data.promotion_gateway);
+}
+function renderPromotionGates(gateway){
+ if(!gateway)return;
+ const wrapper=node('section',undefined,'final-assessment-gates');
+ wrapper.append(node('h3','Promotion-gate evidence'));
+ wrapper.append(node('p',
+  'D-series gates assess development evidence; passing them only makes a challenger eligible for independent review. I-series gates require a separately locked independent cohort. Even passing I gates supports supervised review, not automatic promotion. The preregistered specification also requires formal approval.'));
+ const metricSpecs=[
+  ['D4','False / true ratio',m=>m.false_true_ratio,'≤ 0.10',3],
+  ['D4','Page-bootstrap 95% upper',m=>m.bootstrap_false_true_95_upper,'≤ 0.20',3],
+  ['D5','False-preservation rate',m=>m.false_preservation_rate,'≤ 0.50%',4,true],
+  ['D5','Wilson 95% upper',m=>m.wilson_95_upper,'≤ 1.00%',4,true],
+  ['D6','Net safety utility',m=>m.utility,'> 0',0],
+  ['D6','Page-bootstrap 95% lower',m=>m.bootstrap_utility_95_lower,'> 0',0],
+  ['D7','Correct incremental PRINT',m=>m.true_print,'≥ 500',0],
+  ['D3','Catastrophic components',m=>m.catastrophic_components,'0',0],
+ ];
+ const development=gateway.development||{},metrics=development.metrics||{};
+ const metricTable=node('table',undefined,'final-assessment-gate-metrics');
+ const header=node('tr');
+ for(const name of ['Gate metric','Observed','Registered criterion'])header.append(node('th',name));
+ const thead=node('thead');thead.append(header);metricTable.append(thead);
+ const tbody=node('tbody');
+ for(const [gate,label,getValue,criterion,digits,percent] of metricSpecs){
+  let value=getValue(metrics);
+  if(value==='Infinity')value='Infinity';
+  else if(value!==null&&value!==undefined&&Number.isFinite(Number(value))){
+   value=Number(value);
+   if(percent)value=`${fmt(value*100,digits)}%`;
+   else if(typeof value==='number')value=fmt(value,digits);
+  }else value='Pending';
+  const row=node('tr');row.append(node('th',`${gate} · ${label}`),node('td',value),node('td',criterion));tbody.append(row);
+ }
+ metricTable.append(tbody);wrapper.append(metricTable);
+
+ for(const [stage,title,record] of [
+  ['development','Development D-series',development],
+  ['independent','Independent I-series',gateway.independent||{}],
+ ]){
+  const gates=record.gates||[];
+  const failed=gates.filter(gate=>gate.status==='FAIL').length;
+  const pending=gates.filter(gate=>gate.status==='PENDING').length;
+  const passed=gates.filter(gate=>gate.status==='PASS').length;
+  const section=node('details',undefined,'final-assessment-gate-stage');
+  const summaryLine=node('summary',`${title}: ${String(record.status||'NOT EVALUATED').replaceAll('_',' ')} · ${failed} failed · ${pending} pending · ${passed} passed`);
+  section.append(summaryLine);
+  const table=node('table',undefined,'final-assessment-gate-table');
+  const heading=node('tr');
+  for(const name of ['Gate','Status','Outstanding / failed checks'])heading.append(node('th',name));
+  const head=node('thead');head.append(heading);table.append(head);
+  const body=node('tbody');
+  for(const gate of gates){
+   const detail=[...(gate.failed_checks||[]).map(name=>`FAIL: ${name.replaceAll('_',' ')}`),
+    ...(gate.missing_checks||[]).map(name=>`Pending: ${name.replaceAll('_',' ')}`)];
+   const row=node('tr');row.append(node('th',`${gate.id} · ${gate.name}`),
+    node('td',gate.status,`gate-${String(gate.status||'pending').toLowerCase()}`),
+    node('td',detail.join('; ')||'No outstanding checks'));
+   body.append(row);
+  }
+  table.append(body);section.append(table);wrapper.append(section);
+ }
+ const indep=gateway.independent||{};
+ wrapper.append(node('p',
+  `Independent stage: ${String(indep.status||'NOT EVALUATED').replaceAll('_',' ')}. ${gateway.independent_evidence_status||'Independent evidence not supplied'}. Promotion authorized: ${gateway.promotion_authorised===true?'yes':'no'}.`,
+  'final-assessment-gate-note'));
+ context.append(wrapper);
 }
 async function request(url,options){
  const response=await fetch(url,{cache:'no-store',...options});

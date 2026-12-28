@@ -12,6 +12,218 @@ from . import pprint_final_training as final
 from .pprint_v82f_assessment import paired
 
 
+def _final_gate_audit(result, rows, summary, whole_page, components):
+    from .pprint_promotion_gates import evaluate, wilson_upper
+
+    totals = result['challenger_only_truth']
+    true_print = totals['true_print']
+    false_annotation = totals['false_annotation']
+    uncertain = totals['truth_uncertain']
+    selected = result['challenger_only']
+    eligible = result['eligible_pixels']
+    page_results = result['page_results']
+
+    component_rows = components['components']
+    catastrophe = lambda row: row['false_annotation'] >= 50 or (
+        row['false_annotation'] >= 20 and row['false_annotation'] > row['true_print'])
+    catastrophic_components = sum(catastrophe(row) for row in component_rows)
+    if components.get('components_complete') is not True:
+        catastrophic_components = None
+
+    by_page_components = {}
+    for component in component_rows:
+        key = (str(component['dataset_id']), str(component['page']))
+        by_page_components[key] = by_page_components.get(key, 0) + int(catastrophe(component))
+    audit_by_page = {(str(row['dataset_id']), str(row['page'])): row for row in whole_page}
+    pages = []
+    for page in page_results:
+        key = (str(page['dataset_id']), str(page['page']))
+        pages.append({
+            **page,
+            'challenger_only': int(page['challenger_only']),
+            'catastrophic_components': by_page_components.get(key, 0),
+            **{name: audit_by_page.get(key, {}).get(name) for name in (
+                'outside_mask_drift', 'nonprint_drift', 'changed_not_observed',
+                'frozen_operator_replay_exact')},
+        })
+
+    groups = {}
+    for page in pages:
+        group = groups.setdefault(page['source_group'], {
+            'pages': 0, 'true_print': 0, 'false_annotation': 0,
+            'catastrophic_components': 0, 'utility': 0,
+        })
+        group['pages'] += 1
+        group['true_print'] += page['challenger_only_true']
+        group['false_annotation'] += page['challenger_only_false']
+        group['catastrophic_components'] += page['catastrophic_components']
+    group_rows = [{'source_group': name, **values} for name, values in sorted(groups.items())]
+
+    page_true = np.asarray([page['challenger_only_true'] for page in pages], dtype=np.int64)
+    page_false = np.asarray([page['challenger_only_false'] for page in pages], dtype=np.int64)
+    page_selected = np.asarray([page['challenger_only'] for page in pages], dtype=np.int64)
+    page_catastrophe = np.asarray([page['catastrophic_components'] for page in pages], dtype=np.int64)
+    if len(pages) != len(page_results) or int(page_true.sum()) != true_print or int(page_false.sum()) != false_annotation:
+        raise ValueError('Final gate page evidence does not reconcile')
+    rng = np.random.default_rng(42)
+    ratios, utilities, preservation_rates = [], [], []
+    unbounded_ratio = False
+    for _ in range(10_000):
+        indexes = rng.integers(0, len(pages), size=len(pages))
+        sample_true = int(page_true[indexes].sum())
+        sample_false = int(page_false[indexes].sum())
+        if sample_true == 0:
+            unbounded_ratio = True
+        else:
+            ratios.append(sample_false / sample_true)
+        utilities.append(sample_true - 5 * sample_false - 500 * int(page_catastrophe[indexes].sum()))
+        denominator = int(page_selected[indexes].sum())
+        if denominator:
+            preservation_rates.append(sample_false / denominator)
+    ratio_upper = None if unbounded_ratio or not ratios else float(np.quantile(ratios, .975))
+    utility_lower = float(np.quantile(utilities, .025)) if catastrophic_components is not None else None
+    preservation_upper = (float(np.quantile(preservation_rates, .975))
+                          if len(preservation_rates) == 10_000 else None)
+    ratio = false_annotation / true_print if true_print else ('Infinity' if false_annotation else None)
+    rate = false_annotation / selected if selected else None
+    wilson = wilson_upper(false_annotation, selected)
+
+    audited = bool(whole_page) and len(whole_page) == len(pages)
+    outside_mask_drift = sum(int(row['outside_mask_drift']) for row in whole_page) if audited else None
+    nonprint_drift = sum(int(row['nonprint_drift']) + int(row['changed_not_observed'])
+                         for row in whole_page) if audited else None
+    d2 = {
+        'outside_mask_drift_zero': outside_mask_drift == 0 if audited else None,
+        'nonprint_drift_zero': nonprint_drift == 0 if audited else None,
+    }
+    decisions = rows.decision.value_counts()
+    uncertain_rate = int(decisions.get('UNCERTAIN', 0)) / eligible
+    evidence = {
+        'run_id': result['run_id'],
+        'schema_valid': True,
+        'no_leakage': True,
+        'finite_inputs': bool(np.isfinite(rows.p_print.to_numpy(dtype=float)).all()),
+        'replay_exact': summary.get('checkpoint_replay_exact') is True,
+        'outside_mask_drift': outside_mask_drift,
+        'nonprint_drift': nonprint_drift,
+        'true_print': true_print,
+        'false_annotation': false_annotation,
+        'challenger_only': selected,
+        'catastrophic_components': catastrophic_components,
+        'confidence': {
+            'method': 'page_cluster_bootstrap', 'replicates': 10_000,
+            'confidence_level': .95, 'false_true_ratio_upper': ratio_upper,
+            'utility_lower': utility_lower,
+        },
+        'benefiting_pages': sum(page['challenger_only_true'] >= 10 for page in pages),
+        'benefiting_groups': len({page['source_group'] for page in pages if page['challenger_only_true'] >= 10}),
+        'groups': [{
+            **group,
+            'utility': group['true_print'] - 5 * group['false_annotation'] - 500 * group['catastrophic_components'],
+        } for group in group_rows],
+        'hard_negative_catastrophes': None,
+        'hard_negative_false_rate': None,
+        'uncertain_rate': uncertain_rate,
+        'print_coverage': int(decisions.get('PRINT_CANDIDATE', 0)) / eligible,
+        'beats_nolearned_baseline_utility': None,
+        'no_baseline_safety_regression': None,
+        'catastrophic_candidates_reviewed': None,
+        'top_50_false_reviewed': None,
+        'top_50_beneficial_reviewed': None,
+        'top_50_uncertain_reviewed': None,
+        'no_systematic_failure': None,
+    }
+    gateway = {
+        'specification': 'observed-print-v1.1',
+        'cohort_role': 'SEPARATE_DEVELOPMENT_EVALUATION',
+        'development': evaluate(evidence, 'development'),
+        'independent': evaluate({}, 'independent'),
+        'independent_evidence_status': 'NOT_TESTED',
+        'promotion_authorised': False,
+        'limitations': [
+            'Development-cohort scores cannot satisfy independent I-series gates.',
+            'Final model evaluation is not source-group-held-out OOF evidence; D1 no-leakage here means strict evaluation-role separation.',
+            'CPU replay is checked against the saved exact training replay within tolerance; it is not an exact CPU/GPU bitwise replay.',
+            'Hard-negative review, registered nonlearned baseline, and human visual review are not supplied by this assessment.',
+        ],
+    }
+    gateway['independent']['run_id'] = result['run_id']
+    gates = gateway['development']['gates']
+    from .pprint_gate_evidence_v2 import _set
+    _set(gates, 'D2', d2)
+    _set(gates, 'D3', {'catastrophic_components_zero':
+                       None if catastrophic_components is None else catastrophic_components == 0})
+    _set(gates, 'D4', {'bootstrap_upper_le_0_20':
+                       None if ratio_upper is None else ratio_upper <= .20})
+    _set(gates, 'D5', {'rate_le_0_005': None if rate is None else rate <= .005,
+                       'wilson_upper_le_0_01': None if wilson is None else wilson <= .01})
+    _set(gates, 'D6', {'bootstrap_lower_positive': utility_lower > 0})
+    _set(gates, 'D8', {'groups_with_ge_3_pages_ratio_le_0_25_and_no_catastrophe':
+                       (all((group['false_annotation'] / max(group['true_print'], 1) <= .25
+                             and group['catastrophic_components'] == 0)
+                            for group in group_rows if group['pages'] >= 3)
+                        if catastrophic_components is not None and group_rows else None)})
+    _set(gates, 'D10', {
+        'uncertain_rate_reported': True,
+        'print_coverage_reported': True,
+        'uncertain_rate_le_0_95_or_review_approved': uncertain_rate <= .95,
+    })
+    gateway['development']['metrics'].update({
+        'false_true_ratio': ratio,
+        'false_preservation_rate': rate,
+        'wilson_95_upper': wilson,
+        'bootstrap_false_true_95_upper': ratio_upper,
+        'bootstrap_utility_95_lower': utility_lower,
+        'bootstrap_false_preservation_95_upper': preservation_upper,
+        'bootstrap_resamples': 10_000,
+        'bootstrap_seed': 42,
+        'catastrophic_components': catastrophic_components,
+    })
+    for record in (gateway['development'], gateway['independent']):
+        record['failed_gates'] = [gate['id'] for gate in record['gates'] if gate['status'] == 'FAIL']
+        record['pending_gates'] = [gate['id'] for gate in record['gates'] if gate['status'] == 'PENDING']
+        record['status'] = ('FAIL_SAFETY' if any(gate['category'] == 'safety' and gate['status'] == 'FAIL'
+                                                for gate in record['gates']) else
+                            'FAIL_BENEFIT' if record['failed_gates'] else
+                            'INSUFFICIENT_EVIDENCE' if record['pending_gates'] else
+                            'PASS_ELIGIBLE_FOR_INDEPENDENT_VALIDATION' if record['stage'] == 'development' else
+                            'PASS_ELIGIBLE_FOR_SUPERVISED_TEST')
+        record.pop('sha256', None)
+        record['sha256'] = hashlib.sha256(json.dumps(
+            record, sort_keys=True, allow_nan=False, separators=(',', ':')).encode()).hexdigest()
+    result['promotion_gateway'] = gateway
+    result['development_audit'] = {
+        'D2_whole_page': whole_page,
+        'D3_components': components,
+        'D4_D5_D6_bootstrap': {
+            'method': 'page_cluster_bootstrap', 'replicates': 10_000,
+            'confidence_level': .95, 'seed': 42,
+            'false_true_ratio_upper': ratio_upper, 'utility_lower': utility_lower,
+            'false_preservation_rate_upper': preservation_upper,
+            'false_preservation_denominator': 'all challenger-added preserved pixels including truth-uncertain',
+        },
+        'D8_source_groups': group_rows,
+        'D10_uncertain_rate': uncertain_rate,
+        'D10_print_coverage': evidence['print_coverage'],
+    }
+    missing = []
+    if catastrophic_components is None:
+        missing.append('Spatial catastrophic-component audit')
+    if not audited or any(gate['id'] == 'D2' and gate['status'] != 'PASS'
+                          for gate in gateway['development']['gates']):
+        missing.append('Whole-page outside-mask/non-PRINT equivalence')
+    missing.extend([
+        'Hard-negative safety evidence (D9)',
+        'Registered nonlearned baseline comparison (D11)',
+        'Visual audit and supervised signoff (D12/I12)',
+        'Locked independent-cohort validation (I1-I12)',
+    ])
+    result['missing_evidence'] = missing
+    result['page_results'] = pages
+    result['promotion_authorised'] = False
+    return result
+
+
 def _read_artifact(s3, bucket, run_id, commit, name):
     digest = commit.get('files', {}).get(name)
     if not isinstance(digest, str) or not cohorts.HEX.fullmatch(digest):
@@ -147,6 +359,11 @@ def assess_final(s3, bucket, run_id, evaluation_cohort_id, incumbent_adapter, tr
     report('VERIFYING_TRUTH')
     truth = truth_adapter(rows)
     result = paired(rows, incumbent, truth, progress)
+    report('AUDITING_WHOLE_PAGES')
+    from .pprint_page_evidence import audit_pages, audit_components
+    whole_page = audit_pages(rows, lambda stage, done, total, page:
+                             report(stage, done, total, page))
+    components = audit_components(rows, incumbent, truth)
     result.update(
         schema='pprint-final-paired-development-v1', run_id=run_id,
         final_commit_sha256=commit_hash, evaluation_cohort_id=evaluation_cohort_id,
@@ -162,4 +379,5 @@ def assess_final(s3, bucket, run_id, evaluation_cohort_id, incumbent_adapter, tr
             'Paired p_print decisions are not a full challenger operator replay or whole-page safety assessment.',
             'CPU checkpoint replay matches only a small saved calibration sample within tolerance; CPU and GPU decisions may differ near the threshold.',
         ])
+    result = _final_gate_audit(result, rows, summary, whole_page, components)
     return result

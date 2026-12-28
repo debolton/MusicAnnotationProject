@@ -41,6 +41,33 @@ test('final assessment lists final runs and submits the separate evaluation coho
     release2_diagnostics: {truth_counts: {'0': 182907, '1': 48226, '2': 149628}},
     challenger: {true_print: 1460, false_annotation: 61, truth_uncertain: 1216},
     incumbent: {true_print: 0, false_annotation: 0, truth_uncertain: 0},
+    promotion_gateway: {
+      specification: 'observed-print-v1.1', independent_evidence_status: 'NOT_TESTED',
+      promotion_authorised: false,
+      development: {
+        stage: 'development', status: 'FAIL_SAFETY',
+        failed_gates: ['D5'], pending_gates: ['D1', 'D9', 'D11', 'D12'],
+        metrics: {false_true_ratio: 61/1460, bootstrap_false_true_95_upper: .08,
+          false_preservation_rate: 61/2737, wilson_95_upper: .03,
+          utility: 1155, bootstrap_utility_95_lower: 900, true_print: 1460,
+          catastrophic_components: 0},
+        gates: Array.from({length: 12}, (_, index) => ({
+          id: `D${index+1}`, name: `Development gate ${index+1}`,
+          status: index === 4 ? 'FAIL' : ([0, 8, 10, 11].includes(index) ? 'PENDING' : 'PASS'),
+          failed_checks: index === 4 ? ['wilson_upper_le_0_01'] : [],
+          missing_checks: [0, 8, 10, 11].includes(index) ? ['evidence_not_supplied'] : [],
+          category: 'safety'
+        }))
+      },
+      independent: {
+        stage: 'independent', status: 'INSUFFICIENT_EVIDENCE',
+        pending_gates: Array.from({length: 12}, (_, index) => `I${index+1}`),
+        gates: Array.from({length: 12}, (_, index) => ({
+          id: `I${index+1}`, name: `Independent gate ${index+1}`, status: 'PENDING',
+          failed_checks: [], missing_checks: ['independent evidence not supplied'], category: 'safety'
+        }))
+      }
+    },
     page_results: [
       ...page('Final CNN - gold standard testing 3', 774, 10, 489, 4),
       ...page('Final CNN - gold standard testing 2', 540, 39, 594, 3),
@@ -81,5 +108,13 @@ test('final assessment lists final runs and submits the separate evaluation coho
   assert.match(contextual, /Confirm the evaluation cohort's role, provenance, and isolation/);
   assert.match(contextual, /uncertain ground-truth labels, not model UNCERTAIN decisions/i);
   assert.match(contextual, /61 annotation-labelled selections/);
+  assert.match(contextual, /Promotion-gate evidence/);
+  assert.match(contextual, /D-series gates assess development evidence/);
+  assert.match(contextual, /formal approval/i);
+  assert.match(contextual, /Development D-series: FAIL SAFETY · 1 failed · 4 pending · 7 passed/);
+  assert.match(contextual, /D5 · False-preservation rate/);
+  assert.match(contextual, /I-series gates require a separately locked independent cohort/);
+  assert.match(contextual, /Independent I-series: INSUFFICIENT EVIDENCE · 0 failed · 12 pending · 0 passed/);
+  assert.match(contextual, /I12 · Independent gate 12/);
   assert.equal(get('final-assess-download').disabled, false);
 });
