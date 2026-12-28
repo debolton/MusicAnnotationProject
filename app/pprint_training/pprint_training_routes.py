@@ -130,6 +130,13 @@ def final_run(run_id:str):
     check(run_id)
     return invoke(final.inspect_run,run_id)
 
+@router.get('/final-runs')
+def final_runs():
+    from . import pprint_final_training as final
+    s3,bucket=connection()
+    ids=_list_ids(s3,bucket,final.FINAL_RUNS,'/COMMIT.json')
+    return {'runs':[final.inspect_run(s3,bucket,rid) for rid in sorted(ids)]}
+
 @router.get('/jobs')
 def list_jobs():return {'jobs':invoke(jobs.list_jobs)}
 @router.get('/jobs/{job_id}')

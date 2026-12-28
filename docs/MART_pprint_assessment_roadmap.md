@@ -69,6 +69,31 @@ implemented. Whole-page overlay results are not a full challenger
 replacement-policy replay, and final-model independent assessment is not yet
 implemented.
 
+### Final-model development comparison
+
+Section 7 assesses OOF runs; section 8 assesses a committed final development
+run against the frozen V8.2f p_print provider on a separate development cohort.
+Create the evaluation cohort with the existing cohort builder, then select the
+final run and enter that cohort's ID. The comparison runs on CPU using committed
+dataset channel archives; the evaluation cohort does not need CPU preparation.
+It checks cohort, source-group, dataset-release and exact observed-page
+separation from both the training and auxiliary cohorts, validates committed
+artifacts and source identities, and checks a saved checkpoint replay sample
+within CPU numerical tolerance. Related or altered scans can still evade these
+checks; review their provenance separately.
+
+Only assess final runs from a trusted evidence bucket: the saved scikit-learn
+calibrator is a joblib artifact, and a matching S3 commit hash does not
+authenticate who wrote it. Restrict write access to the final-run prefix and
+access to this comparison to trusted operators.
+
+The report compares the fixed final policy and the incumbent's actual p_print
+decisions on the same eligible coordinates and includes per-page truth counts.
+It is a development diagnostic, not independent validation, a whole-page
+replacement-policy replay, or authorisation to promote. Saved comparison results
+can be downloaded as JSON; job status is process-local and does not survive a
+server restart.
+
 OOF training streams committed page archives from the S3 dataset prefix to
 run-local disk, verifies their hashes, and loads pages on demand. The resident
 page cache defaults to at most two pages and 1024 MiB
