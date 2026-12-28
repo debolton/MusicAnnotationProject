@@ -94,6 +94,21 @@ def specification():
                 "source stability",
                 "usable coverage",
             ],
+            "proposed_numeric_gates": {
+                "status": "PROPOSED_NOT_FROZEN",
+                "note": "Adapted from the p_print commissioning reference framework in the project_documents "
+                        "branch; the handover says these are not automatic REMOVE thresholds. The incumbent "
+                        "REMOVE numeric limits are not recorded in the repository. The operator will review "
+                        "other records before these are frozen.",
+                "pooled_false_remove_rate_max": 0.005,
+                "pooled_false_remove_rate_wilson95_upper_max": 0.01,
+                "false_to_true_ratio_pooled_max": 0.10,
+                "false_to_true_ratio_per_group_max": 0.25,
+                "per_group_min_eligible_pages": 3,
+                "catastrophic_regions": 0,
+                "sparse_hard_negative_false_rate_max": 0.0025,
+                "minimum_coverage": "to be set before definitive evaluation",
+            },
             "thresholds": "frozen before definitive evaluation; not set from OOF results",
         },
         "validation": {
