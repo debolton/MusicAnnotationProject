@@ -1,0 +1,105 @@
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  async function api(path, options = {}) {
+    const r = await fetch('/api/premove-training/' + path, { cache: 'no-store', ...options });
+    if (!r.ok) {
+      let d;
+      try { d = await r.json(); } catch { /* non-JSON error body */ }
+      throw Error(d?.detail || 'HTTP ' + r.status);
+    }
+    return r.json();
+  }
+
+  async function loadStages() {
+    const items = await api('stages');
+    $('stage-list').replaceChildren(...items.map(i => {
+      const li = document.createElement('li');
+      li.textContent = `${i.priority}: ${i.stage} — ${i.status}`;
+      return li;
+    }));
+  }
+
+  $('load-spec').addEventListener('click', async () => {
+    $('spec-status').textContent = 'Working...';
+    try {
+      const d = await api('specification');
+      $('lock-id').value = d.lock_id;
+      $('spec-report').textContent = JSON.stringify(d.specification, null, 2);
+      $('predictor-columns').value = d.specification.predictors.join('\n');
+      $('spec-status').textContent = 'Loaded. Development-only.';
+    } catch (e) {
+      $('spec-status').textContent = 'Blocked: ' + e.message;
+    }
+  });
+
+  $('check-predictors').addEventListener('click', async () => {
+    const columns = $('predictor-columns').value.split('\n').map(s => s.trim()).filter(Boolean);
+    try {
+      await api('validate-predictors', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ columns }),
+      });
+      $('predictor-status').textContent = 'Valid: every column is allowlisted.';
+    } catch (e) {
+      $('predictor-status').textContent = 'Blocked: ' + e.message;
+    }
+  });
+
+  let busy = false;
+  const chosen = () => [...document.querySelectorAll('#dataset-list input:checked')].map(x => x.value);
+  function update() {
+    const count = document.querySelectorAll('#dataset-list input[type=checkbox]').length;
+    $('select-all').disabled = busy || !count;
+    $('clear-selection').disabled = busy || !count;
+    $('inspect').disabled = busy || chosen().length !== 1;
+    $('create-cohort').disabled = busy || chosen().length < 2;
+  }
+  async function execute(status, report, fn) {
+    busy = true; update();
+    $(status).textContent = 'Working...';
+    if (report) $(report).textContent = '';
+    try {
+      const d = await fn();
+      $(status).textContent = 'Completed. Development-only.';
+      if (report) $(report).textContent = JSON.stringify(d, null, 2);
+      return d;
+    } catch (e) {
+      $(status).textContent = 'Blocked: ' + e.message;
+      return null;
+    } finally { busy = false; update(); }
+  }
+  async function refresh() {
+    await execute('dataset-status', null, async () => {
+      const d = await api('datasets');
+      const details = new Map((d.dataset_details || []).map(x => [x.dataset_id, x]));
+      $('dataset-list').replaceChildren();
+      for (const id of d.datasets) {
+        const detail = details.get(id) || {};
+        const pages = (detail.pages || []).slice(0, 3).join(', ') || 'Dataset ' + id.slice(0, 8);
+        const label = document.createElement('label');
+        const box = document.createElement('input');
+        box.type = 'checkbox'; box.value = id; box.addEventListener('change', update);
+        label.append(box, document.createTextNode(
+          (detail.batch_name ? detail.batch_name + ' · ' : '') + pages + ' · ' + id.slice(-8)));
+        $('dataset-list').append(label);
+      }
+      $('dataset-status').textContent = d.datasets.length + ' dataset(s) found; ' + (d.excluded || 0) + ' excluded.';
+      return d;
+    });
+  }
+  const post = body => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  $('refresh').addEventListener('click', refresh);
+  $('select-all').addEventListener('click', () => { document.querySelectorAll('#dataset-list input').forEach(x => { x.checked = true; }); update(); });
+  $('clear-selection').addEventListener('click', () => { document.querySelectorAll('#dataset-list input').forEach(x => { x.checked = false; }); update(); });
+  $('inspect').addEventListener('click', () => execute('dataset-status', 'dataset-report', () => api('inspect?dataset_id=' + encodeURIComponent(chosen()[0]))));
+  $('create-cohort').addEventListener('click', async () => {
+    const d = await execute('cohort-status', 'cohort-report', () => api('cohorts', post({ dataset_ids: chosen() })));
+    if (d?.cohort_id) $('cohort-id').value = d.cohort_id;
+  });
+  $('inspect-cohort').addEventListener('click', () => execute('cohort-status', 'cohort-report', () => api('cohorts/' + encodeURIComponent($('cohort-id').value.trim()))));
+  refresh();
+
+  loadStages().catch(e => { $('spec-status').textContent = 'Blocked: ' + e.message; });
+})();

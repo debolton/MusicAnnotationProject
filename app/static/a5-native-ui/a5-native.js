@@ -91,7 +91,7 @@
     let stageN87 = '';
     let stageN88 = '';
     let stagePages = [];
-    let queues = {n87:[],n88:[],pprint:[]};
+    let queues = {n87:[],n88:[],pprint:[],premove:[]};
     async function loadReleases() {
       message('release-status','Checking committed dataset stages...');
       try {
@@ -100,6 +100,7 @@
         const n87 = data.n87 || [];
         const n88 = data.n88 || [];
         const pprint = data.pprint || [];
+        const premove = data.premove || [];
         const n87Options = stageOptions(n87, 'lock_id', 'Release');
         const n88Options = stageOptions(n88, 'release_id', 'N87 release');
         const pprintOptions = stageOptions(
@@ -113,22 +114,24 @@
         populateSelect($('release'),n87,'Select a release for N87',r=>n87Options[n87.indexOf(r)]);
         populateSelect($('stage-n88'),n88,'Select an N87 release for N88',r=>n88Options[n88.indexOf(r)]);
         populateSelect($('stage-pprint'),pprint,'Select an N88 dataset for p_print',r=>pprintOptions[pprint.indexOf(r)]);
+        populateSelect($('stage-premove'),premove,'Select an N88 dataset for p_remove',r=>stageOptions(premove,'dataset_id','N88 dataset')[premove.indexOf(r)]);
         lock=''; stageN87='';stageN88='';stagePages=[];
         $('pages').replaceChildren();
-        message('release-status',`${data.n87.length} ready for N87; ${data.n88.length} ready for N88; ${data.pprint.length} awaiting p_print review. ${data.historical_unverified} historical p_print dataset(s) have unverified source identity.`);
+        message('release-status',`${data.n87.length} ready for N87; ${data.n88.length} ready for N88; ${data.pprint.length} awaiting p_print review; ${premove.length} ready for p_remove. ${data.historical_unverified} historical p_print dataset(s) have unverified source identity.`);
         enableButtons();
       } catch(error){message('release-status','Cannot load dataset stages: '+error.message);}
     }
     async function selectStage(which) {
       stage=which;
-      for(const [name,id] of [['n87','release'],['n88','stage-n88'],['pprint','stage-pprint']]) {
+      const ids={n87:'release',n88:'stage-n88',pprint:'stage-pprint',premove:'stage-premove'};
+      for(const [name,id] of Object.entries(ids)) {
         if(name!==which) $(id).value='';
       }
-      const value=$(which==='n87'?'release':which==='n88'?'stage-n88':'stage-pprint').value;
+      const value=$(ids[which]).value;
       const item=(queues[which]||[]).find(x=>(which==='n87'?x.lock_id:which==='n88'?x.release_id:x.dataset_id)===value);
       lock=item?.lock_id||'';
-      stageN87=which==='n88'?value:which==='pprint'?item?.n87_id||'':'';
-      stageN88=which==='pprint'?value:'';
+      stageN87=which==='n88'?value:(which==='pprint'||which==='premove')?item?.n87_id||'':'';
+      stageN88=(which==='pprint'||which==='premove')?value:'';
       stagePages=item?.pages||[];
       $('pages').replaceChildren();
       if(lock) {
@@ -219,6 +222,7 @@ async function inspectRelease(forcedLock = '') {
   $('release').addEventListener('change', () => selectStage('n87'));
   $('stage-n88').addEventListener('change', () => selectStage('n88'));
   $('stage-pprint').addEventListener('change', () => selectStage('pprint'));
+  $('stage-premove').addEventListener('change', () => selectStage('premove'));
 
   $('refresh').addEventListener(
     'click',
@@ -238,7 +242,7 @@ async function inspectRelease(forcedLock = '') {
           const r=await api('publish-n87',post({lock_id:sourceLock,pages}));n87=r.release_id;
           step('N87 evidence committed.');
         }
-        if(stage!=='pprint') {
+        if(stage==='n87'||stage==='n88') {
           if(!n87)throw Error('No verified N87 source');
           step('Creating N88 dataset...');
           await api('build-n88-from-s3',post({release_id:n87}));
@@ -254,6 +258,13 @@ async function inspectRelease(forcedLock = '') {
           step('Creating p_print from the original paired-scan pages...');
           await api('build-pprint-from-s3',post({lock_id:sourceLock,pages}));
           step('p_print dataset committed.');
+        }
+        if(plan.premove.status==='complete') {
+          step('Existing p_remove dataset verified; skipped.');
+        } else {
+          step('Creating p_remove from the original paired-scan pages...');
+          await api('build-premove-from-s3',post({lock_id:sourceLock,pages}));
+          step('p_remove dataset committed.');
         }
         await loadReleases();
       }catch(error){step('Build stopped: '+error.message+'; committed stages retained.');}

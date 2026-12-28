@@ -19,7 +19,7 @@ class Element {
 
 test('stage selectors show batch and page names but keep hash IDs as option values', async () => {
   const ids = [
-    'release', 'stage-n88', 'stage-pprint', 'pages', 'release-status',
+    'release', 'stage-n88', 'stage-pprint', 'stage-premove', 'pages', 'release-status',
     'build-all', 'refresh', 'build-all-status', 'build-all-progress'
   ];
   const elements = Object.fromEntries(ids.map(id => [id, new Element()]));
@@ -56,6 +56,7 @@ test('stage selectors show batch and page names but keep hash IDs as option valu
               ],
               n88: [{release_id: releaseId, lock_id: firstLock, batch_name: 'Winter scans', pages}],
               pprint: [{dataset_id: datasetId, lock_id: firstLock, pages, status: 'ready'}],
+              premove: [{dataset_id: releaseId, n87_id: releaseId, lock_id: firstLock, pages}],
               historical_unverified: 0
             };
           }
@@ -66,7 +67,7 @@ test('stage selectors show batch and page names but keep hash IDs as option valu
               registration_approval: 'Automatic alignment approved'}
           ]};
           if (url.endsWith('publish-n87')) return {release_id: releaseId};
-          if (url.includes('build-plan?')) return {pprint: {status: 'missing'}};
+          if (url.includes('build-plan?')) return {pprint: {status: 'missing'}, premove: {status: 'missing'}};
           return {releases: [], datasets: []};
         }
       }),
@@ -104,13 +105,15 @@ test('stage selectors show batch and page names but keep hash IDs as option valu
   assert.deepEqual(requests.filter(request => request.options?.method === 'POST').map(request => request.url), [
     '/api/a5-native/publish-n87',
     '/api/a5-native/build-n88-from-s3',
-    '/api/a5-native/build-pprint-from-s3'
+    '/api/a5-native/build-pprint-from-s3',
+    '/api/a5-native/build-premove-from-s3'
   ]);
-  assert.match(elements['build-all-status'].textContent, /p_print dataset committed/);
+  assert.match(elements['build-all-status'].textContent, /p_remove dataset committed/);
 
   for (const [select, value, expected] of [
-    ['stage-n88', releaseId, ['/api/a5-native/build-n88-from-s3', '/api/a5-native/build-pprint-from-s3']],
-    ['stage-pprint', datasetId, ['/api/a5-native/build-pprint-from-s3']]
+    ['stage-n88', releaseId, ['/api/a5-native/build-n88-from-s3', '/api/a5-native/build-pprint-from-s3', '/api/a5-native/build-premove-from-s3']],
+    ['stage-pprint', datasetId, ['/api/a5-native/build-pprint-from-s3', '/api/a5-native/build-premove-from-s3']],
+    ['stage-premove', releaseId, ['/api/a5-native/build-pprint-from-s3', '/api/a5-native/build-premove-from-s3']]
   ]) {
     requests.length = 0;
     elements[select].value = value;

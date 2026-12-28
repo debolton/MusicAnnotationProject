@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>p_remove Challenger Trainer</title>
+        <link href="/static/icons/favicon.ico" rel="icon" type="image/x-icon"/>
+        <link href="/static/style.css" rel="stylesheet"/>
+        <link href="/static/control-centre/suite-nav.css" rel="stylesheet"/>
+        <link href="/static/paired-scan-ingestion/paired-scan-ingestion.css" rel="stylesheet"/>
+        <link rel="stylesheet" href="/static/pprint-training/pprint_training.css">
+    </head>
+
+    <body>
+        {% include 'partials/header.html' %}
+
+        <main>
+            {% include 'partials/control_centre_nav.html' %}
+
+            <header>
+                <h1>V8.9 p_remove Challenger Trainer</h1>
+                <p>Existing Hugging Face Space and S3 bucket. Development only, no automatic promotion. This is a new V8.9-derived residual population, not the historical Notebook 45 M3 population.</p>
+            </header>
+
+            <section>
+                <h2>Workflow status</h2>
+                <p>Only the P1 specification is implemented. Later stages are listed so that nothing is mistaken for a working trainer.</p>
+                <ol id="stage-list"></ol>
+            </section>
+
+            <section>
+                <h2>1. Dataset releases</h2>
+                <button id="refresh" type="button">Refresh datasets</button>
+                <button id="select-all" type="button" disabled>Select all</button>
+                <button id="clear-selection" type="button" disabled>Clear selection</button>
+                <p>Select one dataset to inspect, or two or more to create a training cohort. Datasets are built on the A5 Native Dataset Centre page.</p>
+                <div id="dataset-list" role="group" aria-label="Available p_remove datasets"></div>
+                <p id="dataset-status" role="status"></p>
+                <button id="inspect" type="button" disabled>Inspect selected dataset</button>
+                <pre id="dataset-report"></pre>
+            </section>
+
+            <section>
+                <h2>2. Create a multi-release cohort</h2>
+                <p>Uses S3 references, without copying data. Requires at least three source groups, REMOVE plus at least one other label, a single frozen operator and bundle identity, and no duplicate observed pages. Ten source groups are needed for grouped OOF.</p>
+                <button id="create-cohort" type="button" disabled>Create cohort from selected releases</button>
+                <p id="cohort-status" role="status"></p>
+                <label for="cohort-id">Cohort ID</label>
+                <input id="cohort-id" type="text" spellcheck="false" placeholder="64-character cohort ID">
+                <button id="inspect-cohort" type="button">Inspect cohort</button>
+                <pre id="cohort-report"></pre>
+            </section>
+
+            <section>
+                <h2>3. Candidate-population specification (P1)</h2>
+                <p>The specification is content-hashed and must be locked before clean truth is read. Candidates are not restricted to incumbent p_remove positives.</p>
+                <button id="load-spec" type="button">Load specification</button>
+                <p id="spec-status" role="status"></p>
+                <label for="lock-id">Specification lock ID</label>
+                <input id="lock-id" type="text" readonly>
+                <pre id="spec-report"></pre>
+            </section>
+
+            <section>
+                <h2>4. Check a predictor list</h2>
+                <p>Predictors must come from the allowlist. Clean-truth, oracle, location and page-identity fields are rejected.</p>
+                <label for="predictor-columns">Predictor columns (one per line)</label>
+                <textarea id="predictor-columns" rows="6"></textarea>
+                <button id="check-predictors" type="button">Check predictors</button>
+                <p id="predictor-status" role="status"></p>
+            </section>
+        </main>
+
+        {% include 'partials/footer.html' %}
+
+        <script src="/static/premove-training/premove_training.js" defer></script>
+        <script src="/static/control-centre/suite-nav.js" defer></script>
+    </body>
+</html>
