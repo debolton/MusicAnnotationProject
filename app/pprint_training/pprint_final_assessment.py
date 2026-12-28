@@ -152,6 +152,7 @@ def assess_final(s3, bucket, run_id, evaluation_cohort_id, incumbent_adapter, tr
         final_commit_sha256=commit_hash, evaluation_cohort_id=evaluation_cohort_id,
         development_cohort_id=summary['development_cohort_id'],
         auxiliary_cohort_id=summary['auxiliary_cohort_id'], threshold=threshold,
+        threshold_selection_target_precision=policy.get('target_precision'),
         checkpoint_cpu_replay='MATCHED_WITH_TOLERANCE', replay_relative_tolerance=1e-5,
         replay_absolute_tolerance=1e-6,
         independent_validation='NOT_TESTED', promotion_authorised=False,

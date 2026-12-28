@@ -15,3 +15,19 @@
 .recovery-delete{background:#a33b36!important;margin-left:8px}.recovery-delete:disabled{opacity:.4}
 
 .recovery-warning{margin-top:10px;padding:12px;border:1px solid #bd756b;border-left:4px solid #a33b36;background:#fff1ee;color:#56211d;border-radius:6px}.recovery-warning p{margin:7px 0}.recovery-warning details{margin-top:8px}.recovery-warning pre{max-height:120px;font-size:12px}
+
+.final-assessment-context-panel{margin:14px 0;padding:16px;border:1px solid #c9d7e5;border-radius:9px;background:#f8fafc;color:#14243c}
+.final-assessment-banner{padding:12px 15px;border-left:4px solid #087443;border-radius:6px;background:#edf8f1}
+.final-assessment-banner.warning{border-left-color:#b42318;background:#fff5f3}
+.final-assessment-banner h3{margin:0 0 6px}
+.final-assessment-banner p,.final-assessment-warning,.final-assessment-evidence p{margin:6px 0;line-height:1.5}
+.final-assessment-warning{padding:10px 12px;border-left:4px solid #b42318;background:#fff5f3;color:#762b22}
+.final-assessment-metrics,.final-assessment-groups{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}
+.final-assessment-metrics th,.final-assessment-groups th{text-align:left}
+.final-assessment-metrics th,.final-assessment-metrics td,.final-assessment-groups th,.final-assessment-groups td{padding:8px;border-bottom:1px solid #dbe3ed;vertical-align:top}
+.final-assessment-metrics thead,.final-assessment-groups thead{background:#edf2f7}
+.final-assessment-evidence{margin-top:12px;padding:12px;border:1px solid #d3dce8;border-radius:7px;background:white}
+.final-assessment-evidence h4,.final-assessment-context-panel h4{margin:8px 0}
+.final-assessment-evidence ul{margin:6px 0;padding-left:22px}
+.final-assessment-takeaway{margin:12px 0 0;padding:10px 12px;border-radius:6px;background:#eef3f8;font-weight:600}
+@media(max-width:640px){.final-assessment-metrics,.final-assessment-groups{font-size:12px}.final-assessment-metrics th,.final-assessment-metrics td,.final-assessment-groups th,.final-assessment-groups td{padding:6px}}

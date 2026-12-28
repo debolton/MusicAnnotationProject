@@ -7,13 +7,17 @@ class Element {
   constructor() {
     this.handlers = {};
     this.options = [];
+    this.children = [];
     this.value = '';
-    this.textContent = '';
+    this._textContent = '';
     this.disabled = false;
   }
+  get textContent() { return this._textContent + this.children.map(child => child.textContent || '').join(''); }
+  set textContent(value) { this._textContent = String(value); this.children = []; }
   addEventListener(name, handler) { this.handlers[name] = handler; }
-  replaceChildren(...options) { this.options = options; }
+  replaceChildren(...children) { this.options = children; this.children = children; }
   add(option) { this.options.push(option); }
+  append(...children) { this.children.push(...children); }
 }
 
 test('final assessment lists final runs and submits the separate evaluation cohort', async () => {
@@ -24,13 +28,27 @@ test('final assessment lists final runs and submits the separate evaluation coho
   };
   const finalRun = 'a'.repeat(64), evaluation = 'b'.repeat(64), development = 'c'.repeat(64);
   const requests = [];
+  const page = (source_group, challenger_only_true, challenger_only_false, challenger_only_uncertain, pages=1) =>
+    Array.from({length: pages}, (_, index) => ({
+      source_group, page: `page-${index}`, challenger_only_true: challenger_only_true/pages,
+      challenger_only_false: challenger_only_false/pages, challenger_only_uncertain: challenger_only_uncertain/pages
+    }));
   const response = {
-    eligible_pixels: 4, run_id: finalRun,
-    challenger: {true_print: 2, false_annotation: 0, truth_uncertain: 0},
-    incumbent: {true_print: 1, false_annotation: 1, truth_uncertain: 0}
+    eligible_pixels: 380761, run_id: finalRun, challenger_print: 2737, challenger_only: 2737, incumbent_print: 0,
+    status: 'PAIRED_TRUTH_SCORED_COMPONENT_AUDIT_PENDING',
+    independent_validation: 'NOT_TESTED', threshold_selection_target_precision: .995,
+    promotion_authorised: false, missing_evidence: ['Spatial catastrophic-component audit', 'Independent validation'],
+    release2_diagnostics: {truth_counts: {'0': 182907, '1': 48226, '2': 149628}},
+    challenger: {true_print: 1460, false_annotation: 61, truth_uncertain: 1216},
+    incumbent: {true_print: 0, false_annotation: 0, truth_uncertain: 0},
+    page_results: [
+      ...page('Final CNN - gold standard testing 3', 774, 10, 489, 4),
+      ...page('Final CNN - gold standard testing 2', 540, 39, 594, 3),
+      ...page('Final CNN - gold standard testing 1', 146, 12, 133, 3)
+    ]
   };
   vm.runInNewContext(fs.readFileSync('app/static/pprint-training/pprint_final_assessment.js', 'utf8'), {
-    document: {getElementById: get},
+    document: {getElementById: get, createElement: () => new Element()},
     Option: class { constructor(text, value) { this.text = text; this.value = value; } },
     fetch: async (url, options) => {
       requests.push({url, options});
@@ -50,6 +68,18 @@ test('final assessment lists final runs and submits the separate evaluation coho
   await get('final-assess-start').handlers.click();
   const submitted = requests.find(request => request.url.endsWith('/final/jobs'));
   assert.deepEqual(JSON.parse(submitted.options.body), {final_run_id: finalRun, evaluation_cohort_id: evaluation});
-  assert.match(get('final-assess-summary').textContent, /Final CNN: 2 true print/);
+  assert.match(get('final-assess-summary').textContent, /380,761 eligible pixels/);
+  const contextual = get('final-assess-context').textContent;
+  assert.match(contextual, /Mixed signal: PRINT recovery found/);
+  assert.match(contextual, /1,460/);
+  assert.match(contextual, /61/);
+  assert.match(contextual, /1,216/);
+  assert.match(contextual, /96\.0% binary-label precision/);
+  assert.match(contextual, /3\.0%/);
+  assert.match(contextual, /3 source groups/);
+  assert.match(contextual, /Source-group names include “gold standard”/);
+  assert.match(contextual, /Confirm the evaluation cohort's role, provenance, and isolation/);
+  assert.match(contextual, /uncertain ground-truth labels, not model UNCERTAIN decisions/i);
+  assert.match(contextual, /61 annotation-labelled selections/);
   assert.equal(get('final-assess-download').disabled, false);
 });
