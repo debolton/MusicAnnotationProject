@@ -76,13 +76,19 @@ def new_model():
                                                         min_samples_leaf=20, random_state=42))
 
 
-def b1_fit_predict(frame):
+def b1_fit_predict(frame, models=None):
     x = frame[spec.PREDICTOR_ALLOWLIST].to_numpy(dtype=float)
     y = (frame.label.to_numpy() == 0).astype(int)
-    return lambda train, test: new_model().fit(x[train], y[train]).predict_proba(x[test])[:, 1]
+
+    def fit_predict(train, test):
+        model = new_model().fit(x[train], y[train])
+        if models is not None:
+            models.append(model)
+        return model.predict_proba(x[test])[:, 1]
+    return fit_predict
 
 
-def grouped_oof(frame, n_folds=None, fit_predict=None, cancelled=None, report=None):
+def grouped_oof(frame, n_folds=None, fit_predict=None, cancelled=None, report=None, calibrators=None):
     y = (frame.label.to_numpy() == 0).astype(int)
     folds = fold_assignment(frame.source_group, n_folds or min(MAX_FOLDS, frame.source_group.nunique()))
     k = int(folds.max()) + 1
@@ -104,6 +110,8 @@ def grouped_oof(frame, n_folds=None, fit_predict=None, cancelled=None, report=No
     for f in range(k):
         test = folds == f
         iso = IsotonicRegression(out_of_bounds='clip', y_min=0, y_max=1).fit(raw[~test], y[~test])
+        if calibrators is not None:
+            calibrators.append(iso)
         calibrated[test] = iso.predict(raw[test])
     return folds, raw, calibrated
 
@@ -324,7 +332,7 @@ def gather(frame, stacks, index):
     return out
 
 
-def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=None):
+def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=None, models=None):
     import torch
     from torch import nn
     train_cap = train_cap or T1_TRAIN_CAP
@@ -363,6 +371,8 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=No
             if report:
                 report(stage='epoch_complete', epoch=epoch + 1, latest_loss=total / len(order))
         net.eval()
+        if models is not None:
+            models.append({k: v.detach().cpu() for k, v in net.state_dict().items()})
         if report:
             report(stage='scoring_heldout')
         scores = []
@@ -390,18 +400,21 @@ def train_oof(s3, bucket, cohort_id, arm='b1', cancelled=None, report=None, trai
     if not cohort.get('enough_groups_for_grouped_oof'):
         raise ValueError(f"Grouped OOF needs at least {cohorts.OOF_GROUPS} source groups; cohort has "
                          f"{cohort['source_groups']}")
-    fit_predict = None
+    models, calibrators = [], []
+    fit_predict = b1_fit_predict(frame, models)
     lane = contextlib.nullcontext()
     if arm == 't1':
         report(stage='loading_pages', progress_percent=3)
         pages = load_pages(s3, bucket, cohort)
         report(stage='building_patches', progress_percent=5)
-        fit_predict = t1_fit_predict(frame, pages, epochs=epochs, train_cap=train_cap, report=report)
+        fit_predict = t1_fit_predict(frame, pages, epochs=epochs, train_cap=train_cap, report=report,
+                                     models=models)
         from app.pprint_training.pprint_gpu_lane import gpu_lane
         report(stage='waiting_for_gpu')
         lane = gpu_lane(cancelled)
     with lane:
-        folds, raw, calibrated = grouped_oof(frame, fit_predict=fit_predict, cancelled=cancelled, report=report)
+        folds, raw, calibrated = grouped_oof(frame, fit_predict=fit_predict, cancelled=cancelled, report=report,
+                                           calibrators=calibrators)
     report(stage='evaluating', progress_percent=95)
     evaluation = evaluate(frame, calibrated, arm)
     result = {'schema': 'premove-oof-run-v1', 'run_id': run_id(cohort_id, arm, train_cap, epochs), 'cohort_id': cohort_id,
@@ -412,10 +425,43 @@ def train_oof(s3, bucket, cohort_id, arm='b1', cancelled=None, report=None, trai
               'folds': int(folds.max()) + 1, 'candidates': len(frame),
               'target': 'REMOVE vs not REMOVE', 'decision_unit': 'page-global 8-connected run, minimum size 2',
               'evaluation': evaluation, 'gates': score_gates(evaluation), 'promotion': 'NOT_AUTHORISED'}
-    report(stage='publishing', progress_percent=99)
-    s3.put_object(Bucket=bucket, Key=RUNS + result['run_id'] + '/result.json',
-                  Body=json.dumps(result, sort_keys=True).encode())
+    report(stage='publishing', progress_percent=96)
+    publish(s3, bucket, result, frame, folds, raw, calibrated, models, calibrators, arm)
     return result
+
+
+def publish(s3, bucket, result, frame, folds, raw, calibrated, models, calibrators, arm):
+    """Store every run artefact under the run prefix; result.json is written last as the completion marker."""
+    import joblib
+    base = RUNS + result['run_id'] + '/'
+    removed, region = region_policy(frame, calibrated, INCUMBENT_THRESHOLD)
+    predictions = frame[['dataset_id', 'candidate_id', 'page', 'source_group', 'y', 'x', 'label', 'safe_remove']].assign(
+        fold=folds, raw_score=raw, calibrated_score=calibrated, headline_removed=removed, region_id=region)
+    files = {}
+
+    def dump(name, writer):
+        buffer = io.BytesIO()
+        writer(buffer)
+        data = buffer.getvalue()
+        files[name] = {'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}
+        s3.put_object(Bucket=bucket, Key=base + name, Body=data)
+
+    dump('oof_predictions.parquet', lambda b: predictions.to_parquet(b, index=False))
+    for k, iso in enumerate(calibrators):
+        dump(f'calibrators/fold_{k}.joblib', lambda b, m=iso: joblib.dump(m, b))
+    for k, model in enumerate(models):
+        if arm == 't1':
+            import torch
+            dump(f'models/fold_{k}.pt', lambda b, m=model: torch.save(m, b))
+        else:
+            dump(f'models/fold_{k}.joblib', lambda b, m=model: joblib.dump(m, b))
+    manifest = {'schema': 'premove-run-artifacts-v1', 'run_id': result['run_id'], 'cohort_id': result['cohort_id'],
+                'spec_lock_id': result['spec_lock_id'], 'arm': arm, 'model': result['model'],
+                'datasets': sorted(frame.dataset_id.unique().tolist()), 'role': 'DEVELOPMENT_ONLY',
+                'fold_models': 'trained on the other folds; fold k scores fold k only', 'files': files}
+    s3.put_object(Bucket=bucket, Key=base + 'run_manifest.json', Body=json.dumps(manifest, sort_keys=True).encode())
+    result['artifacts'] = sorted(files) + ['run_manifest.json', 'result.json']
+    s3.put_object(Bucket=bucket, Key=base + 'result.json', Body=json.dumps(result, sort_keys=True).encode())
 
 
 def saved(s3, bucket, rid):
