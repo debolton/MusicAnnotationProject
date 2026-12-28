@@ -317,7 +317,15 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None, report=None):
     return fit_predict
 
 
+def require_gpu():
+    import torch
+    if not torch.cuda.is_available():
+        raise RuntimeError('T1 training requires a CUDA GPU')
+
+
 def train_oof(s3, bucket, cohort_id, arm='b1', cancelled=None, report=None):
+    if arm == 't1':
+        require_gpu()
     report = report or (lambda **fields: None)
     report(stage='loading_cohort', arm=arm, progress_percent=1)
     cohort, frame = load_frame(s3, bucket, cohort_id)
@@ -332,13 +340,9 @@ def train_oof(s3, bucket, cohort_id, arm='b1', cancelled=None, report=None):
         pages = load_pages(s3, bucket, cohort)
         report(stage='building_patches', progress_percent=5)
         fit_predict = t1_fit_predict(frame, pages, report=report)
-        import torch
-        if torch.cuda.is_available():
-            from app.pprint_training.pprint_gpu_lane import gpu_lane
-            report(stage='waiting_for_gpu')
-            lane = gpu_lane(cancelled)
-        else:
-            report(warning='No GPU visible to this process; T1 is running on CPU and will be slow')
+        from app.pprint_training.pprint_gpu_lane import gpu_lane
+        report(stage='waiting_for_gpu')
+        lane = gpu_lane(cancelled)
     with lane:
         folds, raw, calibrated = grouped_oof(frame, fit_predict=fit_predict, cancelled=cancelled, report=report)
     report(stage='evaluating', progress_percent=95)
@@ -373,6 +377,8 @@ _stops = {}
 def start(s3, bucket, cohort_id, arm='b1'):
     if arm not in MODEL_IDS:
         raise ValueError('Unknown arm')
+    if arm == 't1':
+        require_gpu()
     rid = run_id(cohort_id, arm)
     with _lock:
         if any(j['state'] == 'running' for j in _jobs.values()):
