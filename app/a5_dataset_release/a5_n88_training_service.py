@@ -344,7 +344,7 @@ class _PageCache:
 def _train_model(frame, pages, train_idx, epochs, cancelled, report, tag):
     import torch
     from torch import nn
-    from .a5_n88_operator import Notebook88CNN
+    from ..a5_n88_operator import Notebook88CNN
 
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     if device.type != 'cuda':
