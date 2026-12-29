@@ -412,7 +412,8 @@ def _completed(s3, bucket, run_id):
     try:
         commit = json.loads(_get(s3, bucket, base + 'COMMIT.json'))
     except Exception as exc:
-        if getattr(exc, 'response', {}).get('Error', {}).get('Code') in ('NoSuchKey', '404', 'NotFound'):
+        cause = exc.__cause__ or exc
+        if getattr(cause, 'response', {}).get('Error', {}).get('Code') in ('NoSuchKey', '404', 'NotFound'):
             return None
         raise
     if commit.get('schema') != 'a5-n88-training-run-v1' or commit.get('run_id') != run_id:
