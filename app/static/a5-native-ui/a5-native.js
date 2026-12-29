@@ -59,8 +59,9 @@
   function populateSelect(select, items, placeholder, mapper) {
     select.replaceChildren(new Option(placeholder, ''));
 
-    for (const item of items) {
-      const [label, value] = mapper(item);
+    const options = items.map(mapper);
+    options.sort((a, b) => a[0].localeCompare(b[0], undefined, {sensitivity: 'base'}) || a[1].localeCompare(b[1]));
+    for (const [label, value] of options) {
       select.add(new Option(label, value));
     }
   }

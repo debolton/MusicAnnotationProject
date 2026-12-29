@@ -29,6 +29,56 @@
   let statusTimer;
   let statusController;
   const hardwareRunKey = 'mart-hardware-run-id';
+  const actionButtons = new WeakMap();
+
+  function clearActionButton(button) {
+    const state = actionButtons.get(button);
+    if (!state) return;
+    clearTimeout(state.timer);
+    button.classList.remove('processing');
+    actionButtons.delete(button);
+  }
+
+  function showActionButton(button) {
+    if (button.disabled) return;
+    clearActionButton(button);
+    const state = {timer: null, waitingForEnable: false};
+    actionButtons.set(button, state);
+    button.classList.add('processing');
+    state.timer = setTimeout(() => {
+      if (!button.disabled) clearActionButton(button);
+    }, 1200);
+  }
+
+  document.addEventListener('click', event => {
+    const actionButton = event.target.closest?.('button');
+    if (actionButton && !actionButton.disabled) showActionButton(actionButton);
+  }, true);
+
+  document.addEventListener('submit', event => {
+    const actionButton = event.submitter;
+    if (actionButton && !actionButton.disabled) showActionButton(actionButton);
+  }, true);
+
+  const actionButtonObserver = new MutationObserver(records => {
+    for (const record of records) {
+      const actionButton = record.target;
+      const state = actionButtons.get(actionButton);
+      if (!state) continue;
+      if (actionButton.disabled) {
+        state.waitingForEnable = true;
+        clearTimeout(state.timer);
+        state.timer = setTimeout(() => clearActionButton(actionButton), 30000);
+      } else if (state.waitingForEnable) {
+        clearActionButton(actionButton);
+      }
+    }
+  });
+  actionButtonObserver.observe(document, {
+    attributes: true,
+    attributeFilter: ['disabled'],
+    subtree: true
+  });
 
   async function refreshHardwareRun(signal) {
     const runId = sessionStorage.getItem(hardwareRunKey);

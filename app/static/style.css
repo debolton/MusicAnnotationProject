@@ -760,15 +760,19 @@ button:disabled:hover,
 
 /* Busy state is separate from ordinary disabled state. */
 
+button.processing,
+.button.processing {
+    cursor: wait;
+}
+
 .button.processing {
     border-color: var(--amber);
 
     background: var(--amber);
     color: var(--white);
-
-    cursor: wait;
 }
 
+button.processing::before,
 .button.processing::before {
     display: inline-block;
 
@@ -2411,6 +2415,7 @@ textarea:focus {
 
     .loader,
     .waiting-popover__spinner,
+    button.processing::before,
     .button.processing::before {
         animation-duration: 1.5s;
     }

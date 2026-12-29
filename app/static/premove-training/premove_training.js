@@ -75,14 +75,17 @@
       const d = await api('datasets');
       const details = new Map((d.dataset_details || []).map(x => [x.dataset_id, x]));
       $('dataset-list').replaceChildren();
-      for (const id of d.datasets) {
+      const labels = d.datasets.map(id => {
         const detail = details.get(id) || {};
         const pages = (detail.pages || []).slice(0, 3).join(', ') || 'Dataset ' + id.slice(0, 8);
+        return [id, (detail.batch_name ? detail.batch_name + ' · ' : '') + pages + ' · ' + id.slice(-8)];
+      });
+      labels.sort((a, b) => a[1].localeCompare(b[1], undefined, {sensitivity: 'base'}) || a[0].localeCompare(b[0]));
+      for (const [id, name] of labels) {
         const label = document.createElement('label');
         const box = document.createElement('input');
         box.type = 'checkbox'; box.value = id; box.addEventListener('change', update);
-        label.append(box, document.createTextNode(
-          (detail.batch_name ? detail.batch_name + ' · ' : '') + pages + ' · ' + id.slice(-8)));
+        label.append(box, document.createTextNode(name));
         $('dataset-list').append(label);
       }
       $('dataset-status').textContent = d.datasets.length + ' dataset(s) found; ' + (d.excluded || 0) + ' excluded.';
