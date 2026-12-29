@@ -46,8 +46,11 @@
       $('source-status').textContent = `${response.sources.length} committed N87 release(s).`;
     } catch (error) {
       $('source-status').textContent = 'Could not load N87 releases: ' + error.message;
+      updateButtons();
+      return false;
     }
     updateButtons();
+    return true;
   }
 
   async function refresh() {
@@ -89,9 +92,13 @@
     try {
       const result = await api('label-releases', post({ release_id: $('n87-source').value }));
       $('label-report').textContent = JSON.stringify(result, null, 2);
-      $('source-status').textContent = 'Provisional labels committed. This does not authorize training or promotion.';
+      const skipped = (result.skipped_pages || []).length;
+      const status = result.status === 'NO_SUPERVISED_PAGES'
+        ? `No labelled release created: all ${skipped} page(s) had no supervised candidates.`
+        : `Provisional labels committed; ${skipped} page(s) skipped. This does not authorize training or promotion.`;
       await refresh();
-      await refreshSources();
+      const sourcesRefreshed = await refreshSources();
+      $('source-status').textContent = sourcesRefreshed ? status : status + ' ' + $('source-status').textContent;
     } catch (error) {
       $('source-status').textContent = 'Label build blocked: ' + error.message;
     } finally {

@@ -144,6 +144,92 @@ def test_post_lock_labels_are_published_as_provisional(monkeypatch):
     assert base + 'COMMIT.json' in s3.objects
 
 
+def test_unlabelled_pages_are_skipped_while_other_pages_are_published(monkeypatch):
+    s3, n87_id, lock, page = make_source(with_registration_review=True)
+    base = routes.N87 + n87_id + '/'
+    commit = json.loads(s3.objects[base + 'COMMIT.json'])
+    identity = json.loads(s3.objects[base + 'source_identity.json'])
+    manifest = json.loads(s3.objects[base + 'manifest.json'])
+    second = 'page2'
+    identity['selected_pages'].append(second)
+    record = dict(manifest['pages'][0], page=second)
+    record['outputs'] = dict(record['outputs'])
+    for name in ('observed.png', 'reviewed_seed.png', 'A1_BASELINE.png'):
+        s3.objects[base + second + '/' + name] = s3.objects[base + page + '/' + name]
+    with np.load(io.BytesIO(s3.objects[base + page + '/arrays.npz']), allow_pickle=False) as data:
+        arrays = {name: data[name] for name in data.files}
+    arrays['ambiguous'] = np.zeros_like(arrays['ambiguous'])
+    buffer = io.BytesIO()
+    np.savez_compressed(buffer, **arrays)
+    s3.objects[base + second + '/arrays.npz'] = buffer.getvalue()
+    record['outputs']['arrays.npz'] = routes.sha(buffer.getvalue())
+    manifest['pages'].append(record)
+    for name, value in [('source_identity.json', identity), ('manifest.json', manifest)]:
+        s3.objects[base + name] = json.dumps(value).encode()
+    for name in ('source_identity.json', 'manifest.json', second + '/observed.png',
+                 second + '/reviewed_seed.png', second + '/A1_BASELINE.png', second + '/arrays.npz'):
+        commit['files'][name] = routes.sha(s3.objects[base + name])
+    s3.objects[base + 'COMMIT.json'] = json.dumps(commit).encode()
+    pair_base = native.release_prefix(lock)
+    for name in ('metadata.json', *native.REQUIRED, 'clean_original.bin', 'returned_original.bin'):
+        value = s3.objects[pair_base + 'pages/' + page + '/' + name]
+        if name == 'metadata.json':
+            value = json.dumps({**json.loads(value), 'page': second}).encode()
+        s3.objects[pair_base + 'pages/' + second + '/' + name] = value
+    original_lock = routes.paired_source_lock(s3, 'bucket', lock)
+    entry = dict(original_lock['pages'][0], page=second)
+    monkeypatch.setattr(routes, 'paired_source_lock', lambda *_: {
+        **original_lock, 'pages': original_lock['pages'] + [entry]})
+    monkeypatch.setattr(native, 'connection', lambda: (s3, 'bucket'))
+
+    result = routes.build_n88_provisional_labels(routes.Release(release_id=n87_id))
+    assert [row['page'] for row in result['pages']] == [page]
+    assert result['skipped_pages'] == [{'page': second, 'source_group': 'group1',
+                                       'reason': 'NO_AMBIGUOUS_CANDIDATES',
+                                       'candidate_pixels': 0, 'uncertain_pixels': 0}]
+    label_base = routes.N88_LABELS + result['release_id'] + '/'
+    assert not any(key.startswith(label_base + second + '/') for key in s3.objects)
+    assert not any(key.startswith(label_base + 'observable_channel_cache/' + second + '/') for key in s3.objects)
+    from app.a5_dataset_release import a5_n88_training_service as training
+    release = training._label_release(s3, 'bucket', result['release_id'])
+    assert set(release['rows'].page) == {page}
+
+
+@pytest.mark.parametrize(('uncertain', 'reason'), [
+    (False, 'NO_AMBIGUOUS_CANDIDATES'),
+    (True, 'NO_SUPERVISED_LABELS'),
+])
+def test_all_unlabelled_pages_return_skip_result_without_publishing(monkeypatch, uncertain, reason):
+    s3, n87_id, _, page = make_source()
+    base = routes.N87 + n87_id + '/'
+    key = page + '/arrays.npz'
+    with np.load(io.BytesIO(s3.objects[base + key]), allow_pickle=False) as data:
+        arrays = {name: data[name] for name in data.files}
+    arrays['ambiguous'] = np.zeros_like(arrays['ambiguous'])
+    if uncertain:
+        arrays['ambiguous'][1, 1] = 1
+    buffer = io.BytesIO()
+    np.savez_compressed(buffer, **arrays)
+    s3.objects[base + key] = buffer.getvalue()
+    manifest = json.loads(s3.objects[base + 'manifest.json'])
+    manifest['pages'][0]['outputs']['arrays.npz'] = routes.sha(buffer.getvalue())
+    s3.objects[base + 'manifest.json'] = json.dumps(manifest).encode()
+    commit = json.loads(s3.objects[base + 'COMMIT.json'])
+    for name in (key, 'manifest.json'):
+        commit['files'][name] = routes.sha(s3.objects[base + name])
+    s3.objects[base + 'COMMIT.json'] = json.dumps(commit).encode()
+    monkeypatch.setattr(native, 'connection', lambda: (s3, 'bucket'))
+    result = routes.build_n88_provisional_labels(routes.Release(release_id=n87_id))
+    assert result['status'] == 'NO_SUPERVISED_PAGES'
+    assert result['pages'] == []
+    assert result['skipped_pages'] == [{
+        'page': page, 'source_group': 'group1', 'reason': reason,
+        'candidate_pixels': int(uncertain), 'uncertain_pixels': int(uncertain),
+    }]
+    assert 'release_id' not in result
+    assert not any(key.startswith(routes.N88_LABELS) for key in s3.objects)
+
+
 def test_legacy_n87_roster_is_derived_from_verified_manifest(monkeypatch):
     s3, n87_id, _, page = make_source()
     base = routes.N87 + n87_id + '/'
