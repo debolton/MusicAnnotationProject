@@ -42,7 +42,8 @@ def png(array):
     return data.tobytes()
 
 
-def make_source(with_registration_review=False, page='page1', source_group='group1'):
+def make_source(with_registration_review=False, page='page1', source_group='group1',
+                affine_rescue=False):
     s3 = MemoryS3()
     n87_id = routes.sha((page + source_group).encode())
     batch_id = routes.sha((page + source_group + 'batch').encode())[:32]
@@ -51,6 +52,12 @@ def make_source(with_registration_review=False, page='page1', source_group='grou
     observed = clean.copy()
     observed[10, 10] = 0
     observed[12, 12] = 80 + (sum(source_group.encode()) % 100)
+    original = observed.copy()
+    matrix = np.eye(3)
+    if affine_rescue:
+        matrix = np.array([[.9, -.03, 2.4], [.04, .95, 1.7], [0., 0., 1.]])
+        observed = cv2.warpAffine(original, matrix[:2], (60, 60),
+                                  flags=cv2.INTER_LINEAR, borderValue=255)
     mask = np.zeros_like(clean)
     mask[10, 10] = mask[30, 30] = 255
     ambiguous = (mask > 0).astype(np.uint8)
@@ -60,8 +67,8 @@ def make_source(with_registration_review=False, page='page1', source_group='grou
                          p_print=np.full_like(clean, np.nan, dtype=np.float32))
     inputs = {
         'clean.png': png(clean), 'returned_aligned.png': png(observed),
-        'clean_original.bin': png(clean), 'returned_original.bin': png(observed),
-        'authoritative_mask.png': png(mask), 'homography.json': json.dumps(np.eye(3).tolist()).encode(),
+        'clean_original.bin': png(clean), 'returned_original.bin': png(original),
+        'authoritative_mask.png': png(mask), 'homography.json': json.dumps(matrix.tolist()).encode(),
     }
     files = {name: routes.sha(data) for name, data in inputs.items()}
     meta = {
@@ -69,6 +76,8 @@ def make_source(with_registration_review=False, page='page1', source_group='grou
         'review': {'approved': True, 'mask_sha256': files['authoritative_mask.png']},
     }
     entry = {'page': page, 'files': files, 'review': meta['review']}
+    if affine_rescue:
+        meta['registration'] = entry['registration'] = {'rescue_method': 'affine'}
     if with_registration_review:
         entry['registration_review'] = {
             'accepted': True, 'aligned_sha256': files['returned_aligned.png'],
@@ -133,6 +142,60 @@ def test_post_lock_labels_are_published_as_provisional(monkeypatch):
         assert data['labels'][30, 30] == 0
         assert data['labels'][10, 10] == 1
     assert base + 'COMMIT.json' in s3.objects
+
+
+def test_legacy_n87_roster_is_derived_from_verified_manifest(monkeypatch):
+    s3, n87_id, _, page = make_source()
+    base = routes.N87 + n87_id + '/'
+    identity = json.loads(s3.objects[base + 'source_identity.json'])
+    del identity['selected_pages']
+    raw = json.dumps(identity).encode()
+    s3.objects[base + 'source_identity.json'] = raw
+    commit = json.loads(s3.objects[base + 'COMMIT.json'])
+    commit['files']['source_identity.json'] = routes.sha(raw)
+    s3.objects[base + 'COMMIT.json'] = json.dumps(commit).encode()
+    monkeypatch.setattr(native, 'connection', lambda: (s3, 'bucket'))
+    result = routes.build_n88_provisional_labels(routes.Release(release_id=n87_id))
+    assert [record['page'] for record in result['pages']] == [page]
+
+
+def test_legacy_n87_roster_must_match_paired_source_lock(monkeypatch):
+    s3, n87_id, _, _ = make_source()
+    base = routes.N87 + n87_id + '/'
+    identity = json.loads(s3.objects[base + 'source_identity.json'])
+    del identity['selected_pages']
+    identity_raw = json.dumps(identity).encode()
+    manifest = json.loads(s3.objects[base + 'manifest.json'])
+    manifest['pages'][0]['page'] = 'another_page'
+    manifest_raw = json.dumps(manifest).encode()
+    commit = json.loads(s3.objects[base + 'COMMIT.json'])
+    for name, raw in [('source_identity.json', identity_raw), ('manifest.json', manifest_raw)]:
+        s3.objects[base + name] = raw
+        commit['files'][name] = routes.sha(raw)
+    s3.objects[base + 'COMMIT.json'] = json.dumps(commit).encode()
+    monkeypatch.setattr(native, 'connection', lambda: (s3, 'bucket'))
+    with pytest.raises(HTTPException, match='source lock page roster mismatch'):
+        routes.build_n88_provisional_labels(routes.Release(release_id=n87_id))
+    assert not any(key.startswith(routes.N88_LABELS) for key in s3.objects)
+
+
+def test_affine_rescue_is_replayed_from_locked_registration(monkeypatch):
+    s3, n87_id, _, _ = make_source(affine_rescue=True)
+    monkeypatch.setattr(native, 'connection', lambda: (s3, 'bucket'))
+    result = routes.build_n88_provisional_labels(routes.Release(release_id=n87_id))
+    assert result['pages'][0]['registration_replay'] == 'affine-linear'
+
+
+def test_changed_registration_method_is_rejected(monkeypatch):
+    s3, n87_id, lock, page = make_source(affine_rescue=True)
+    key = native.release_prefix(lock) + 'pages/' + page + '/metadata.json'
+    metadata = json.loads(s3.objects[key])
+    metadata['registration']['rescue_method'] = 'tiled'
+    s3.objects[key] = json.dumps(metadata).encode()
+    monkeypatch.setattr(native, 'connection', lambda: (s3, 'bucket'))
+    with pytest.raises(HTTPException, match='source lock'):
+        routes.build_n88_provisional_labels(routes.Release(release_id=n87_id))
+    assert not any(key.startswith(routes.N88_LABELS) for key in s3.objects)
 
 
 def test_n87_generation_does_not_read_clean_page(monkeypatch, tmp_path):
