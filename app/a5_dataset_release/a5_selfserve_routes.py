@@ -341,6 +341,7 @@ def build_n88_provisional_labels(req: Release):
             raise HTTPException(409, 'Paired release page roster mismatch')
         out.mkdir()
         audit = []
+        skipped_pages = []
         training_rows = []
         cache_root = out / 'observable_channel_cache'
         cache_root.mkdir()
@@ -400,6 +401,18 @@ def build_n88_provisional_labels(req: Release):
                 )
             except (ValueError, TypeError, cv2.error) as exc:
                 raise HTTPException(409, f'{page}: invalid registration or candidates: {exc}') from exc
+            candidate_rows = np.argwhere((labels == builder.LABELS['PRINT'])
+                                         | (labels == builder.LABELS['ANNOTATION']))
+            if not len(candidate_rows):
+                candidates = int(np.count_nonzero(ambiguous))
+                skipped_pages.append({
+                    'page': page,
+                    'source_group': m['source_group'],
+                    'reason': 'NO_AMBIGUOUS_CANDIDATES' if not candidates else 'NO_SUPERVISED_LABELS',
+                    'candidate_pixels': candidates,
+                    'uncertain_pixels': int((labels == builder.LABELS['UNCERTAIN']).sum()),
+                })
+                continue
             dest = out / page
             dest.mkdir()
             np.savez_compressed(dest / 'labels.npz', labels=labels, observed_valid=valid)
@@ -420,8 +433,6 @@ def build_n88_provisional_labels(req: Release):
             np.savez_compressed(dest / 'arrays.npz', **values)
             channels = builder.build_channels(dest, truth)
             builder.save_channel_cache(cache_root / page, channels)
-            candidate_rows = np.argwhere((labels == builder.LABELS['PRINT'])
-                                         | (labels == builder.LABELS['ANNOTATION']))
             sampled_counts = {}
             for label in (builder.LABELS['PRINT'], builder.LABELS['ANNOTATION']):
                 selected = candidate_rows[labels[tuple(candidate_rows.T)] == label]
@@ -452,7 +463,8 @@ def build_n88_provisional_labels(req: Release):
                 'supervised_annotation_sampled': sampled_counts[builder.LABELS['ANNOTATION']],
             })
         if not training_rows:
-            raise HTTPException(422, 'No supervised candidate pixels')
+            return {'status': 'NO_SUPERVISED_PAGES', 'source_n87_release': req.release_id,
+                    'pages': [], 'skipped_pages': skipped_pages, 'training_ready': False}
         pd.DataFrame(training_rows).to_parquet(out / 'training_rows.parquet', index=False)
         (out / 'channel_schema.json').write_text(json.dumps({
             'channels': list(builder.CHANNELS), 'patch': 33,
@@ -475,6 +487,7 @@ def build_n88_provisional_labels(req: Release):
             'blockers': ['Truth labels are heuristic and remain provisional',
                          'Source-group eligibility is checked when a training cohort is created'],
             'pages': audit,
+            'skipped_pages': skipped_pages,
         }
         (out / 'manifest.json').write_text(json.dumps(result, indent=2))
         release_id = sha((req.release_id + sha((out / 'manifest.json').read_bytes())).encode())
