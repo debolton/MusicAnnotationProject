@@ -110,7 +110,19 @@ test('action buttons show the waiting spinner until their disabled action comple
   ui.handlers['document-click']({target});
   ui.button.disabled = true;
   ui.mutate();
+  ui.fireTimer(1200);
   ui.fireTimer(30000);
+  assert.equal(ui.classes.has('processing'), true);
+  ui.button.disabled = false;
+  ui.mutate();
+  assert.equal(ui.classes.has('processing'), false);
+});
+
+test('action buttons that stay enabled clear the waiting spinner after the short delay', () => {
+  const ui = setup(async () => ({ok: true, json: async () => ({})}));
+  ui.handlers['document-submit']({submitter: ui.button});
+  assert.equal(ui.classes.has('processing'), true);
+  ui.fireTimer(1200);
   assert.equal(ui.classes.has('processing'), false);
 });
 

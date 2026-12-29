@@ -68,7 +68,6 @@
       if (actionButton.disabled) {
         state.waitingForEnable = true;
         clearTimeout(state.timer);
-        state.timer = setTimeout(() => clearActionButton(actionButton), 30000);
       } else if (state.waitingForEnable) {
         clearActionButton(actionButton);
       }
