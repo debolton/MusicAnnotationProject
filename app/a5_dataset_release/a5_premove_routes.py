@@ -44,6 +44,10 @@ def build_premove_from_s3(req: Pages):
         pages_dir.mkdir()
         base_pages = pages_dir.resolve()
         for page in sorted(req.pages):
+            page_path = Path(page)
+            if (not page or page_path.is_absolute() or len(page_path.parts) != 1
+                    or page in ('.', '..')):
+                raise HTTPException(422, f'{page}: invalid page path')
             m = native.metadata(s3, bucket, req.lock_id, page)
             native.approved(m, page)
             role = str(m.get('role') or m.get('data_role') or '').lower()
