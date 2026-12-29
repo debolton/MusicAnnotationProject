@@ -4,9 +4,14 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
+import shutil
+import tempfile
 import threading
 import time
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -25,6 +30,9 @@ MODEL_ID = 'a5-n88-context-cnn33-development-v1'
 EPOCHS = 12
 BATCH_SIZE = 512
 LIVE_INTERVAL = 2.0
+MEMMAPPED_PAGES = 8
+PAGE_CACHE_DIR = Path(os.environ.get('N88_PAGE_CACHE_DIR')
+                      or Path(tempfile.gettempdir()) / 'n88_page_cache')
 LOG_LINES = 80
 _guard = threading.Lock()
 _jobs: dict[str, dict] = {}
@@ -310,20 +318,51 @@ class _PageCache:
         self.fetches = 0
         self.fetch_seconds = 0.0
 
+    def _materialise(self, ref):
+        """Download and decompress a page once, then serve it from uncompressed local files."""
+        digest = ref.get('archive_hash') or sha((ref['base'] + ref['archive']).encode())
+        folder = PAGE_CACHE_DIR / digest
+        if not (folder / '.complete').exists():
+            started = time.perf_counter()
+            archive = _get(self.s3, self.bucket, ref['base'] + ref['archive'], ref['archive_hash'])
+            PAGE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            staging = Path(tempfile.mkdtemp(dir=PAGE_CACHE_DIR))
+            with np.load(io.BytesIO(archive), allow_pickle=False) as saved:
+                for name in builder.CHANNELS:
+                    np.save(staging / f'{name}.npy', saved[name])
+            (staging / '.complete').touch()
+            try:
+                os.replace(staging, folder)
+            except OSError:
+                shutil.rmtree(staging, ignore_errors=True)
+            self.fetches += 1
+            self.fetch_seconds += time.perf_counter() - started
+        return folder
+
+    def prepare(self, report=None, cancelled=lambda: False):
+        started = time.perf_counter()
+        for number, key in enumerate(self.refs, 1):
+            if cancelled():
+                raise RuntimeError('Cancelled')
+            page_started = time.perf_counter()
+            self._materialise(self.refs[key])
+            if report:
+                report(stage='caching_pages', pages_cached=number, pages_total=len(self.refs),
+                       event=f'Cached page {number}/{len(self.refs)} ({key[1]}) in '
+                             f'{time.perf_counter() - page_started:.1f}s')
+        if report:
+            report(event=f'All {len(self.refs)} pages cached locally in '
+                         f'{time.perf_counter() - started:.1f}s')
+
     def get(self, dataset_id, page):
         key = (dataset_id, page)
         if key in self.data:
             self.data.move_to_end(key)
         else:
-            ref = self.refs[key]
-            started = time.perf_counter()
-            archive = _get(self.s3, self.bucket, ref['base'] + ref['archive'], ref['archive_hash'])
-            with np.load(io.BytesIO(archive), allow_pickle=False) as saved:
-                arrays = {name: saved[name] for name in builder.CHANNELS}
-            self.fetches += 1
-            self.fetch_seconds += time.perf_counter() - started
-            self.data[key] = arrays
-            if len(self.data) > 2:
+            folder = self._materialise(self.refs[key])
+            self.data[key] = {name: np.load(folder / f'{name}.npy', mmap_mode='r')
+                              for name in builder.CHANNELS}
+            if len(self.data) > MEMMAPPED_PAGES:
                 self.data.popitem(last=False)
         return self.data[key]
 
@@ -346,6 +385,22 @@ class _PageCache:
         if not np.isfinite(out).all():
             raise ValueError('Non-finite N88 patch tensor')
         return out
+
+
+def _prefetched(pages, frame, order):
+    """Yield (start, patches) while the next batch is built on a worker thread."""
+    starts = list(range(0, len(order), BATCH_SIZE))
+
+    def build(index):
+        return pages.patches(frame.iloc[order[starts[index]:starts[index] + BATCH_SIZE]])
+
+    with ThreadPoolExecutor(max_workers=1) as loader:
+        pending = loader.submit(build, 0)
+        for index, start in enumerate(starts):
+            patches = pending.result()
+            if index + 1 < len(starts):
+                pending = loader.submit(build, index + 1)
+            yield start, patches
 
 
 def _train_model(frame, pages, train_idx, epochs, cancelled, report, tag):
@@ -376,12 +431,13 @@ def _train_model(frame, pages, train_idx, epochs, cancelled, report, tag):
         weighted_loss = 0.0
         epoch_started = time.perf_counter()
         data_seconds = gpu_seconds = 0.0
-        for number, start in enumerate(range(0, len(order), BATCH_SIZE), 1):
+        finished = epoch_started
+        for number, (start, patches) in enumerate(_prefetched(pages, frame, order), 1):
             if cancelled():
                 raise RuntimeError('Cancelled')
             batch = order[start:start + BATCH_SIZE]
             loaded = time.perf_counter()
-            inputs = torch.from_numpy(pages.patches(frame.iloc[batch])).to(device)
+            inputs = torch.from_numpy(patches).to(device)
             labels = torch.from_numpy(y[batch]).to(device)
             computing = time.perf_counter()
             optimizer.zero_grad(set_to_none=True)
@@ -390,7 +446,8 @@ def _train_model(frame, pages, train_idx, epochs, cancelled, report, tag):
             optimizer.step()
             weighted_loss += float(loss.detach()) * len(batch)
             done = time.perf_counter()
-            data_seconds += computing - loaded
+            data_seconds += loaded - finished + computing - loaded
+            finished = done
             gpu_seconds += done - computing
             if done - last_report >= LIVE_INTERVAL and number < batches:
                 last_report = done
@@ -410,7 +467,7 @@ def _train_model(frame, pages, train_idx, epochs, cancelled, report, tag):
                page_fetches=pages.fetches, page_fetch_seconds=round(pages.fetch_seconds, 1),
                event=(f'{tag} epoch {epoch + 1}/{epochs} finished in '
                       f'{time.perf_counter() - epoch_started:.1f}s · loss {mean_loss:.4f} · '
-                      f'data loading {data_seconds:.1f}s · GPU {gpu_seconds:.1f}s'))
+                      f'waiting for data {data_seconds:.1f}s · GPU {gpu_seconds:.1f}s'))
     return model
 
 
@@ -530,6 +587,9 @@ def train(s3, bucket, cohort_id, run_id, cancelled, report):
     loading = time.perf_counter()
     cohort, frame, refs = load_cohort(s3, bucket, cohort_id)
     pages = _PageCache(s3, bucket, refs)
+    report(stage='caching_pages', pages_total=len(refs), pages_cached=0, progress=1,
+           event=f'Downloading and decompressing {len(refs)} page archives once into the local cache')
+    pages.prepare(report, cancelled)
     y = frame.label.to_numpy(np.int64)
     folds = _fold_indices(frame)
     raw_oof = np.full(len(frame), np.nan, dtype=np.float64)

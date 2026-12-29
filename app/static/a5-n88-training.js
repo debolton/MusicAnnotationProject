@@ -168,7 +168,7 @@
   });
 
   const STAGES = {
-    loading_cohort: 'Loading cohort', training: 'Training', scoring: 'Scoring held-out folds',
+    loading_cohort: 'Loading cohort', caching_pages: 'Caching pages', training: 'Training', scoring: 'Scoring held-out folds',
     saving_fold: 'Saving fold models', fold_complete: 'Saving fold models',
     calibrating: 'Calibrating', saving_results: 'Saving results', completed: 'Completed',
   };
@@ -192,6 +192,7 @@
         (run.elapsed !== undefined ? ` · elapsed ${duration(run.elapsed)}` : '')
       : `Run ${state}${run.error ? ': ' + run.error : ''}`;
     const detail = [];
+    if (run.stage === 'caching_pages') detail.push(`page ${run.pages_cached || 0}/${run.pages_total || '—'}`);
     if (run.epoch) detail.push(`epoch ${run.epoch}/${run.epochs || '—'}`);
     if (run.batches) detail.push(`batch ${run.batch || 0}/${run.batches}`);
     if (run.samples_per_second) detail.push(`${Number(run.samples_per_second).toLocaleString()} samples/s`);
@@ -203,7 +204,7 @@
     $('run-detail').textContent = state === 'running' ? detail.join(' · ') : '';
     const timing = [];
     if (run.batch_data_seconds !== undefined) {
-      timing.push(`this epoch so far: data loading ${duration(run.batch_data_seconds)}, ` +
+      timing.push(`this epoch so far: waiting for data ${duration(run.batch_data_seconds)}, ` +
         `GPU ${duration(run.batch_gpu_seconds)}`);
     }
     if (run.page_fetches) {
