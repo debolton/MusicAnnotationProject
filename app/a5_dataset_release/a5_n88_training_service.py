@@ -252,6 +252,38 @@ def create_cohort(s3, bucket, release_ids):
     return {'cohort_id': cohort_id, **definition}
 
 
+def list_cohorts(s3, bucket):
+    cohorts, token = [], None
+    while True:
+        args = {'Bucket': bucket, 'Prefix': COHORTS_PREFIX, 'MaxKeys': 1000}
+        if token:
+            args['ContinuationToken'] = token
+        response = s3.list_objects_v2(**args)
+        for obj in response.get('Contents', []):
+            key = obj['Key']
+            parts = key.removeprefix(COHORTS_PREFIX).split('/')
+            if len(parts) != 2 or not native.HEX.fullmatch(parts[0]) or parts[1] != 'cohort.json':
+                continue
+            raw = _get(s3, bucket, key)
+            if sha(raw) != parts[0]:
+                continue
+            try:
+                cohort = json.loads(raw)
+            except (ValueError, UnicodeDecodeError):
+                continue
+            if (not isinstance(cohort, dict)
+                    or cohort.get('schema') != 'a5-n88-training-cohort-v1'
+                    or not isinstance(cohort.get('pages'), int)
+                    or not isinstance(cohort.get('source_groups'), list)):
+                continue
+            cohorts.append({'cohort_id': parts[0], 'pages': cohort['pages'],
+                            'source_groups': cohort['source_groups']})
+        if not response.get('IsTruncated'):
+            break
+        token = response['NextContinuationToken']
+    return {'cohorts': sorted(cohorts, key=lambda cohort: cohort['cohort_id'])}
+
+
 def load_cohort(s3, bucket, cohort_id):
     if not native.HEX.fullmatch(cohort_id):
         raise ValueError('Invalid N88 cohort ID')

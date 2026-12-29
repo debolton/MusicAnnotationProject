@@ -82,6 +82,11 @@ def create_cohort(request: CohortRequest):
     return invoke(service.create_cohort, request.release_ids)
 
 
+@router.get('/cohorts')
+def list_cohorts():
+    return invoke(service.list_cohorts)
+
+
 @router.get('/cohorts/{cohort_id}')
 def get_cohort(cohort_id: str):
     if not native.HEX.fullmatch(cohort_id):

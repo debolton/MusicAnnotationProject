@@ -37,6 +37,35 @@ class MemoryS3:
                 'IsTruncated': False}
 
 
+def test_training_cohort_inventory_lists_saved_documents_and_pages(monkeypatch):
+    s3 = MemoryS3()
+    definition = {'schema': 'a5-n88-training-cohort-v1', 'pages': 3,
+                  'source_groups': ['one', 'two', 'three']}
+    raw = json.dumps(definition, sort_keys=True, separators=(',', ':')).encode()
+    cohort_id = training.sha(raw)
+    key = training.COHORTS_PREFIX + cohort_id + '/cohort.json'
+    s3.objects[key] = raw
+    s3.objects[training.COHORTS_PREFIX + 'a' * 64 + '/cohort.json'] = b'{}'
+    calls = []
+
+    def list_page(**kwargs):
+        calls.append(kwargs)
+        if 'ContinuationToken' not in kwargs:
+            return {'Contents': [{'Key': training.COHORTS_PREFIX + 'not-a-cohort/cohort.json'}],
+                    'IsTruncated': True, 'NextContinuationToken': 'next'}
+        return {'Contents': [{'Key': key} for key in s3.objects], 'IsTruncated': False}
+
+    monkeypatch.setattr(s3, 'list_objects_v2', list_page)
+    monkeypatch.setattr(training_routes, 'connection', lambda: (s3, 'bucket'))
+    app = FastAPI()
+    app.include_router(training_routes.router)
+    response = TestClient(app).get('/api/a5-n88-training/cohorts')
+    assert response.status_code == 200
+    assert response.json() == {'cohorts': [{'cohort_id': cohort_id, 'pages': 3,
+                                            'source_groups': ['one', 'two', 'three']}]}
+    assert calls[1]['ContinuationToken'] == 'next'
+
+
 def png(array):
     success, data = cv2.imencode('.png', array)
     assert success

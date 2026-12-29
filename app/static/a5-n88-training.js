@@ -19,6 +19,8 @@
   let activeRun = null;
   let polling = null;
   let busy = false;
+  let cohortRows = [];
+  let cohortRequest = 0;
 
   function updateButtons() {
     $('create-cohort').disabled = busy || selected().length < 3;
@@ -82,8 +84,44 @@
     updateButtons();
   }
 
+  function renderCohorts(choice) {
+    const select = $('cohort-id');
+    select.replaceChildren(new Option('Select a cohort', ''));
+    for (const cohort of cohortRows) {
+      select.add(new Option(
+        `${cohort.pages} pages · ${cohort.source_groups.length} groups · ${cohort.cohort_id.slice(0, 10)}`,
+        cohort.cohort_id
+      ));
+    }
+    if (cohortRows.some(cohort => cohort.cohort_id === choice)) select.value = choice;
+    updateCohortSummary();
+  }
+
+  function updateCohortSummary() {
+    const cohort = cohortRows.find(row => row.cohort_id === $('cohort-id').value);
+    $('cohort-summary').textContent = cohort
+      ? `Pages: ${cohort.pages} | Source groups: ${cohort.source_groups.length} | ID: ${cohort.cohort_id}`
+      : 'Choose a cohort to see its details.';
+    updateButtons();
+  }
+
+  async function refreshCohorts() {
+    const request = ++cohortRequest;
+    try {
+      const response = await api('cohorts');
+      if (request !== cohortRequest) return;
+      cohortRows = response.cohorts;
+      renderCohorts($('cohort-id').value);
+      $('cohort-list-status').textContent = `${cohortRows.length} saved cohort(s).`;
+    } catch (error) {
+      if (request === cohortRequest) $('cohort-list-status').textContent = 'Could not load cohorts: ' + error.message;
+    }
+  }
+
   $('refresh').addEventListener('click', refresh);
   $('refresh-sources').addEventListener('click', refreshSources);
+  $('refresh-cohorts').addEventListener('click', () => refreshCohorts());
+  $('cohort-id').addEventListener('change', updateCohortSummary);
   $('n87-source').addEventListener('change', updateButtons);
   $('build-labels').addEventListener('click', async () => {
     busy = true;
@@ -113,9 +151,11 @@
     $('release-status').textContent = 'Verifying releases and assigning source-group folds...';
     try {
       const cohort = await api('cohorts', post({ release_ids: selected() }));
-      $('cohort-id').value = cohort.cohort_id;
+      cohortRows = [...cohortRows.filter(row => row.cohort_id !== cohort.cohort_id), cohort];
+      renderCohorts(cohort.cohort_id);
       $('cohort-report').textContent = JSON.stringify(cohort, null, 2);
       $('release-status').textContent = 'Cohort verified. Training remains development-only.';
+      await refreshCohorts();
     } catch (error) {
       $('release-status').textContent = 'Cohort blocked: ' + error.message;
     } finally {
@@ -179,4 +219,5 @@
 
   refresh();
   refreshSources();
+  refreshCohorts();
 })();
