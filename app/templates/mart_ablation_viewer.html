@@ -21,16 +21,16 @@
 <main>
     {% include 'partials/control_centre_nav.html' %}
     <h1>6. MART page comparison</h1>
-    <p>Development-only B0–B5 diagnostics and optional C0–C4 whole-page challenger replays. B4 and B5 use clean truth and cannot be deployed. B0 is a fresh replay, not verified historical production output, and supplies N88 with p_print unavailable. C0 is byte-identical to B0; C1/C2 replace p_print/p_remove while retaining B0 N88 inputs; C3 uses the N88 trainer's reviewed-seed and p_print channel contract; C4 combines all three challengers. Challenger runs use whole-development models and provisional labels, so their scores are in-sample visual diagnostics, not generalisation or promotion evidence.</p>
+    <p>Development-only B0–B5 diagnostics and optional C0–C4 whole-page challenger replays. B4 and B5 use clean truth and cannot be deployed. B0 is a fresh replay, not verified historical production output, and supplies contextual cleanup with print detection unavailable. C0 is byte-identical to B0; C1/C2 replace print detection/residual removal while retaining B0 contextual cleanup inputs; C3 uses the contextual cleanup trainer's reviewed-seed and print detection channel contract; C4 combines all three challengers. Challenger runs use whole-development models and provisional labels, so their scores are in-sample visual diagnostics, not generalisation or promotion evidence.</p>
     <section>
         <h2>Start a diagnostic for a published paired page</h2>
         <form id="start-job">
             <label>Published paired-scan lock ID <input id="lock" required pattern="[0-9a-f]{64}"></label>
             <label>Page name <input id="page" required maxlength="200"></label>
             <label>Source group <input id="source" required></label>
-            <label>p_print final run ID (optional) <input id="pprint-run" pattern="[0-9a-f]{64}" maxlength="64"></label>
-            <label>p_remove run ID (optional) <input id="premove-run" pattern="[0-9a-f]{64}" maxlength="64"></label>
-            <label>A5_N88 run ID (optional) <input id="n88-run" pattern="[0-9a-f]{64}" maxlength="64"></label>
+            <label>Print detection final run ID (optional) <input id="pprint-run" pattern="[0-9a-f]{64}" maxlength="64"></label>
+            <label>Residual removal run ID (optional) <input id="premove-run" pattern="[0-9a-f]{64}" maxlength="64"></label>
+            <label>Contextual cleanup run ID (optional) <input id="n88-run" pattern="[0-9a-f]{64}" maxlength="64"></label>
             <button type="submit">Run page comparison</button>
         </form>
         <p>Enter all three committed development run IDs to add C0–C4; leave all three blank for B0–B5 only. Requires MART_B05_DIAGNOSTICS_ENABLED=1 and configured model assets. Jobs run on CPU and may take time.</p>

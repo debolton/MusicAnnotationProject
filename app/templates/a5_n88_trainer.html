@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>A5_N88 Contextual Trainer</title>
+  <title>Contextual Cleanup Trainer</title>
   <link href="/static/icons/favicon.ico" rel="icon" type="image/x-icon">
   <link href="/static/style.css" rel="stylesheet">
   <link href="/static/control-centre/suite-nav.css" rel="stylesheet">
@@ -16,9 +16,9 @@
   <main>
     {% include 'partials/control_centre_nav.html' %}
     <header>
-      <h1>A5_N88 Contextual CNN Trainer · Page 4D</h1>
+      <h1>Contextual Cleanup CNN Trainer · Page 4D</h1>
       <p>Source-grouped, development-only training on post-lock paired-scan labels. No model is promoted automatically.</p>
-      <p>The <a href="/a5-native">A5 Native Dataset Centre</a> creates N88 observable-channel datasets from N87 evidence. Those datasets do not include training labels. This trainer uses a separate provisional-label release built from the same N87 evidence and approved paired scans; it does not require the existing N88 dataset to be rebuilt.</p>
+      <p>The <a href="/a5-native">Paired Scan Dataset Centre</a> creates contextual cleanup observable-channel datasets from N87 evidence. Those datasets do not include training labels. This trainer uses a separate provisional-label release built from the same N87 evidence and approved paired scans; it does not require the existing contextual cleanup dataset to be rebuilt.</p>
     </header>
 
     <section>
@@ -42,14 +42,14 @@
     <section>
       <h2>2. Labelled paired-scan releases</h2>
       <button id="refresh" type="button">Refresh releases</button>
-      <div id="release-list" role="group" aria-label="Provisional N88 label releases"></div>
+      <div id="release-list" role="group" aria-label="Provisional contextual cleanup label releases"></div>
       <p id="release-status" role="status"></p>
       <button id="create-cohort" type="button" disabled>Create source-group cohort</button>
       <pre id="cohort-report"></pre>
     </section>
 
     <section>
-      <h2>3. Train N88 grouped folds and whole-development model</h2>
+      <h2>3. Train contextual cleanup grouped folds and whole-development model</h2>
       <p>Uses the Notebook 88 12-channel, 33×33 CNN (AdamW, 12 epochs, batch 512) and source-group held-out folds. A CUDA GPU is required. The cohort must include at least three source groups and both PRINT and ANNOTATION samples.</p>
       <label for="cohort-id">Cohort ID</label>
       <input id="cohort-id" type="text" readonly spellcheck="false">

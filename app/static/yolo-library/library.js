@@ -1975,7 +1975,7 @@ async function initialiseEditor(
       'yolo_label'
     ) {
       setEditorNotice(
-        'Editing the current YOLO segmentation mask.'
+        'Editing the current annotation segmentation mask.'
       );
     }
 
