@@ -262,3 +262,5 @@ def test_page_4d_renders_trainer():
     assert response.status_code == 200
     assert 'A5_N88 Contextual CNN Trainer' in response.text
     assert 'Build provisional labels' in response.text
+    assert '/static/pprint-training/pprint_training.css' in response.text
+    assert 'Those datasets do not include training labels' in response.text

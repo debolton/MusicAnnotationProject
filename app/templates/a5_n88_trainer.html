@@ -8,6 +8,8 @@
   <link href="/static/style.css" rel="stylesheet">
   <link href="/static/control-centre/suite-nav.css" rel="stylesheet">
   <link href="/static/paired-scan-ingestion/paired-scan-ingestion.css" rel="stylesheet">
+  <link href="/static/pprint-training/pprint_training.css" rel="stylesheet">
+  <link href="/static/a5-n88-training.css" rel="stylesheet">
 </head>
 <body>
   {% include 'partials/header.html' %}
@@ -16,16 +18,17 @@
     <header>
       <h1>A5_N88 Contextual CNN Trainer · Page 4D</h1>
       <p>Source-grouped, development-only training on post-lock paired-scan labels. No model is promoted automatically.</p>
+      <p>The <a href="/a5-native">A5 Native Dataset Centre</a> creates N88 observable-channel datasets from N87 evidence. Those datasets do not include training labels. This trainer uses a separate provisional-label release built from the same N87 evidence and approved paired scans; it does not require the existing N88 dataset to be rebuilt.</p>
     </header>
 
     <section>
       <h2>Important label caveat</h2>
-      <p>Current labels are provisional Notebook 87-style labels derived from approved paired scans and exact registration replay. The paired workflow’s recorded registration acceptance and mask approval are verified against its immutable source lock. UNCERTAIN pixels are excluded from supervised training. Review label audits and visible page comparisons before treating any result as meaningful; in-sample whole-model results are not generalisation evidence.</p>
+      <p>Current labels are provisional Notebook 87-style labels derived from paired scans and exact registration replay. Mask approval is verified during label creation; cohort creation also requires recorded registration acceptance to match the immutable source lock. UNCERTAIN pixels are excluded from supervised training. Review label audits and visible page comparisons before treating any result as meaningful; in-sample whole-model results are not generalisation evidence.</p>
     </section>
 
     <section>
       <h2>1. Create post-lock labels from paired-scan evidence</h2>
-      <p>Choose a committed N87 observable-only release. The builder verifies the published batch lock, accepted registration decision, mask approval, original scans and exact homography replay before reading clean truth. It commits a development-only label and channel-cache release.</p>
+      <p>Choose a committed N87 observable-only release. The builder verifies the published batch lock, mask approval, original scans and exact homography replay before reading clean truth, and records the registration-approval status. It commits a separate development-only label and channel-cache release.</p>
       <label for="n87-source">Committed N87 release</label>
       <select id="n87-source">
         <option value="">Load releases...</option>

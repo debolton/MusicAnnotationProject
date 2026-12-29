@@ -1,0 +1,33 @@
+#n87-source {
+  display: block;
+  width: min(100%, 560px);
+  box-sizing: border-box;
+  padding: 10px;
+  border: 1px solid #9cb2c9;
+  border-radius: 7px;
+  background: white;
+  color: #14283d;
+}
+
+#n87-source:focus-visible {
+  outline: 3px solid #e5a122;
+}
+
+#release-list:not(:empty) {
+  max-height: 280px;
+  overflow: auto;
+  border: 1px solid #dae3ec;
+  border-radius: 7px;
+  padding: 8px;
+}
+
+#release-list label {
+  overflow-wrap: anywhere;
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+}
+
+#progress {
+  width: 100%;
+}
