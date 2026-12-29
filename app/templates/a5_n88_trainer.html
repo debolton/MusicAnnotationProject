@@ -51,8 +51,11 @@
     <section>
       <h2>3. Train contextual cleanup grouped folds and whole-development model</h2>
       <p>Uses the Notebook 88 12-channel, 33×33 CNN (AdamW, 12 epochs, batch 512) and source-group held-out folds. A CUDA GPU is required. The cohort must include at least three source groups and both PRINT and ANNOTATION samples.</p>
-      <label for="cohort-id">Cohort ID</label>
-      <input id="cohort-id" type="text" readonly spellcheck="false">
+      <label for="cohort-id">Select development cohort</label>
+      <select id="cohort-id"><option value="">Select a cohort</option></select>
+      <button id="refresh-cohorts" type="button">Refresh cohorts</button>
+      <p id="cohort-summary" aria-live="polite">Choose a cohort to see its details.</p>
+      <p id="cohort-list-status" role="status"></p>
       <button id="train" type="button" disabled>Train grouped folds + whole model</button>
       <button id="cancel" type="button" disabled>Cancel active run</button>
       <p id="run-status" role="status"></p>
