@@ -5,7 +5,17 @@ const vm = require('node:vm');
 
 function setup(fetch) {
   const handlers = {};
+  const classes = new Set();
+  const timers = new Map();
+  let nextTimerId = 0;
+  let observeMutation;
   const button = {
+    disabled: false,
+    classList: {
+      add: value => classes.add(value),
+      remove: value => classes.delete(value),
+      contains: value => classes.has(value)
+    },
     addEventListener: (event, handler) => { handlers[event] = handler; },
     setAttribute() {},
     contains: () => false,
@@ -43,23 +53,66 @@ function setup(fetch) {
     documentElement: {dataset: {}},
     getElementById: id => elements[id],
     querySelectorAll: () => [],
-    addEventListener: (event, handler) => { handlers['document-' + event] = handler; }
+    addEventListener: (event, handler) => {
+      const key = 'document-' + event;
+      const previous = handlers[key];
+      handlers[key] = previous
+        ? value => { previous(value); handler(value); }
+        : handler;
+    }
   };
+  class MutationObserver {
+    constructor(callback) { observeMutation = callback; }
+    observe() {}
+  }
   vm.runInNewContext(fs.readFileSync('app/static/control-centre/suite-nav.js', 'utf8'), {
-    document, fetch, AbortController, encodeURI, encodeURIComponent, sessionStorage, window: {confirm: () => true},
-    setTimeout: () => 1,
-    clearTimeout() {},
+    document, fetch, AbortController, MutationObserver, encodeURI, encodeURIComponent, sessionStorage, window: {confirm: () => true},
+    setTimeout: (callback, delay) => {
+      const id = ++nextTimerId;
+      timers.set(id, {callback, delay});
+      return id;
+    },
+    clearTimeout: id => timers.delete(id),
     setInterval: (callback, delay) => { interval = {callback, delay}; return 1; },
     clearInterval: () => { interval = undefined; }
   });
   return {
     badge, menu, handlers, password, message,
+    button, classes,
+    mutate: () => observeMutation([{target: button}]),
+    fireTimer: delay => {
+      const [id, timer] = [...timers].find(([, value]) => value.delay === delay) || [];
+      if (timer) {
+        timers.delete(id);
+        timer.callback();
+      }
+    },
     click: () => handlers.click({stopPropagation() {}}),
     interval: () => interval
   };
 }
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
+
+test('action buttons show the waiting spinner until their disabled action completes', () => {
+  const ui = setup(async () => ({ok: true, json: async () => ({})}));
+  const target = {closest: selector => selector === 'button' ? ui.button : null};
+  ui.handlers['document-click']({target});
+  assert.equal(ui.classes.has('processing'), true);
+
+  ui.button.disabled = true;
+  ui.mutate();
+  assert.equal(ui.classes.has('processing'), true);
+  ui.button.disabled = false;
+  ui.mutate();
+  assert.equal(ui.classes.has('processing'), false);
+
+  ui.handlers['document-click']({target});
+  ui.button.disabled = true;
+  ui.mutate();
+  ui.fireTimer(30000);
+  assert.equal(ui.classes.has('processing'), false);
+});
 
 test('polls only while the menu is open and shows the application device', async () => {
   const calls = [];
