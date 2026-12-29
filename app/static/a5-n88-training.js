@@ -167,13 +167,56 @@
     }
   });
 
+  const STAGES = {
+    loading_cohort: 'Loading cohort', training: 'Training', scoring: 'Scoring held-out folds',
+    saving_fold: 'Saving fold models', fold_complete: 'Saving fold models',
+    calibrating: 'Calibrating', saving_results: 'Saving results', completed: 'Completed',
+  };
+
+  function duration(value) {
+    const total = Math.max(0, Math.round(Number(value) || 0));
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor(total % 3600 / 60);
+    const seconds = total % 60;
+    return hours ? `${hours}h ${minutes}m ${seconds}s` : minutes ? `${minutes}m ${seconds}s` : `${seconds}s`;
+  }
+
   function renderRun(run) {
     const state = run.state || 'unknown';
     activeRun = state === 'running' ? run.run_id : null;
+    const stage = STAGES[run.stage] || run.stage || 'Working';
+    const model = run.model === 'whole' ? 'whole-development model'
+      : run.fold ? `fold ${run.fold}/${run.folds || '—'}` : '';
     $('run-status').textContent = state === 'running'
-      ? `${run.stage || 'Working'} · fold ${run.fold || '—'}/${run.folds || '—'} · ` +
-        `epoch ${run.epoch || '—'}/${run.epochs || '—'} · ${Number(run.progress || 0)}%`
+      ? `${stage}${model ? ' · ' + model : ''} · ${Number(run.progress || 0)}%` +
+        (run.elapsed !== undefined ? ` · elapsed ${duration(run.elapsed)}` : '')
       : `Run ${state}${run.error ? ': ' + run.error : ''}`;
+    const detail = [];
+    if (run.epoch) detail.push(`epoch ${run.epoch}/${run.epochs || '—'}`);
+    if (run.batches) detail.push(`batch ${run.batch || 0}/${run.batches}`);
+    if (run.samples_per_second) detail.push(`${Number(run.samples_per_second).toLocaleString()} samples/s`);
+    if (run.loss !== undefined) detail.push(`loss ${Number(run.loss).toFixed(4)}`);
+    if (run.model_eta_seconds !== undefined && run.stage === 'training') {
+      detail.push(`model ETA ${duration(run.model_eta_seconds)}`);
+    }
+    if (run.stage_elapsed !== undefined) detail.push(`in this step ${duration(run.stage_elapsed)}`);
+    $('run-detail').textContent = state === 'running' ? detail.join(' · ') : '';
+    const timing = [];
+    if (run.batch_data_seconds !== undefined) {
+      timing.push(`this epoch so far: data loading ${duration(run.batch_data_seconds)}, ` +
+        `GPU ${duration(run.batch_gpu_seconds)}`);
+    }
+    if (run.page_fetches) {
+      timing.push(`${run.page_fetches} page archive download(s), ${duration(run.page_fetch_seconds)} total`);
+    }
+    const totals = Object.entries(run.stage_seconds || {})
+      .map(([name, seconds]) => `${STAGES[name] || name} ${duration(seconds)}`);
+    if (totals.length) timing.push('time per step: ' + totals.join(', '));
+    $('run-timing').textContent = timing.join(' | ');
+    const log = $('run-log');
+    const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
+    log.textContent = (run.log || []).map(line => `[${duration(line.elapsed)}] ${line.message}`).join('\n');
+    if (atBottom) log.scrollTop = log.scrollHeight;
     $('progress').hidden = state !== 'running';
     $('progress').value = Number(run.progress || 0);
     if (run.result) $('result-report').textContent = JSON.stringify(run.result, null, 2);
@@ -191,7 +234,7 @@
       }
     };
     await check();
-    polling = setInterval(check, 3000);
+    polling = setInterval(check, 2000);
   }
 
   $('train').addEventListener('click', async () => {
