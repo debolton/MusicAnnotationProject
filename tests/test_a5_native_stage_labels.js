@@ -88,6 +88,12 @@ test('stage selectors show batch and page names but keep hash IDs as option valu
 
   await new Promise(resolve => setImmediate(resolve));
 
+  assert.match(elements['release-status'].textContent, /ready for contextual cleanup/);
+  assert.match(elements['release-status'].textContent, /awaiting print detection review/);
+  assert.match(elements['release-status'].textContent, /ready for residual removal/);
+  assert.match(elements['stage-pprint'].children[0].text, /contextual cleanup dataset for print detection/);
+  assert.match(elements['stage-premove'].children[0].text, /contextual cleanup dataset for residual removal/);
+
   assert.deepEqual(
     elements.release.children.slice(1).map(option => [option.text, option.value]),
     [
@@ -121,7 +127,7 @@ test('stage selectors show batch and page names but keep hash IDs as option valu
     '/api/a5-native/build-pprint-from-s3',
     '/api/a5-native/build-premove-from-s3'
   ]);
-  assert.match(elements['build-all-status'].textContent, /p_remove dataset committed/);
+  assert.match(elements['build-all-status'].textContent, /Residual removal dataset committed/);
 
   for (const [select, value, expected] of [
     ['stage-n88', releaseId, ['/api/a5-native/build-n88-from-s3', '/api/a5-native/build-pprint-from-s3', '/api/a5-native/build-premove-from-s3']],

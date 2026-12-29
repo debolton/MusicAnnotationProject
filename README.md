@@ -8,6 +8,13 @@ app_port: 7860
 license: mit
 ---
 
+## Names in the application
+
+The interface calls the YOLO annotation detector **annotation detection**,
+`p_print` **print detection**, `p_remove` **residual removal**, and A5_N88
+**contextual cleanup**. Existing API routes, dataset identifiers, and model
+artifacts retain their technical names.
+
 # MART page comparison
 
 The menu's **6. MART page comparison** opens the CPU B0–B5 diagnostic runner
@@ -48,7 +55,7 @@ These labels are not a
 training-ready dataset: registration, label quality and source-group eligibility
 still require audit. This endpoint does not train a model.
 
-Page **4D · A5_N88 contextual trainer** provides the UI for that label build,
+Page **4D · Contextual cleanup trainer** provides the UI for that label build,
 source-group cohort creation and the Notebook 88 12-channel CNN trainer. It
 requires at least three verified source groups, compatible frozen N87 model
 fingerprints and CUDA. PRINT/ANNOTATION samples are capped per page and class;

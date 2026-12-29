@@ -91,7 +91,7 @@ function renderContext(data){
  const verdict=node('div',undefined,'final-assessment-evidence');
  verdict.append(node('h4',`Assessment status: ${String(data.status||'INCOMPLETE').replaceAll('_',' ')}`));
  verdict.append(node('p',`Promotion authorized: ${data.promotion_authorised===true?'yes':'no'}. Independent validation: ${data.independent_validation||'NOT TESTED'}.`));
- verdict.append(node('p',`This compares paired p_print decisions only; incumbent PRINT decisions were ${fmt(incumbent.true_print)} true, ${fmt(incumbent.false_annotation)} false, and ${fmt(incumbent.truth_uncertain)} uncertain.`));
+ verdict.append(node('p',`This compares paired print detection decisions only; incumbent PRINT decisions were ${fmt(incumbent.true_print)} true, ${fmt(incumbent.false_annotation)} false, and ${fmt(incumbent.truth_uncertain)} uncertain.`));
  if(missing.length){
   verdict.append(node('h4','Still needed before a safety conclusion'));
   const list=node('ul');

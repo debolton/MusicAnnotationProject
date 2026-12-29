@@ -3,7 +3,7 @@
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width,initial-scale=1">
-        <title>p_print Challenger Trainer</title>
+        <title>Print Detection Challenger Trainer</title>
         <link href="/static/icons/favicon.ico" rel="icon" type="image/x-icon"/>
         <!-- Global application styling -->
         <link href="/static/style.css" rel="stylesheet"/>
@@ -32,7 +32,7 @@
             {% include 'partials/control_centre_nav.html' %}
             
             <header>    
-                <h1>V8.9 p_print Challenger Trainer</h1>
+                <h1>Print Detection Challenger Trainer · Page 4B</h1>
                 <p>Existing Hugging Face Space and S3 bucket. Development only, no automatic promotion.</p>
             </header>
             <section>
@@ -41,7 +41,7 @@
                   <button id="select-all" type="button" disabled>Select all eligible</button>
                   <button id="clear-selection" type="button" disabled>Clear selection</button>
                 <p>Select one dataset for inspection and a smoke test, or select several for a training cohort.</p>
-                <div id="dataset-list" role="group" aria-label="Available p_print datasets"></div>
+                <div id="dataset-list" role="group" aria-label="Available print detection datasets"></div>
                 <p id="dataset-status" role="status"></p>
                 <button id="inspect" type="button" disabled>Inspect selected dataset</button>
                 <button id="smoke" type="button" disabled>Run technical smoke test</button>
@@ -60,7 +60,7 @@
             </section>
             
             <section>
-                <h2>3. Prepare P_PRINT data (CPU)</h2>
+                <h2>3. Prepare print detection data (CPU)</h2>
                 <p>Run on a CPU-only Space. Publishes verified V3 channels and a cohort readiness record to S3.</p>
                 <button id="prepare" type="button">Prepare cohort on CPU</button>
                 <button id="check-prepare" type="button">Check preparation</button>

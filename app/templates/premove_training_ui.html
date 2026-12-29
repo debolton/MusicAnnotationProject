@@ -3,7 +3,7 @@
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width,initial-scale=1">
-        <title>p_remove Challenger Trainer</title>
+        <title>Residual Removal Challenger Trainer</title>
         <link href="/static/icons/favicon.ico" rel="icon" type="image/x-icon"/>
         <link href="/static/style.css" rel="stylesheet"/>
         <link href="/static/control-centre/suite-nav.css" rel="stylesheet"/>
@@ -18,7 +18,7 @@
             {% include 'partials/control_centre_nav.html' %}
 
             <header>
-                <h1>V8.9 p_remove Challenger Trainer</h1>
+                <h1>Residual Removal Challenger Trainer · Page 4C</h1>
                 <p>Existing Hugging Face Space and S3 bucket. Development only, no automatic promotion. This is a new V8.9-derived residual population, not the historical Notebook 45 M3 population.</p>
             </header>
 
@@ -34,7 +34,7 @@
                 <button id="select-all" type="button" disabled>Select all</button>
                 <button id="clear-selection" type="button" disabled>Clear selection</button>
                 <p>Select one dataset to inspect, or two or more to create a training cohort. Datasets are built on the A5 Native Dataset Centre page.</p>
-                <div id="dataset-list" role="group" aria-label="Available p_remove datasets"></div>
+                <div id="dataset-list" role="group" aria-label="Available residual removal datasets"></div>
                 <p id="dataset-status" role="status"></p>
                 <button id="inspect" type="button" disabled>Inspect selected dataset</button>
                 <pre id="dataset-report"></pre>
@@ -53,7 +53,7 @@
 
             <section>
                 <h2>3. Train OOF and whole model; compare with incumbent</h2>
-                <p>One launch runs source-group OOF B1 (gradient boosting) or T1 (compact 33-pixel patch CNN on observed pixels, mask and p_print), scores both against the frozen incumbent, then trains a whole-cohort model. T1 needs datasets built with observed pages and a CUDA GPU. Thresholds remain sensitivity evidence, not frozen policy.</p>
+                <p>One launch runs source-group OOF B1 (gradient boosting) or T1 (compact 33-pixel patch CNN on observed pixels, mask and print detection scores), scores both against the frozen incumbent, then trains a whole-cohort model. T1 needs datasets built with observed pages and a CUDA GPU. Thresholds remain sensitivity evidence, not frozen policy.</p>
                 <button id="train-oof" type="button">Train B1 OOF + whole model</button>
                 <button id="train-t1" type="button">Train T1 OOF + whole model (CUDA GPU)</button>
                 <p id="train-status" role="status"></p>
@@ -73,7 +73,7 @@
 
             <section>
                 <h2>4. Candidate-population specification (P1)</h2>
-                <p>The specification is content-hashed and must be locked before clean truth is read. Candidates are not restricted to incumbent p_remove positives.</p>
+                <p>The specification is content-hashed and must be locked before clean truth is read. Candidates are not restricted to incumbent residual removal positives.</p>
                 <button id="load-spec" type="button">Load specification</button>
                 <p id="spec-status" role="status"></p>
                 <label for="lock-id">Specification lock ID</label>

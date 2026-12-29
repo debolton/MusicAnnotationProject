@@ -4,12 +4,12 @@
     const api = '/api/mart-ablation';
     const images = {
         observed: 'Observed', clean: 'Clean reference', seed: 'Reviewed seed mask',
-        B0: 'B0: fresh diagnostic baseline', B1: 'B1: p_print scores set to zero',
-        B2: 'B2: p_remove intervention disabled', B3: 'B3: N88 disabled',
-        B4: 'B4: p_remove oracle proxy', B5: 'B5: p_print oracle proxy',
+        B0: 'B0: fresh diagnostic baseline', B1: 'B1: print detection scores set to zero',
+        B2: 'B2: residual removal intervention disabled', B3: 'B3: contextual cleanup disabled',
+        B4: 'B4: residual removal oracle proxy', B5: 'B5: print detection oracle proxy',
         C0_INCUMBENTS: 'C0: incumbent pipeline (exact B0)',
-        C1_PPRINT: 'C1: p_print challenger', C2_PREMOVE: 'C2: p_remove challenger',
-        C3_N88: 'C3: N88 challenger', C4_COMBINED: 'C4: all three challengers'
+        C1_PPRINT: 'C1: print detection challenger', C2_PREMOVE: 'C2: residual removal challenger',
+        C3_N88: 'C3: contextual cleanup challenger', C4_COMBINED: 'C4: all three challengers'
     };
     let challengerRows = [];
     let pollTimer;
@@ -67,7 +67,7 @@
         const table = document.createElement('table');
         const header = document.createElement('tr');
         for (const label of [
-            'Variant', 'p_print threshold', 'p_remove threshold', 'N88 threshold',
+            'Variant', 'Print detection threshold', 'Residual removal threshold', 'Contextual cleanup threshold',
             'Print proxy lost', 'Annotation proxy removed', 'Changed pixels'
         ]) {
             const cell = document.createElement('th');
@@ -105,7 +105,7 @@
         const summary = state.summary || {};
         const models = summary.challenger_models;
         const provenance = models
-            ? `Models: p_print ${models.pprint_run_id}; p_remove ${models.premove_run_id} (${models.premove_arm}); N88 ${models.n88_run_id}; p_print threshold ${models.pprint_threshold}.`
+            ? `Models: print detection ${models.pprint_run_id}; residual removal ${models.premove_run_id} (${models.premove_arm}); contextual cleanup ${models.n88_run_id}; print detection threshold ${models.pprint_threshold}.`
             : '';
         $('warning').textContent = [summary.warning, summary.challenger_baseline, provenance]
             .filter(Boolean).join(' ');

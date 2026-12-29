@@ -813,7 +813,7 @@ async function waitForFirstMask(selectedBatchId, options = {}) {
         if (failedPage) {
             throw new Error(
                 `Mask preparation failed for page ${Number(failedPage.page_index) + 1}: ` +
-                `${failedPage.last_error_message || 'YOLO preparation failed.'}`
+                `${failedPage.last_error_message || 'Annotation detection preparation failed.'}`
             );
         }
 
@@ -1278,7 +1278,7 @@ async function loadNextMaskAutomatically() {
             if (failedPage) {
                 throw new Error(
                     `Mask preparation failed for page ${Number(failedPage.page_index) + 1}: ` +
-                    `${failedPage.last_error_message || 'YOLO preparation failed.'}`
+                    `${failedPage.last_error_message || 'Annotation detection preparation failed.'}`
                 );
             }
 

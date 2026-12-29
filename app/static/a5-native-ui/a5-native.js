@@ -107,18 +107,18 @@
         const pprintOptions = stageOptions(
           pprint,
           'dataset_id',
-          'N88 dataset',
+          'Contextual cleanup dataset',
           item => item.status === 'reconciliation_required'
             ? ' (reconciliation required)'
             : ''
         );
         populateSelect($('release'),n87,'Select a release for N87',r=>n87Options[n87.indexOf(r)]);
-        populateSelect($('stage-n88'),n88,'Select an N87 release for N88',r=>n88Options[n88.indexOf(r)]);
-        populateSelect($('stage-pprint'),pprint,'Select an N88 dataset for p_print',r=>pprintOptions[pprint.indexOf(r)]);
-        populateSelect($('stage-premove'),premove,'Select an N88 dataset for p_remove',r=>stageOptions(premove,'dataset_id','N88 dataset')[premove.indexOf(r)]);
+        populateSelect($('stage-n88'),n88,'Select an N87 release for contextual cleanup',r=>n88Options[n88.indexOf(r)]);
+        populateSelect($('stage-pprint'),pprint,'Select a contextual cleanup dataset for print detection',r=>pprintOptions[pprint.indexOf(r)]);
+        populateSelect($('stage-premove'),premove,'Select a contextual cleanup dataset for residual removal',r=>stageOptions(premove,'dataset_id','Contextual cleanup dataset')[premove.indexOf(r)]);
         lock=''; stageN87='';stageN88='';stagePages=[];
         $('pages').replaceChildren();
-        message('release-status',`${data.n87.length} ready for N87; ${data.n88.length} ready for N88; ${data.pprint.length} awaiting p_print review; ${premove.length} ready for p_remove. ${data.historical_unverified} historical p_print dataset(s) have unverified source identity.`);
+        message('release-status',`${data.n87.length} ready for N87; ${data.n88.length} ready for contextual cleanup; ${data.pprint.length} awaiting print detection review; ${premove.length} ready for residual removal. ${data.historical_unverified} historical print detection dataset(s) have unverified source identity.`);
         enableButtons();
       } catch(error){message('release-status','Cannot load dataset stages: '+error.message);}
     }
@@ -245,27 +245,27 @@ async function inspectRelease(forcedLock = '') {
         }
         if(stage==='n87'||stage==='n88') {
           if(!n87)throw Error('No verified N87 source');
-          step('Creating N88 dataset...');
+          step('Creating contextual cleanup dataset...');
           await api('build-n88-from-s3',post({release_id:n87}));
-          step('N88 dataset committed.');
+          step('Contextual cleanup dataset committed.');
         }
         // p_print always uses the original paired-scan release, never N88 arrays.
         const plan=await api('build-plan?lock_id='+encodeURIComponent(sourceLock)+'&pages='+encodeURIComponent(pages.slice().sort().join(',')));
         if(plan.pprint.status==='unverified') {
-          step('p_print completion unverified: historical reconciliation required. No duplicate build attempted.');
+          step('Print detection completion unverified: historical reconciliation required. No duplicate build attempted.');
         } else if(plan.pprint.status==='complete') {
-          step('Existing p_print dataset verified; skipped.');
+          step('Existing print detection dataset verified; skipped.');
         } else {
-          step('Creating p_print from the original paired-scan pages...');
+          step('Creating print detection dataset from the original paired-scan pages...');
           await api('build-pprint-from-s3',post({lock_id:sourceLock,pages}));
-          step('p_print dataset committed.');
+          step('Print detection dataset committed.');
         }
         if(plan.premove.status==='complete') {
-          step('Existing p_remove dataset verified; skipped.');
+          step('Existing residual removal dataset verified; skipped.');
         } else {
-          step('Creating p_remove from the original paired-scan pages...');
+          step('Creating residual removal dataset from the original paired-scan pages...');
           await api('build-premove-from-s3',post({lock_id:sourceLock,pages}));
-          step('p_remove dataset committed.');
+          step('Residual removal dataset committed.');
         }
         await loadReleases();
       }catch(error){step('Build stopped: '+error.message+'; committed stages retained.');}
