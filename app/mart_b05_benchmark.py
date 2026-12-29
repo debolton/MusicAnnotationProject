@@ -3,8 +3,12 @@ import argparse
 import csv
 import hashlib
 import json
+from contextlib import nullcontext
 from pathlib import Path
 from types import MethodType
+import tempfile
+import shutil
+import joblib
 import cv2
 import numpy as np
 
@@ -86,22 +90,34 @@ def run_page(page, base, output):
     runner = A5N88Runner(A5N88Config(device='cpu'))
     rows = []
     baseline = None
+    baseline_provenance = None
     for mode in ('B0', 'B0_REPLAY', 'B1', 'B2', 'B3', 'B4', 'B5'):
         a1 = A1Operator(device='cpu')
         patch_operator(a1.v89, 'B0' if mode == 'B0_REPLAY' else mode, obs, clean, seed)
+        captured = {}
+        original_run_page = a1.v89.run_page
+
+        def capture_run_page(observed_page, seed_page, page_name='page'):
+            result = original_run_page(observed_page, seed_page, page=page_name)
+            captured['result'] = result
+            return result
+
+        a1.v89.run_page = capture_run_page
         result = a1.run_page(obs, seed, page=page['page'])
         a1_img = field(result, 'a1')
+        v89_result = captured['result']
         if mode == 'B3':
             final = a1_img
+            n88 = None
         else:
-            mask = field(result, 'authoritative_mask').astype(bool)
-            ambiguous = field(result, 'ambiguous').astype(bool)
+            mask = field(v89_result, 'authoritative_mask').astype(bool)
+            ambiguous = field(v89_result, 'baseline_routes')['ambiguous'].astype(bool)
             n88 = runner.run(observed=obs, a1_output=a1_img,
                 authoritative_mask=mask, ambiguous_mask=ambiguous,
-                paper_estimate=field(result, 'paper'),
-                horizontal_support=field(result, 'horizontal'),
-                vertical_support=field(result, 'vertical'),
-                compact_support=field(result, 'compact'),
+                paper_estimate=field(v89_result, 'baseline_routes')['paper'],
+                horizontal_support=field(v89_result, 'baseline_routes')['horizontal'],
+                vertical_support=field(v89_result, 'baseline_routes')['vertical'],
+                compact_support=field(v89_result, 'baseline_routes')['compact'],
                 p_annotation=confidence,
                 p_print_value=np.zeros(obs.shape, np.float32),
                 p_print_available=np.zeros(obs.shape, np.float32),
@@ -111,6 +127,13 @@ def run_page(page, base, output):
         assert final.shape == obs.shape
         if mode == 'B0':
             operational = final.copy()
+            baseline_provenance = {
+                'v89_bundle_id': v89_result.audit['operator_bundle_id'],
+                'v89_operator_sha256': a1.v89_operator_sha256,
+                'p_remove_threshold': float(a1.v89.r_policy['remove_probability_threshold']),
+                'p_remove_minimum_run': int(a1.v89.r_policy['minimum_remove_run']),
+                'n88_fold_files': '|'.join(field(n88, 'fold_files')),
+            }
             continue
         if mode == 'B0_REPLAY':
             baseline = bool(np.array_equal(final, operational))
@@ -119,16 +142,234 @@ def run_page(page, base, output):
             mode = 'B0'
         target = output / f"{page['artifact_id']}_{mode}.png"
         assert cv2.imwrite(str(target), final)
-        rows.append(dict(source=page['source'], page=page['page'], mode=mode,
+        rows.append(dict(artifact_id=page['artifact_id'], source=page['source'], page=page['page'], mode=mode,
             b0_exact=bool(baseline), image_sha256=sha(target),
+            incumbent_v89_bundle_id=(v89_result.audit['operator_bundle_id']),
+            v89_operator_source_sha256=a1.v89_operator_sha256,
+            n88_fold_files=('|'.join(field(n88, 'fold_files')) if n88 is not None else ''),
             **metrics(obs, clean, final, seed)))
-    return rows
+    return rows, baseline_provenance
+
+
+def _t1_model():
+    import torch
+    from torch import nn
+
+    def block(in_channels, out_channels):
+        return nn.Sequential(nn.Conv2d(in_channels, out_channels, 3, padding=1),
+                             nn.BatchNorm2d(out_channels), nn.ReLU(), nn.MaxPool2d(2))
+
+    return nn.Sequential(block(3, 16), block(16, 32), block(32, 64),
+                         nn.AdaptiveAvgPool2d(1), nn.Flatten(), nn.Linear(64, 1))
+
+
+class _T1Predictor:
+    def __init__(self, model, observed):
+        import torch
+        self.model = model
+        self.observed = observed
+        self.device = next(model.parameters()).device
+        self.torch = torch
+
+    def predict_proba(self, features):
+        ys = features.y.to_numpy(int)
+        xs = features.x.to_numpy(int)
+        pp = np.nan_to_num(features.p_print.to_numpy(float), nan=0.0)
+        stack = np.zeros((3,) + self.observed.shape, np.uint8)
+        stack[0] = self.observed
+        stack[1, ys, xs] = 255
+        stack[2, ys, xs] = np.clip(pp * 255, 0, 255).astype(np.uint8)
+        stack = np.pad(stack, ((0, 0), (16, 16), (16, 16)), constant_values=0)
+        stack[0, :16] = stack[0, -16:] = 255
+        stack[0, :, :16] = stack[0, :, -16:] = 255
+        offsets = np.arange(33)
+        scores = np.empty(len(features), np.float64)
+        self.model.eval()
+        with self.torch.inference_mode():
+            for start in range(0, len(features), 512):
+                end = min(start + 512, len(features))
+                rows = ys[start:end, None, None] + offsets[None, :, None]
+                cols = xs[start:end, None, None] + offsets[None, None, :]
+                patches = stack[:, rows, cols].transpose(1, 0, 2, 3).astype(np.float32) / 255.0
+                logits = self.model(self.torch.from_numpy(patches).to(self.device)).squeeze(1)
+                scores[start:end] = self.torch.sigmoid(logits).cpu().numpy()
+        return np.column_stack((1.0 - scores, scores))
+
+
+def load_challengers(descriptor_path, bundle_root):
+    import torch
+    from app.pprint_training.pprint_trainer import TopologyCNN
+    from app.a1_operator import V89_OPERATOR_PATH
+    from app.a5_n88_operator import A5N88Config, A5N88Runner
+
+    descriptor = json.loads(Path(descriptor_path).read_text())
+    bundle_root = Path(bundle_root)
+    bundle_root.mkdir(parents=True, exist_ok=True)
+    pprint_model = TopologyCNN()
+    pprint_model.load_state_dict(torch.load(
+        Path(descriptor['pprint_dir']) / 'model.pt', map_location='cpu', weights_only=True), strict=True)
+    pprint_model.eval()
+    pprint_cal = joblib.load(Path(descriptor['pprint_dir']) / 'calibrator.joblib')
+    if descriptor['premove_arm'] == 'b1':
+        premove_model = joblib.load(descriptor['premove_model'])
+    else:
+        premove_model = torch.load(
+            descriptor['premove_model'], map_location='cpu', weights_only=False)
+        if isinstance(premove_model, dict):
+            model = _t1_model()
+            model.load_state_dict(premove_model, strict=True)
+            premove_model = model
+        premove_model.eval()
+    premove_cal = joblib.load(descriptor['premove_calibrator'])
+    (bundle_root / 'models').mkdir()
+    (bundle_root / 'calibrators').mkdir()
+    n88_dir = Path(descriptor['n88_dir'])
+    shutil.copyfile(n88_dir / 'whole.pt', bundle_root / 'models' / 'fold_1.pt')
+    shutil.copyfile(n88_dir / 'whole.joblib', bundle_root / 'calibrators' / 'fold_1.joblib')
+    shutil.copyfile(n88_dir / 'channel_schema.json', bundle_root / 'channel_schema.json')
+    (bundle_root / 'model_inventory.csv').write_text('fold,path\n1,fold_1.pt\n')
+    (bundle_root / 'calibrator_inventory.csv').write_text('fold,path\n1,fold_1.joblib\n')
+    n88_runner = A5N88Runner(A5N88Config(bundle_dir=bundle_root, device='cpu'))
+    source = Path(V89_OPERATOR_PATH).read_text()
+    needle = 'provisional = calibrated_print >= 0.995'
+    if source.count(needle) != 1:
+        raise RuntimeError('Frozen V8.9 p_print threshold source changed; refusing unsafe patch')
+    patched_source = source.replace(
+        needle,
+        "provisional = calibrated_print >= getattr(self, 'p_print_threshold', 0.995)",
+    )
+    operator_path = bundle_root / 'v8_9_2_challenger_operator.py'
+    operator_path.write_text(patched_source)
+    descriptor['challenger_operator_sha256'] = hashlib.sha256(
+        patched_source.encode()).hexdigest()
+    return {
+        'descriptor': descriptor,
+        'pprint_model': pprint_model,
+        'pprint_calibrator': pprint_cal,
+        'pprint_threshold': descriptor['pprint_threshold'],
+        'premove_model': premove_model,
+        'premove_calibrator': premove_cal,
+        'n88_runner': n88_runner,
+        'operator_path': operator_path,
+    }
+
+
+def run_challenger_page(page, base, output, incumb_n88, challengers):
+    from app.a1_operator import A1Operator
+
+    obs = load_asset(page['observed'], base)
+    clean = load_asset(page['clean'], base)
+    seed = load_asset(page['seed'], base)
+    confidence = load_asset(page['p_annotation'], base, 'array')
+    if not all(a.shape == obs.shape for a in (clean, seed, confidence)):
+        raise ValueError('Challenger evidence image/array shape mismatch')
+    baseline_path = output / f"{page['artifact_id']}_B0.png"
+    baseline_image = cv2.imread(str(baseline_path), cv2.IMREAD_GRAYSCALE)
+    if baseline_image is None or baseline_image.shape != obs.shape:
+        raise RuntimeError('Missing exact B0 output for the incumbent challenger baseline')
+    c0_target = output / f"{page['artifact_id']}_C0_INCUMBENTS.png"
+    shutil.copyfile(baseline_path, c0_target)
+    baseline_info = challengers['baseline_provenance']
+    rows = [{
+        'artifact_id': page['artifact_id'], 'source': page['source'],
+        'page': page['page'], 'mode': 'C0_INCUMBENTS',
+        'challenger_operator_sha256': None,
+        'incumbent_v89_bundle_id': baseline_info['v89_bundle_id'],
+        'v89_operator_source_sha256': baseline_info['v89_operator_sha256'],
+        'n88_fold_files': baseline_info['n88_fold_files'],
+        'p_print_selection_threshold': 0.995,
+        'p_remove_probability_threshold': baseline_info['p_remove_threshold'],
+        'p_remove_minimum_run': baseline_info['p_remove_minimum_run'],
+        'n88_cleanup_threshold': float(incumb_n88.config.clean_threshold),
+        'n88_minimum_clean_run': int(incumb_n88.config.minimum_clean_run),
+        'pprint_run_id': None, 'premove_run_id': None, 'n88_run_id': None,
+        'image_sha256': sha(c0_target),
+        **metrics(obs, clean, baseline_image, seed),
+    }]
+    variants = (
+        ('C1_PPRINT', True, False, False),
+        ('C2_PREMOVE', False, True, False),
+        ('C3_N88', False, False, True),
+        ('C4_COMBINED', True, True, True),
+    )
+    for name, use_pprint, use_premove, use_n88 in variants:
+        a1 = A1Operator(device='cpu', v89_operator_path=challengers['operator_path'])
+        if use_pprint:
+            a1.v89.p_model = challengers['pprint_model']
+            a1.v89.p_cal = challengers['pprint_calibrator']
+            a1.v89.p_print_threshold = challengers['pprint_threshold']
+        if use_premove:
+            a1.v89.r_model = (
+                _T1Predictor(challengers['premove_model'], obs)
+                if challengers['descriptor']['premove_arm'] == 't1'
+                else challengers['premove_model']
+            )
+            a1.v89.r_cal = challengers['premove_calibrator']
+        captured = {}
+        original = a1.v89.run_page
+
+        def capture(observed_page, seed_page, page='page'):
+            result = original(observed_page, seed_page, page=page)
+            captured['result'] = result
+            return result
+
+        a1.v89.run_page = capture
+        a1_result = a1.run_page(obs, seed, page=page['page'])
+        v89 = captured['result']
+        n88 = (challengers['n88_runner'] if use_n88 else incumb_n88).run(
+            observed=obs,
+            a1_output=a1_result.a1,
+            authoritative_mask=v89.authoritative_mask,
+            ambiguous_mask=v89.baseline_routes['ambiguous'],
+            paper_estimate=v89.baseline_routes['paper'],
+            horizontal_support=v89.baseline_routes['horizontal'],
+            vertical_support=v89.baseline_routes['vertical'],
+            compact_support=v89.baseline_routes['compact'],
+            p_annotation=confidence,
+            p_print_value=(
+                np.nan_to_num(v89.p_print, nan=0.0, posinf=0.0, neginf=0.0)
+                if use_n88 else np.zeros(obs.shape, np.float32)),
+            p_print_available=(
+                np.isfinite(v89.p_print).astype(np.float32)
+                if use_n88 else np.zeros(obs.shape, np.float32)),
+            eligible_mask=v89.authoritative_mask & v89.baseline_routes['ambiguous'],
+            reviewed_mask=seed if use_n88 else None,
+        )
+        final = np.asarray(field(n88, 'output'), dtype=np.uint8)
+        if final.shape != obs.shape:
+            raise ValueError(f'{name}: challenger output dimensions changed')
+        target = output / f"{page['artifact_id']}_{name}.png"
+        if not cv2.imwrite(str(target), final):
+            raise OSError(f'Could not save {name} challenger comparison')
+        rows.append({
+            'artifact_id': page['artifact_id'], 'source': page['source'],
+            'page': page['page'], 'mode': name,
+            'challenger_operator_sha256': challengers['descriptor']['challenger_operator_sha256'],
+            'incumbent_v89_bundle_id': v89.audit['operator_bundle_id'],
+            'v89_operator_source_sha256': a1.v89_operator_sha256,
+            'n88_fold_files': '|'.join(field(n88, 'fold_files')),
+            'p_print_selection_threshold': (
+                challengers['pprint_threshold'] if use_pprint else 0.995),
+            'p_remove_probability_threshold': float(a1.v89.r_policy['remove_probability_threshold']),
+            'p_remove_minimum_run': int(a1.v89.r_policy['minimum_remove_run']),
+            'n88_cleanup_threshold': float(
+                (challengers['n88_runner'] if use_n88 else incumb_n88).config.clean_threshold),
+            'n88_minimum_clean_run': int(
+                (challengers['n88_runner'] if use_n88 else incumb_n88).config.minimum_clean_run),
+            'pprint_run_id': challengers['descriptor']['pprint_run_id'] if use_pprint else None,
+            'premove_run_id': challengers['descriptor']['premove_run_id'] if use_premove else None,
+            'n88_run_id': challengers['descriptor']['n88_run_id'] if use_n88 else None,
+            'image_sha256': sha(target),
+            **metrics(obs, clean, final, seed),
+        })
+    return rows, bool(np.array_equal(baseline_image, cv2.imread(str(c0_target), cv2.IMREAD_GRAYSCALE)))
 
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('--manifest', required=True)
     p.add_argument('--output', required=True)
+    p.add_argument('--challengers')
     args = p.parse_args()
     manifest_path = Path(args.manifest).resolve()
     manifest = json.loads(manifest_path.read_text())
@@ -140,18 +381,70 @@ def main():
     assert not output.exists(), 'Output directory must be new; no overwrite'
     output.mkdir(parents=True)
     rows, failures = [], []
-    for page in manifest['pages']:
-        try:
-            rows.extend(run_page(page, manifest_path.parent, output))
-        except Exception as exc:
-            failures.append(dict(source=page.get('source'), page=page.get('page'), error=repr(exc)))
+    challenger_rows, challenger_failures = [], []
+    challenger_baseline_matches = []
+    with (tempfile.TemporaryDirectory(prefix='mart-b05-challengers-')
+          if args.challengers else nullcontext(None)) as temp_root:
+        challenger_descriptors = (
+            load_challengers(args.challengers, Path(temp_root) / 'n88_bundle')
+            if args.challengers else None
+        )
+        incumbent_runner = None
+        if challenger_descriptors:
+            from app.a5_n88_operator import A5N88Config, A5N88Runner
+            incumbent_runner = A5N88Runner(A5N88Config(device='cpu'))
+        for page in manifest['pages']:
+            try:
+                page_rows, baseline_provenance = run_page(
+                    page, manifest_path.parent, output)
+                rows.extend(page_rows)
+            except Exception as exc:
+                failures.append(dict(source=page.get('source'), page=page.get('page'), error=repr(exc)))
+                continue
+            if challenger_descriptors:
+                try:
+                    challenger_descriptors['baseline_provenance'] = baseline_provenance
+                    result_rows, baseline_matches = run_challenger_page(
+                        page, manifest_path.parent, output, incumbent_runner,
+                        challenger_descriptors)
+                    challenger_rows.extend(result_rows)
+                    challenger_baseline_matches.append(baseline_matches)
+                except Exception as exc:
+                    challenger_failures.append(dict(source=page.get('source'), page=page.get('page'), error=repr(exc)))
     if rows:
         with (output / 'results.csv').open('w', newline='') as f:
             writer = csv.DictWriter(f, fieldnames=rows[0].keys()); writer.writeheader(); writer.writerows(rows)
     valid = bool(rows) and not failures and all(r['b0_exact'] for r in rows)
+    if challenger_rows:
+        with (output / 'challenger_results.csv').open('w', newline='') as f:
+            writer = csv.DictWriter(f, fieldnames=challenger_rows[0].keys())
+            writer.writeheader()
+            writer.writerows(challenger_rows)
+    challenger_complete = (bool(challenger_descriptors) and not challenger_failures
+                           and len(challenger_rows) == len(manifest['pages']) * 5
+                           and all(challenger_baseline_matches))
+    challenger_provenance = None
+    if challenger_descriptors:
+        selected = challenger_descriptors['descriptor']
+        challenger_provenance = {
+            key: selected[key] for key in (
+                'pprint_run_id', 'premove_run_id', 'premove_arm', 'n88_run_id',
+                'pprint_threshold', 'challenger_operator_sha256',
+            )
+        }
     report = dict(schema='mart-b05-results-v1', status='B0_REPLAY_VALIDATED' if valid else 'NOT_VALIDATED',
                   attribution_allowed=valid, rows=len(rows), failures=failures,
-                  warning='Fresh B0 deterministic replay only, NOT historical operational equivalence. Proxy pixel metrics; B4/B5 use truth at inference and are not deployable models.')
+                  challenger_replays_complete=challenger_complete,
+                  challenger_rows=len(challenger_rows), challenger_failures=challenger_failures,
+                  challenger_models=challenger_provenance,
+                  challenger_baseline='C0 is a byte-exact copy of B0. C1/C2 replace p_print/p_remove while retaining B0 N88 inputs. C3 uses the trained N88 seed-mask/p_print channel contract with incumbent p_print; C4 combines all three challengers. C1 uses the selected p_print threshold; p_remove region rules and N88 cleanup thresholds remain at incumbent settings.',
+                  challenger_c0_matches_b0=challenger_baseline_matches,
+                  warning='Fresh B0 deterministic replay only, NOT historical operational equivalence. Proxy pixel metrics; B4/B5 use truth at inference and are not deployable models. C0-C4 are whole-development challenger replays; their scores are in-sample and not generalisation evidence.')
+    if challenger_descriptors and not challenger_complete:
+        report['status'] = 'CHALLENGER_NOT_VALIDATED'
+        report['attribution_allowed'] = False
+    elif challenger_descriptors and valid:
+        report['status'] = 'CHALLENGERS_COMPLETE_IN_SAMPLE'
     (output / 'summary.json').write_text(json.dumps(report, indent=2))
     print(json.dumps(report, indent=2))
     if not valid:

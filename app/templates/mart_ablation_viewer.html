@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>MART page comparison</title>
+    <link href="/static/style.css" rel="stylesheet">
+    <link href="/static/control-centre/suite-nav.css" rel="stylesheet">
+    <style>
+        .comparison-viewport { max-height: 75vh; overflow: auto; border: 1px solid #aab4c0; }
+        .comparison-sheet { position: relative; width: 100%; line-height: 0; }
+        .comparison-sheet img { width: 100%; height: auto; }
+        .comparison-overlay { position: absolute; inset: 0; overflow: hidden; }
+        .comparison-overlay img { position: absolute; inset: 0; width: 100%; }
+        .viewer-controls { display: flex; flex-wrap: wrap; gap: 1em; align-items: end; }
+        .viewer-controls label { display: grid; gap: .3em; }
+    </style>
+</head>
+<body>
+{% include 'partials/header.html' %}
+<main>
+    {% include 'partials/control_centre_nav.html' %}
+    <h1>6. MART page comparison</h1>
+    <p>Development-only B0–B5 diagnostics and optional C0–C4 whole-page challenger replays. B4 and B5 use clean truth and cannot be deployed. B0 is a fresh replay, not verified historical production output, and supplies N88 with p_print unavailable. C0 is byte-identical to B0; C1/C2 replace p_print/p_remove while retaining B0 N88 inputs; C3 uses the N88 trainer's reviewed-seed and p_print channel contract; C4 combines all three challengers. Challenger runs use whole-development models and provisional labels, so their scores are in-sample visual diagnostics, not generalisation or promotion evidence.</p>
+    <section>
+        <h2>Start a diagnostic for a published paired page</h2>
+        <form id="start-job">
+            <label>Published paired-scan lock ID <input id="lock" required pattern="[0-9a-f]{64}"></label>
+            <label>Page name <input id="page" required maxlength="200"></label>
+            <label>Source group <input id="source" required></label>
+            <label>p_print final run ID (optional) <input id="pprint-run" pattern="[0-9a-f]{64}" maxlength="64"></label>
+            <label>p_remove run ID (optional) <input id="premove-run" pattern="[0-9a-f]{64}" maxlength="64"></label>
+            <label>A5_N88 run ID (optional) <input id="n88-run" pattern="[0-9a-f]{64}" maxlength="64"></label>
+            <button type="submit">Run page comparison</button>
+        </form>
+        <p>Enter all three committed development run IDs to add C0–C4; leave all three blank for B0–B5 only. Requires MART_B05_DIAGNOSTICS_ENABLED=1 and configured model assets. Jobs run on CPU and may take time.</p>
+    </section>
+    <section>
+        <h2>Open a job</h2>
+        <label>Job ID <input id="job-id" pattern="[0-9a-f]{32}"></label>
+        <button id="open-job" type="button">Open / refresh</button>
+        <p id="status" role="status"></p>
+        <p id="warning"></p>
+        <div class="viewer-controls">
+            <label>Page <select id="page-select"></select></label>
+            <label>Base image <select id="base"></select></label>
+            <label>Overlay image <select id="overlay"></select></label>
+            <label>Overlay width <input id="reveal" type="range" min="0" max="100" value="50"></label>
+            <label>Zoom <input id="zoom" type="range" min="100" max="400" value="100" step="25"></label>
+        </div>
+        <p id="image-status" role="status"></p>
+        <div id="challenger-metrics" aria-live="polite"></div>
+        <div class="comparison-viewport">
+            <div class="comparison-sheet" id="sheet">
+                <img id="base-image" alt="Base comparison image">
+                <div class="comparison-overlay" id="overlay-clip">
+                    <img id="overlay-image" alt="Overlay comparison image">
+                </div>
+            </div>
+        </div>
+    </section>
+</main>
+{% include 'partials/footer.html' %}
+<script src="/static/mart-ablation-viewer.js" defer></script>
+<script src="/static/control-centre/suite-nav.js" defer></script>
+</body>
+</html>

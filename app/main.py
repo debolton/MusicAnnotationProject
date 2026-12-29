@@ -72,7 +72,7 @@ log = logging.getLogger(__name__)
 # Application identity and paths
 # ---------------------------------------------------------------------------
 
-APP_VERSION = "6.2-alpha"
+APP_VERSION = "HF-07.0"
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -486,6 +486,8 @@ mount_a5_native(app)
 # Step 7A - N88 dataset creation (step 7 only goes as far as N87)
 from app.a5_dataset_release.a5_n88_box5_router import router as n88_router
 app.include_router(n88_router)
+from app.a5_dataset_release.a5_n88_training_routes import router as n88_training_router
+app.include_router(n88_training_router)
 from app.a5_dataset_release.a5_selfserve_routes import router as selfserve_router
 app.include_router(selfserve_router)
 from app.a5_dataset_release.a5_pprint_routes import router as pprint_router

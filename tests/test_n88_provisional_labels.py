@@ -1,0 +1,264 @@
+import io
+import json
+
+import cv2
+import numpy as np
+import pandas as pd
+import pytest
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+
+from app.a5_dataset_release import a5_native_pipeline as native
+from app.a5_dataset_release import a5_n87_replacement
+from app.a5_dataset_release import a5_selfserve_routes as routes
+from app.a5_dataset_release import a5_n88_training_routes as training_routes
+
+
+class MemoryS3:
+    def __init__(self):
+        self.objects = {}
+        self.reads = []
+
+    def put_object(self, *, Bucket, Key, Body, **kwargs):
+        self.objects[Key] = bytes(Body)
+
+    def get_object(self, *, Bucket, Key):
+        self.reads.append(Key)
+        if Key not in self.objects:
+            error = RuntimeError('NoSuchKey')
+            error.response = {'Error': {'Code': 'NoSuchKey'}}
+            raise error
+        data = self.objects[Key]
+        return {'Body': io.BytesIO(data), 'ContentLength': len(data)}
+
+    def list_objects_v2(self, *, Bucket, Prefix, MaxKeys, **kwargs):
+        return {'Contents': [{'Key': key} for key in self.objects if key.startswith(Prefix)],
+                'IsTruncated': False}
+
+
+def png(array):
+    success, data = cv2.imencode('.png', array)
+    assert success
+    return data.tobytes()
+
+
+def make_source(with_registration_review=False, page='page1', source_group='group1'):
+    s3 = MemoryS3()
+    n87_id = routes.sha((page + source_group).encode())
+    batch_id = routes.sha((page + source_group + 'batch').encode())[:32]
+    clean = np.full((60, 60), 255, np.uint8)
+    clean[30, 30] = 0
+    observed = clean.copy()
+    observed[10, 10] = 0
+    observed[12, 12] = 80 + (sum(source_group.encode()) % 100)
+    mask = np.zeros_like(clean)
+    mask[10, 10] = mask[30, 30] = 255
+    ambiguous = (mask > 0).astype(np.uint8)
+    npz = io.BytesIO()
+    np.savez_compressed(npz, ambiguous=ambiguous,
+                         p_annotation=np.zeros_like(clean, dtype=np.float32),
+                         p_print=np.full_like(clean, np.nan, dtype=np.float32))
+    inputs = {
+        'clean.png': png(clean), 'returned_aligned.png': png(observed),
+        'clean_original.bin': png(clean), 'returned_original.bin': png(observed),
+        'authoritative_mask.png': png(mask), 'homography.json': json.dumps(np.eye(3).tolist()).encode(),
+    }
+    files = {name: routes.sha(data) for name, data in inputs.items()}
+    meta = {
+        'page': page, 'source_group': source_group, 'files': files,
+        'review': {'approved': True, 'mask_sha256': files['authoritative_mask.png']},
+    }
+    entry = {'page': page, 'files': files, 'review': meta['review']}
+    if with_registration_review:
+        entry['registration_review'] = {
+            'accepted': True, 'aligned_sha256': files['returned_aligned.png'],
+            'homography_sha256': files['homography.json'],
+        }
+    payload = {'schema': 'paired-scans-v1', 'batch_id': batch_id,
+               'source_group': source_group, 'pages': [entry]}
+    lock = routes.sha(json.dumps(payload, sort_keys=True, separators=(',', ':'),
+                                  ensure_ascii=False).encode())
+    batch_base = native.PREFIX.removesuffix('releases/') + 'batches/' + batch_id + '/'
+    s3.objects[batch_base + 'manifest.json'] = json.dumps({
+        'batch_id': batch_id, 'lock_id': lock, 'state': 'PUBLISHED',
+    }).encode()
+    s3.objects[batch_base + 'locks/' + lock + '.json'] = json.dumps({
+        'lock_id': lock, 'payload': payload,
+    }).encode()
+    pair_base = native.release_prefix(lock)
+    s3.objects[pair_base + 'COMMIT.json'] = json.dumps({
+        'schema': 'paired-scans-v1', 'lock_id': lock, 'pages': 1,
+    }).encode()
+    s3.objects[pair_base + 'pages/' + page + '/metadata.json'] = json.dumps(meta).encode()
+    for name, data in inputs.items():
+        s3.objects[pair_base + 'pages/' + page + '/' + name] = data
+    a1 = png(observed)
+    manifest = {
+        'schema': 'a5-n87-a1-evidence-v3', 'clean_truth_read': False, 'model_training': False,
+        'checkpoint_sha256': 'd' * 64, 'v89_operator_sha256': 'e' * 64,
+        'n87_settings': {'conf': 0.20},
+        'pages': [{'page': page, 'source_group': source_group,
+                   'observed_sha256': files['returned_aligned.png'],
+                   'reviewed_mask_sha256': files['authoritative_mask.png'],
+                   'outputs': {'arrays.npz': routes.sha(npz.getvalue()),
+                               'A1_BASELINE.png': routes.sha(a1)}}],
+    }
+    source = {
+        'source_identity.json': json.dumps({'source_lock': lock, 'selected_pages': [page],
+                                             'post_lock_truth': False}).encode(),
+        'manifest.json': json.dumps(manifest).encode(),
+        page + '/observed.png': inputs['returned_aligned.png'],
+        page + '/reviewed_seed.png': inputs['authoritative_mask.png'],
+        page + '/arrays.npz': npz.getvalue(), page + '/A1_BASELINE.png': a1,
+    }
+    base = routes.N87 + n87_id + '/'
+    for name, data in source.items():
+        s3.objects[base + name] = data
+    s3.objects[base + 'COMMIT.json'] = json.dumps({
+        'schema': 'a5-build-only-v1',
+        'files': {name: routes.sha(data) for name, data in source.items()},
+    }).encode()
+    return s3, n87_id, lock, page
+
+
+def test_post_lock_labels_are_published_as_provisional(monkeypatch):
+    s3, n87_id, _, page = make_source()
+    monkeypatch.setattr(native, 'connection', lambda: (s3, 'bucket'))
+    result = routes.build_n88_provisional_labels(routes.Release(release_id=n87_id))
+    assert result['training_ready'] is False
+    assert result['pages'][0]['registration_review_verified'] is False
+    assert result['pages'][0]['print'] == result['pages'][0]['annotation'] == 1
+    base = routes.N88_LABELS + result['release_id'] + '/'
+    with np.load(io.BytesIO(s3.objects[base + page + '/labels.npz']), allow_pickle=False) as data:
+        assert data['labels'][30, 30] == 0
+        assert data['labels'][10, 10] == 1
+    assert base + 'COMMIT.json' in s3.objects
+
+
+def test_n87_generation_does_not_read_clean_page(monkeypatch, tmp_path):
+    s3, _, lock, page = make_source(with_registration_review=True)
+    for name in native.ASSET_ENV:
+        asset = tmp_path / name
+        asset.write_bytes(b'asset')
+        monkeypatch.setenv(name, str(asset))
+    monkeypatch.setattr(native, 'selected', lambda req: (s3, 'bucket', {}))
+    monkeypatch.setattr(native, 'n87_completed_sources', lambda *_: set())
+
+    def generate(roster, checkpoint, operator, print_bundle, remove_bundle, contract, out, **kwargs):
+        out.mkdir()
+        dest = out / page
+        dest.mkdir()
+        np.savez_compressed(dest / 'arrays.npz', ambiguous=np.zeros((60, 60), np.uint8),
+                             p_annotation=np.zeros((60, 60), np.float32),
+                             p_print=np.full((60, 60), np.nan, np.float32))
+        return {'model_training': False}
+
+    monkeypatch.setattr(a5_n87_replacement, 'generate', generate)
+    routes.publish_n87(routes.Pages(lock_id=lock, pages=[page]))
+    assert not any(key.endswith('/clean.png') or key.endswith('/clean_original.bin') for key in s3.reads)
+
+
+def test_post_lock_labels_reject_changed_original(monkeypatch):
+    s3, n87_id, lock, page = make_source()
+    s3.objects[native.release_prefix(lock) + 'pages/' + page + '/returned_original.bin'] = b'changed'
+    monkeypatch.setattr(native, 'connection', lambda: (s3, 'bucket'))
+    with pytest.raises(HTTPException, match='hash mismatch'):
+        routes.build_n88_provisional_labels(routes.Release(release_id=n87_id))
+    assert not any(key.startswith(routes.N88_LABELS) for key in s3.objects)
+
+
+def test_registration_approval_can_be_traced_to_source_lock(monkeypatch):
+    s3, n87_id, _, _ = make_source(with_registration_review=True)
+    monkeypatch.setattr(native, 'connection', lambda: (s3, 'bucket'))
+    result = routes.build_n88_provisional_labels(routes.Release(release_id=n87_id))
+    assert result['pages'][0]['mask_approval_verified'] is True
+    assert result['pages'][0]['registration_review_verified'] is True
+
+
+def test_post_lock_labels_reject_mutated_release_metadata(monkeypatch):
+    s3, n87_id, lock, page = make_source()
+    key = native.release_prefix(lock) + 'pages/' + page + '/metadata.json'
+    metadata = json.loads(s3.objects[key])
+    metadata['source_group'] = 'another group'
+    s3.objects[key] = json.dumps(metadata).encode()
+    monkeypatch.setattr(native, 'connection', lambda: (s3, 'bucket'))
+    with pytest.raises(HTTPException, match='source lock'):
+        routes.build_n88_provisional_labels(routes.Release(release_id=n87_id))
+    assert not any(key.startswith(routes.N88_LABELS) for key in s3.objects)
+
+
+def test_post_lock_labels_reject_source_that_read_truth(monkeypatch):
+    s3, n87_id, _, _ = make_source()
+    base = routes.N87 + n87_id + '/'
+    manifest = json.loads(s3.objects[base + 'manifest.json'])
+    manifest['clean_truth_read'] = True
+    data = json.dumps(manifest).encode()
+    s3.objects[base + 'manifest.json'] = data
+    commit = json.loads(s3.objects[base + 'COMMIT.json'])
+    commit['files']['manifest.json'] = routes.sha(data)
+    s3.objects[base + 'COMMIT.json'] = json.dumps(commit).encode()
+    monkeypatch.setattr(native, 'connection', lambda: (s3, 'bucket'))
+    with pytest.raises(HTTPException, match='observable lock'):
+        routes.build_n88_provisional_labels(routes.Release(release_id=n87_id))
+    assert not any(key.startswith(routes.N88_LABELS) for key in s3.objects)
+
+
+def test_n88_cohort_requires_three_verified_source_groups(monkeypatch):
+    from app.a5_dataset_release import a5_n88_training_service as training
+
+    s3 = MemoryS3()
+    release_ids = []
+    for number in range(3):
+        source, n87_id, _, _ = make_source(
+            with_registration_review=True,
+            page=f'page{number}',
+            source_group=f'group{number}',
+        )
+        s3.objects.update(source.objects)
+        monkeypatch.setattr(native, 'connection', lambda: (s3, 'bucket'))
+        label_release = routes.build_n88_provisional_labels(
+            routes.Release(release_id=n87_id))
+        release_ids.append(label_release['release_id'])
+    cohort = training.create_cohort(s3, 'bucket', release_ids)
+    assert cohort['source_groups'] == ['group0', 'group1', 'group2']
+    assert cohort['pages'] == 3
+    assert all(fold['overlap_groups'] == 0 for fold in cohort['folds'])
+
+
+def test_n88_trainer_extracts_ordered_normalised_patches():
+    from app.a5_dataset_release import n88_dataset_builder as builder
+    from app.a5_dataset_release import a5_n88_training_service as training
+
+    arrays = {
+        name: np.zeros((60, 60), dtype=np.dtype(builder.DTYPES[name]))
+        for name in builder.CHANNELS
+    }
+    arrays['observed'].fill(255)
+    arrays['local_normalised'].fill(128)
+    arrays['mask_depth'].fill(16)
+    buffer = io.BytesIO()
+    np.savez_compressed(buffer, **arrays)
+    s3 = MemoryS3()
+    s3.objects['cache'] = buffer.getvalue()
+    cache = training._PageCache(s3, 'bucket', {
+        ('release', 'page1'): {
+            'base': '', 'archive': 'cache', 'archive_hash': routes.sha(buffer.getvalue()),
+        },
+    })
+    frame = pd.DataFrame([{
+        'dataset_id': 'release', 'page': 'page1', 'y': 20, 'x': 20,
+    }])
+    patch = cache.patches(frame)
+    assert patch.shape == (1, 12, 33, 33)
+    assert np.all(patch[0, 0] == 1.0)
+    assert np.allclose(patch[0, 1], 128 / 255)
+    assert np.all(patch[0, 3] == 1.0)
+
+
+def test_page_4d_renders_trainer():
+    app = FastAPI()
+    app.include_router(training_routes.router)
+    response = TestClient(app).get('/api/a5-n88-training/a5-n88-trainer')
+    assert response.status_code == 200
+    assert 'A5_N88 Contextual CNN Trainer' in response.text
+    assert 'Build provisional labels' in response.text

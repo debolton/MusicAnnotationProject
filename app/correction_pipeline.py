@@ -24,7 +24,7 @@ import time
 log = logging.getLogger(__name__)
 
 
-APP_VERSION = "4.8.0-alpha-n88-heavyworker"
+APP_VERSION = "HF-07.0"
 A1_POLICY_ID = "Notebook87-A1-from-frozen-V8.9"
 V78_POLICY_ID = "V7.8-geometry-t80"
 A5_N88_POLICY_ID = "Notebook88-contextual-safe-cleanup-alpha"

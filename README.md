@@ -1,5 +1,5 @@
 ---
-title: Music Annotation HF-06.2 (ALPHA version)
+title: Music Annotation HF-07.0
 emoji: 🎼
 colorFrom: blue
 colorTo: green
@@ -8,7 +8,51 @@ app_port: 7860
 license: mit
 ---
 
-# Music Annotation Removal Tool - HF-06.2 Alpha
+# MART page comparison
+
+The menu's **6. MART page comparison** opens the CPU B0–B5 diagnostic runner
+and displays whole-page outputs with a before/after slider, zoom and proxy
+metrics. It requires `MART_B05_DIAGNOSTICS_ENABLED=1`, the frozen runtime
+assets and a published paired-scan lock, page and source group. Job state is
+process-local and is lost on restart. B0 is a fresh replay, not verified
+historical production output; it supplies N88 with p_print unavailable. B4 and
+B5 use truth at inference and cannot be deployed.
+
+To add challenger outputs, provide all three committed development run IDs:
+p_print final, p_remove whole-model and A5_N88 whole-model. The viewer then
+creates C0–C4 comparisons: exact incumbent pipeline, p_print challenger,
+p_remove challenger, N88 challenger, and all three challengers. C0 is a byte-exact copy
+of B0; C1 and C2 replace p_print and p_remove while preserving B0's N88 inputs.
+C3 uses the N88 trainer's reviewed-seed and p_print channel contract with the
+incumbent p_print model, and C4 combines all three challengers. Challenger
+images and proxy metrics are in-sample whole-development diagnostics; they are
+not independent validation, promotion evidence or proof of historical
+operational equivalence. The report includes model run IDs and the challenger
+operator hash. The page is diagnostic only; it does not promote models or alter
+the operational correction path.
+
+For an already committed N87 release, `POST /api/a5-native/build-n88-provisional-labels`
+with JSON `{"release_id":"..."}`
+replays the paired registration and saves provisional post-lock labels. Its
+manifest identifies the clean-coordinate adaptation, observed coverage, and
+whether registration-review evidence was recorded in the original batch lock.
+New N87 runs read only the observed image and reviewed mask before their
+evidence is committed; older runs do not record that stronger guarantee.
+These labels are not a
+training-ready dataset: registration, label quality and source-group eligibility
+still require audit. This endpoint does not train a model.
+
+Page **4D · A5_N88 contextual trainer** provides the UI for that label build,
+source-group cohort creation and the Notebook 88 12-channel CNN trainer. It
+requires at least three verified source groups, compatible frozen N87 model
+fingerprints and CUDA. PRINT/ANNOTATION samples are capped per page and class;
+UNCERTAIN pixels are excluded from loss. Fold checkpoints and calibrators plus
+an in-sample whole-development model are committed to S3. Results and threshold
+counts are development-only and describe the sampled, heuristic-labelled
+population; they are not promotion evidence. Page 6 can stage these committed
+models for visualization, but replay remains CPU-bound and development-only.
+
+# Music Annotation Removal Tool - HF-07.0
 
 Add in paired scan page ingestion - A5_N88 trainer will require annotated/clean scan pairs to train.  These are not otherwise available through the 'normal' ingestion route as the MART starts from the position that it needs to clean the annotated music, and no clean version exists.
 
@@ -343,7 +387,7 @@ cd MusicAnnotationProject
 Build the image:
 
 ```bash
-docker build -t music-annotation-hf047-alpha .
+docker build -t music-annotation-hf070 .
 ```
 
 Create a local environment file for secrets. Do not commit it:
@@ -366,7 +410,7 @@ Run the container:
 docker run --rm \
   --env-file .env \
   -p 7860:7860 \
-  music-annotation-hf048-alpha
+  music-annotation-hf070
 ```
 
 For an NVIDIA-enabled local container, add the GPU flag only after the NVIDIA Container Toolkit is installed:
@@ -376,7 +420,7 @@ docker run --rm \
   --gpus all \
   --env-file .env \
   -p 7860:7860 \
-  music-annotation-hf047-alpha
+  music-annotation-hf070
 ```
 
 Open:
@@ -456,7 +500,7 @@ Commit the application code, Docker files and required frozen artefacts to the S
 
 ```bash
 git add app frozen Dockerfile requirements.txt README.md
-git commit -m "Deploy HF-04.8 A5-N88 Alpha"
+git commit -m "Deploy HF-07.0"
 git push
 ```
 
@@ -509,7 +553,7 @@ GET /startup-evidence
 
 ```text
 ok: true
-version: 4.8.0-alpha-n88
+version: HF-07.0
 operational_output_stage: A5_N88
 a5_n88_applied_to_operational_output: true
 ```
@@ -537,7 +581,7 @@ node --check app/static/app.js
 Build the Docker image from a clean state:
 
 ```bash
-docker build --no-cache -t music-annotation-hf047-alpha-test .
+docker build --no-cache -t music-annotation-hf070-test .
 ```
 
 ### 2. Health smoke test
@@ -551,7 +595,7 @@ curl --fail --silent http://localhost:7860/health | python -m json.tool
 Confirm:
 
 - `ok` is `true`;
-- the application version is the intended HF-04.8 Alpha version;
+- the application version is HF-07.0;
 - the operational stage is `A5_N88`;
 - A5-N88 is applied to operational output;
 - the bundle and policy identities are non-null;
@@ -706,9 +750,9 @@ Added mandatory startup replay/equivalence evidence and diagnostic comparison of
 
 Added the `/startup-evidence` endpoint for downloading the startup commissioning evidence package. The route fails closed when required evidence is unavailable.
 
-### HF-04.8 Alpha
+### HF-04.8 Alpha (historical)
 
-HF-04.8 Alpha is the deliberate lineage change being tested now:
+HF-04.8 Alpha introduced the deliberate lineage change:
 
 ```text
 A5-v1 / Notebook 91 observed-print-restoration semantics
@@ -722,15 +766,21 @@ Notebook 88 contextual safe-cleanup artefacts
           tested after Notebook 87 A1
 ```
 
-The objective is to determine empirically whether Notebook 88 provides the intended cleaning improvement over A1 on production-like annotated pages without damaging printed notation.
+The objective was to determine empirically whether Notebook 88 improves on A1 for production-like annotated pages without damaging printed notation.
 
 ## Status and limitations
 
-HF-04.8 is an **Alpha experiment**.
+HF-07.0 adds development training and whole-page challenger visualization, but
+does not promote a model or establish independent validation.
 
-It does **not** establish that Notebook 88 passed its original development safety gates, nor does it constitute a production promotion decision. The project history requires challengers to remain separately versioned, preserve the incumbent, and avoid automatic promotion.
+The available evidence does **not** establish that Notebook 88 passed its
+original development safety gates, nor does it constitute a production
+promotion decision. The project history requires challengers to remain
+separately versioned, preserve the incumbent, and avoid automatic promotion.
 
-The Alpha should therefore be evaluated by comparing the actual A1 and A5-N88 page outputs and retaining the diagnostic/evidence package for each reviewed page.
+Trainer outputs and C0–C4 replays remain development-only; they should be
+reviewed against whole-page outputs and retained with their diagnostic
+evidence.
 
 ## Software License — MIT
 

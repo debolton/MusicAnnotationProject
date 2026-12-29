@@ -22,6 +22,75 @@ DTYPES = dict(observed='uint8', a1='uint8', paper='uint8', reviewed_mask='uint8'
 LABELS = {'PRINT':0,'ANNOTATION':1,'UNCERTAIN':2}
 PATCH, SEED, MAX_PER_PAGE_CLASS = 33, 42, 25000
 
+
+def registered_observed_validity(source_shape, target_shape, homography):
+    """Coverage of a returned scan warped into the published clean-page canvas."""
+    for shape in (source_shape, target_shape):
+        if (len(shape) != 2 or any(isinstance(v, bool) or not isinstance(v, (int, np.integer))
+                                   or v <= 0 for v in shape)):
+            raise ValueError('Registration requires positive 2-D image dimensions')
+    matrix = np.asarray(homography, dtype=np.float64)
+    if (matrix.shape != (3, 3) or not np.isfinite(matrix).all()
+            or np.linalg.matrix_rank(matrix) != 3):
+        raise ValueError('Registration requires a finite invertible homography')
+    source = np.full(tuple(source_shape), 255, dtype=np.uint8)
+    return cv2.warpPerspective(source, matrix, (target_shape[1], target_shape[0]),
+                               flags=cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT,
+                               borderValue=0) > 0
+
+
+def notebook87_truth_labels(clean, observed, ambiguous, truth_valid, tolerance_radius):
+    """Reproduce Notebook 87's truth classes in an already registered coordinate system."""
+    clean = np.asarray(clean)
+    observed = np.asarray(observed)
+    ambiguous = np.asarray(ambiguous)
+    truth_valid = np.asarray(truth_valid)
+    if (clean.ndim != 2 or clean.dtype != np.uint8 or observed.dtype != np.uint8
+            or observed.shape != clean.shape or ambiguous.shape != clean.shape
+            or truth_valid.shape != clean.shape):
+        raise ValueError('Truth inputs must be aligned 2-D images and masks')
+    if (not np.isin(ambiguous, (0, 1, 255)).all()
+            or not np.isin(truth_valid, (0, 1, 255)).all()):
+        raise ValueError('Truth masks must be binary')
+    if isinstance(tolerance_radius, bool) or not isinstance(tolerance_radius, (int, np.integer)) or tolerance_radius < 1:
+        raise ValueError('A positive integer registration tolerance is required')
+    candidates = ambiguous.astype(bool)
+    valid = truth_valid.astype(bool)
+    ink = cv2.adaptiveThreshold(clean, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                                cv2.THRESH_BINARY_INV, 41, 15) > 0
+    size = 2 * int(tolerance_radius) + 1
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
+    near_ink = cv2.dilate(ink.astype(np.uint8), kernel) > 0
+    printed = candidates & valid & near_ink
+    annotation = candidates & valid & (observed < 200) & ~near_ink
+    uncertain = candidates & ~(printed | annotation)
+    labels = np.full(clean.shape, -1, dtype=np.int8)
+    labels[printed] = LABELS['PRINT']
+    labels[annotation] = LABELS['ANNOTATION']
+    labels[uncertain] = LABELS['UNCERTAIN']
+    return labels
+
+
+def paired_truth_labels(clean, observed, returned_original, homography, ambiguous):
+    """Derive provisional labels in clean coordinates after an exact registration replay."""
+    clean = np.asarray(clean)
+    observed = np.asarray(observed)
+    returned_original = np.asarray(returned_original)
+    if (clean.ndim != 2 or clean.dtype != np.uint8
+            or observed.shape != clean.shape or observed.dtype != np.uint8
+            or returned_original.ndim != 2 or returned_original.dtype != np.uint8):
+        raise ValueError('Expected aligned grayscale images and original returned scan')
+    valid = registered_observed_validity(returned_original.shape, clean.shape, homography)
+    matrix = np.asarray(homography, dtype=np.float64)
+    replay = cv2.warpPerspective(returned_original, matrix, (clean.shape[1], clean.shape[0]),
+                                 flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_CONSTANT,
+                                 borderValue=255)
+    if not np.array_equal(replay, observed):
+        raise ValueError('Homography does not reproduce the aligned returned scan')
+    # One clean-pixel radius is expressed directly on the clean-coordinate canvas.
+    return notebook87_truth_labels(clean, observed, ambiguous, valid, 1), valid
+
+
 def require(ok, msg):
     if not ok: raise RuntimeError(msg)
 def sha(path):

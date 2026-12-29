@@ -149,10 +149,12 @@ def image(data, name):
     return a
 
 
-def verified_files(s3, bucket, lock, page, m):
+def verified_files(s3, bucket, lock, page, m, *, filenames=REQUIRED):
     base = release_prefix(lock) + "pages/" + page + "/"
     files, arrays = {}, {}
-    for filename in REQUIRED:
+    for filename in filenames:
+        if filename not in REQUIRED:
+            raise HTTPException(422, f"{page}: unsupported evidence file")
         expected = m["files"].get(filename)
         if not isinstance(expected, str) or not HEX.fullmatch(expected):
             raise HTTPException(422, f"{page}: missing SHA-256 for {filename}")
@@ -171,7 +173,8 @@ def verified_files(s3, bucket, lock, page, m):
                 raise HTTPException(422, f"{page}: invalid homography JSON") from exc
     if len({a.shape for a in arrays.values()}) != 1:
         raise HTTPException(409, f"{page}: image shape mismatch")
-    if not np.isin(arrays["authoritative_mask.png"], [0, 255]).all():
+    if ("authoritative_mask.png" in arrays
+            and not np.isin(arrays["authoritative_mask.png"], [0, 255]).all()):
         raise HTTPException(409, f"{page}: nonbinary authoritative mask")
     return files
 
