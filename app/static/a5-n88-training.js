@@ -34,13 +34,14 @@
       const select = $('n87-source');
       select.replaceChildren(new Option('Select an N87 release', ''));
       for (const source of response.sources) {
-        const labelState = source.labels_built ? ' · labels already built' : '';
+        const labelState = source.labels_built ? ' · labels already built'
+          : source.no_labels_exist ? ' · no labels exist' : '';
         const option = new Option(
           `${source.pages} page(s) · ${String(source.source_lock || '').slice(0, 12)} · ` +
           `${source.release_id.slice(0, 12)}${labelState}`,
           source.release_id
         );
-        option.disabled = source.labels_built;
+        option.disabled = source.labels_built || source.no_labels_exist;
         select.add(option);
       }
       $('source-status').textContent = `${response.sources.length} committed N87 release(s).`;

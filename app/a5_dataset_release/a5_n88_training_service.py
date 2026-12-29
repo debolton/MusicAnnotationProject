@@ -147,6 +147,7 @@ def list_n87_sources(s3, bucket):
             'pages': len(manifest.get('pages', [])),
             'status': manifest.get('status'),
             'labels_built': release_id in labelled_sources,
+            'no_labels_exist': selfserve.no_labels_exist(s3, bucket, release_id),
         })
     return {'sources': result}
 

@@ -12,6 +12,7 @@ from app.a5_dataset_release import a5_native_pipeline as native
 from app.a5_dataset_release import a5_n87_replacement
 from app.a5_dataset_release import a5_selfserve_routes as routes
 from app.a5_dataset_release import a5_n88_training_routes as training_routes
+from app.a5_dataset_release import a5_n88_training_service as training
 
 
 class MemoryS3:
@@ -114,7 +115,8 @@ def make_source(with_registration_review=False, page='page1', source_group='grou
     }
     source = {
         'source_identity.json': json.dumps({'source_lock': lock, 'selected_pages': [page],
-                                             'post_lock_truth': False}).encode(),
+                                             'post_lock_truth': False,
+                                             'training_authorised': False}).encode(),
         'manifest.json': json.dumps(manifest).encode(),
         page + '/observed.png': inputs['returned_aligned.png'],
         page + '/reviewed_seed.png': inputs['authoritative_mask.png'],
@@ -142,6 +144,10 @@ def test_post_lock_labels_are_published_as_provisional(monkeypatch):
         assert data['labels'][30, 30] == 0
         assert data['labels'][10, 10] == 1
     assert base + 'COMMIT.json' in s3.objects
+    source = training.list_n87_sources(s3, 'bucket')['sources'][0]
+    assert source['labels_built'] is True
+    assert source['no_labels_exist'] is False
+    assert not any(key.startswith(routes.N88_LABEL_OUTCOMES) for key in s3.objects)
 
 
 def test_unlabelled_pages_are_skipped_while_other_pages_are_published(monkeypatch):
@@ -219,6 +225,8 @@ def test_all_unlabelled_pages_return_skip_result_without_publishing(monkeypatch,
         commit['files'][name] = routes.sha(s3.objects[base + name])
     s3.objects[base + 'COMMIT.json'] = json.dumps(commit).encode()
     monkeypatch.setattr(native, 'connection', lambda: (s3, 'bucket'))
+    monkeypatch.setattr(training_routes, 'connection', lambda: (s3, 'bucket'))
+    assert training.list_n87_sources(s3, 'bucket')['sources'][0]['no_labels_exist'] is False
     result = routes.build_n88_provisional_labels(routes.Release(release_id=n87_id))
     assert result['status'] == 'NO_SUPERVISED_PAGES'
     assert result['pages'] == []
@@ -228,6 +236,41 @@ def test_all_unlabelled_pages_return_skip_result_without_publishing(monkeypatch,
     }]
     assert 'release_id' not in result
     assert not any(key.startswith(routes.N88_LABELS) for key in s3.objects)
+    assert json.loads(s3.objects[routes.N88_LABEL_OUTCOMES + n87_id + '.json']) == result
+    source = training.list_n87_sources(s3, 'bucket')['sources'][0]
+    assert source['no_labels_exist'] is True
+    assert source['labels_built'] is False
+    assert training.list_datasets(s3, 'bucket') == {'datasets': []}
+    for build, request in [
+        (routes.build_n88_provisional_labels, routes.Release(release_id=n87_id)),
+        (training_routes.build_labels, training_routes.LabelRequest(release_id=n87_id)),
+    ]:
+        with pytest.raises(HTTPException) as exc:
+            build(request)
+        assert exc.value.status_code == 409
+        assert exc.value.detail == 'No labels exist for this N87 release'
+
+
+def test_no_label_outcome_does_not_hide_storage_errors():
+    class UnavailableS3(MemoryS3):
+        def get_object(self, **kwargs):
+            error = RuntimeError('AccessDenied')
+            error.response = {'Error': {'Code': 'AccessDenied'}}
+            raise error
+
+    with pytest.raises(HTTPException, match='AccessDenied') as exc:
+        routes.no_labels_exist(UnavailableS3(), 'bucket', 'a' * 64)
+    assert exc.value.status_code == 502
+
+
+def test_no_label_outcome_rejects_wrong_source():
+    s3 = MemoryS3()
+    s3.objects[routes.N88_LABEL_OUTCOMES + 'a' * 64 + '.json'] = json.dumps({
+        'status': 'NO_SUPERVISED_PAGES', 'source_n87_release': 'b' * 64,
+        'pages': [], 'training_ready': False,
+    }).encode()
+    with pytest.raises(HTTPException, match='Invalid N88 label outcome'):
+        routes.no_labels_exist(s3, 'bucket', 'a' * 64)
 
 
 def test_legacy_n87_roster_is_derived_from_verified_manifest(monkeypatch):
