@@ -20,6 +20,7 @@ from . import a5_native_pipeline as native
 router = APIRouter(prefix='/api/a5-native', tags=['A5 self-serve'])
 N87 = 'music_annotation_evidence/a5_n87/releases/'
 N88 = 'music_annotation_evidence/a5_n88/datasets/'
+N88_LABELS = 'music_annotation_evidence/a5_n88/provisional_labels/'
 PREMOVE = 'music_annotation_evidence/v89_p_remove/datasets/'
 RECON = 'music_annotation_evidence/v89_p_print/reconciliation/v1/'
 
@@ -126,6 +127,10 @@ def publish_n87(req: Pages):
     if missing:
         raise HTTPException(503, 'N87 runtime assets missing: ' + ', '.join(missing))
     s3, bucket, commit = native.selected(req)
+    source_lock = paired_source_lock(s3, bucket, req.lock_id)
+    locked_pages = {row.get('page'): row for row in source_lock['pages']}
+    if not set(req.pages).issubset(locked_pages):
+        raise HTTPException(409, 'Paired source lock page roster mismatch')
     # Server-side duplicate guard; the dropdown is not an authority boundary.
     if req.lock_id in native.n87_completed_sources(s3, bucket):
         raise HTTPException(409, 'N87 evidence already committed for this published release')
@@ -135,7 +140,15 @@ def publish_n87(req: Pages):
         for page in sorted(req.pages):
             m = native.metadata(s3, bucket, req.lock_id, page)
             native.approved(m, page)
-            files = native.verified_files(s3, bucket, req.lock_id, page, m)
+            registration = locked_pages[page].get('registration_review') or {}
+            if (registration.get('accepted') is not True
+                    or registration.get('aligned_sha256') != m['files'].get('returned_aligned.png')
+                    or registration.get('homography_sha256') != m['files'].get('homography.json')):
+                raise HTTPException(409, f'{page}: registration approval is missing or changed')
+            files = native.verified_files(
+                s3, bucket, req.lock_id, page, m,
+                filenames=('returned_aligned.png', 'authoritative_mask.png'),
+            )
             observed = root / (page + '_observed.png')
             seed = root / (page + '_reviewed.png')
             observed.write_bytes(files['returned_aligned.png'])
@@ -173,7 +186,7 @@ def publish_n87(req: Pages):
                     raise RuntimeError('Could not persist ambiguous map')
             (out / 'source_identity.json').write_text(json.dumps({
                 'source_lock': req.lock_id, 'selected_pages': sorted(req.pages), 'post_lock_truth': False,
-                'training_authorised': False,
+                'training_authorised': False, 'observable_only_inputs': True,
             }))
             identity = sha((req.lock_id + uuid.uuid4().hex).encode())
             publish(s3, bucket, N87 + identity + '/', out)
@@ -239,6 +252,221 @@ def build_n88(req: Release):
         publish(s3, bucket, N88 + identity + '/', out)
         _invalidate_inventory()
         return {'dataset_id': identity, **manifest}
+
+
+def paired_source_lock(s3, bucket, lock):
+    """Find the original prepared lock and verify its content-addressed payload."""
+    base = native.PREFIX.removesuffix('releases/') + 'batches/'
+    token = None
+    matches = []
+    while True:
+        args = {'Bucket': bucket, 'Prefix': base, 'MaxKeys': 1000}
+        if token:
+            args['ContinuationToken'] = token
+        response = s3.list_objects_v2(**args)
+        for item in response.get('Contents', []):
+            key = item['Key']
+            match = re.fullmatch(re.escape(base) + r'([a-f0-9]{32})/manifest\.json', key)
+            if not match:
+                continue
+            batch = native.json_at(s3, bucket, key)
+            if (batch.get('batch_id') == match.group(1)
+                    and batch.get('lock_id') == lock and batch.get('state') == 'PUBLISHED'):
+                matches.append(match.group(1))
+        if not response.get('IsTruncated'):
+            break
+        token = response.get('NextContinuationToken')
+        if not token:
+            raise HTTPException(502, 'Incomplete paired batch listing')
+    if len(matches) != 1:
+        raise HTTPException(409, 'Cannot uniquely trace paired release to its published batch')
+    document = native.json_at(s3, bucket, base + matches[0] + '/locks/' + lock + '.json')
+    payload = document.get('payload')
+    if not isinstance(payload, dict):
+        raise HTTPException(409, 'Invalid paired source lock')
+    canonical = json.dumps(payload, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()
+    if (document.get('lock_id') != lock or sha(canonical) != lock
+            or payload.get('schema') != 'paired-scans-v1'
+            or payload.get('batch_id') != matches[0]
+            or not isinstance(payload.get('pages'), list)
+            or any(not isinstance(page, dict) for page in payload['pages'])):
+        raise HTTPException(409, 'Paired source lock does not match release')
+    return payload
+
+
+@router.post('/build-n88-provisional-labels')
+def build_n88_provisional_labels(req: Release):
+    """Create post-lock diagnostic labels, never a training-authorised dataset."""
+    from . import n88_dataset_builder as builder
+    import pandas as pd
+
+    if not native.HEX.fullmatch(req.release_id):
+        raise HTTPException(422, 'Invalid N87 release ID')
+    s3, bucket = native.connection()
+    if req.release_id not in list_commits(s3, bucket, N87):
+        raise HTTPException(404, 'N87 evidence not committed')
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        src, out = root / 'source', root / 'output'
+        restore(s3, bucket, N87 + req.release_id + '/', src)
+        identity = json.loads((src / 'source_identity.json').read_text())
+        manifest = json.loads((src / 'manifest.json').read_text())
+        lock, pages = identity.get('source_lock'), identity.get('selected_pages')
+        if (not isinstance(lock, str) or not native.HEX.fullmatch(lock)
+                or not isinstance(pages, list) or not pages
+                or not all(native.valid_page(page) for page in pages)
+                or len(pages) != len(set(pages))
+                or identity.get('post_lock_truth') is not False
+                or manifest.get('schema') != 'a5-n87-a1-evidence-v3'
+                or manifest.get('clean_truth_read') is not False
+                or manifest.get('model_training') is not False):
+            raise HTTPException(409, 'N87 observable lock is invalid')
+        records = manifest.get('pages')
+        if (not isinstance(records, list) or any(not isinstance(r, dict) for r in records)
+                or len(records) != len(pages)
+                or {r.get('page') for r in records} != set(pages)):
+            raise HTTPException(409, 'N87 page roster mismatch')
+        native.committed(s3, bucket, lock)
+        source_lock = paired_source_lock(s3, bucket, lock)
+        locked_pages = source_lock['pages']
+        if (len(locked_pages) != len({row.get('page') for row in locked_pages})
+                or not set(pages).issubset({row.get('page') for row in locked_pages})):
+            raise HTTPException(409, 'Paired source lock page roster mismatch')
+        locked_by_page = {row['page']: row for row in locked_pages}
+        available = native.list_pages(s3, bucket, lock)
+        if not set(pages).issubset(available):
+            raise HTTPException(409, 'Paired release page roster mismatch')
+        out.mkdir()
+        audit = []
+        training_rows = []
+        cache_root = out / 'observable_channel_cache'
+        cache_root.mkdir()
+        for record in sorted(records, key=lambda row: row['page']):
+            page = record['page']
+            m = native.metadata(s3, bucket, lock, page)
+            native.approved(m, page)
+            locked = locked_by_page[page]
+            if (m['files'] != locked.get('files')
+                    or m['source_group'] != source_lock.get('source_group')
+                    or locked.get('review', {}).get('approved') is not True
+                    or locked.get('review', {}).get('mask_sha256') != m['files'].get('authoritative_mask.png')):
+                raise HTTPException(409, f'{page}: published metadata differs from approved source lock')
+            files = native.verified_files(s3, bucket, lock, page, m)
+            if (record.get('source_group') != m['source_group']
+                    or record.get('observed_sha256') != sha(files['returned_aligned.png'])
+                    or record.get('reviewed_mask_sha256') != sha(files['authoritative_mask.png'])
+                    or sha((src / page / 'observed.png').read_bytes()) != sha(files['returned_aligned.png'])
+                    or sha((src / page / 'reviewed_seed.png').read_bytes()) != sha(files['authoritative_mask.png'])):
+                raise HTTPException(409, f'{page}: N87 inputs do not match paired evidence')
+            for name in ('arrays.npz', 'A1_BASELINE.png'):
+                if sha((src / page / name).read_bytes()) != (record.get('outputs') or {}).get(name):
+                    raise HTTPException(409, f'{page}: N87 output mismatch for {name}')
+            originals = {}
+            for name in ('clean_original.bin', 'returned_original.bin'):
+                expected = m['files'].get(name)
+                if not isinstance(expected, str) or not native.HEX.fullmatch(expected):
+                    raise HTTPException(409, f'{page}: missing {name} hash')
+                raw = native.read(s3, bucket, native.release_prefix(lock) + 'pages/' + page + '/' + name)
+                if sha(raw) != expected:
+                    raise HTTPException(409, f'{page}: {name} hash mismatch')
+                image = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_GRAYSCALE)
+                if image is None or image.ndim != 2 or image.size > 28_000_000:
+                    raise HTTPException(422, f'{page}: invalid original scan')
+                originals[name] = image
+            clean = native.image(files['clean.png'], 'clean.png')
+            observed = native.image(files['returned_aligned.png'], 'returned_aligned.png')
+            if not np.array_equal(clean, originals['clean_original.bin']):
+                raise HTTPException(409, f'{page}: clean raster does not match original')
+            with np.load(src / page / 'arrays.npz', allow_pickle=False) as arrays:
+                if 'ambiguous' not in arrays.files:
+                    raise HTTPException(409, f'{page}: missing N87 candidates')
+                ambiguous = arrays['ambiguous']
+            try:
+                labels, valid = builder.paired_truth_labels(
+                    clean, observed, originals['returned_original.bin'],
+                    json.loads(files['homography.json']), ambiguous,
+                )
+            except (ValueError, TypeError, cv2.error) as exc:
+                raise HTTPException(409, f'{page}: invalid registration or candidates: {exc}') from exc
+            dest = out / page
+            dest.mkdir()
+            np.savez_compressed(dest / 'labels.npz', labels=labels, observed_valid=valid)
+            ambiguous_mask = (ambiguous > 0).astype(np.uint8)
+            if not cv2.imwrite(str(dest / 'ambiguous.png'), ambiguous_mask * 255):
+                raise HTTPException(500, f'{page}: could not save candidate map')
+            if not cv2.imwrite(str(dest / 'observed.png'), observed):
+                raise HTTPException(500, f'{page}: could not save observed image')
+            if not cv2.imwrite(str(dest / 'reviewed_seed.png'),
+                               native.image(files['authoritative_mask.png'], 'authoritative_mask.png')):
+                raise HTTPException(500, f'{page}: could not save reviewed mask')
+            (dest / 'A1_BASELINE.png').write_bytes((src / page / 'A1_BASELINE.png').read_bytes())
+            truth_rows = np.argwhere(labels >= 0)
+            truth = pd.DataFrame({'y': truth_rows[:, 0], 'x': truth_rows[:, 1]})
+            arrays_path = src / page / 'arrays.npz'
+            with np.load(arrays_path, allow_pickle=False) as arrays:
+                values = {key: arrays[key] for key in arrays.files}
+            np.savez_compressed(dest / 'arrays.npz', **values)
+            channels = builder.build_channels(dest, truth)
+            builder.save_channel_cache(cache_root / page, channels)
+            candidate_rows = np.argwhere((labels == builder.LABELS['PRINT'])
+                                         | (labels == builder.LABELS['ANNOTATION']))
+            sampled_counts = {}
+            for label in (builder.LABELS['PRINT'], builder.LABELS['ANNOTATION']):
+                selected = candidate_rows[labels[tuple(candidate_rows.T)] == label]
+                if len(selected) > builder.MAX_PER_PAGE_CLASS:
+                    selected = selected[np.random.default_rng(builder.SEED + label).choice(
+                        len(selected), builder.MAX_PER_PAGE_CLASS, replace=False)]
+                sampled_counts[label] = len(selected)
+                training_rows.extend({
+                    'page': page, 'source_group': m['source_group'],
+                    'y': int(y), 'x': int(x), 'label': int(label),
+                } for y, x in selected)
+            registration_review = locked.get('registration_review') or {}
+            review_verified = (
+                registration_review.get('accepted') is True
+                and registration_review.get('aligned_sha256') == m['files']['returned_aligned.png']
+                and registration_review.get('homography_sha256') == m['files']['homography.json']
+            )
+            audit.append({
+                'page': page, 'source_group': m['source_group'],
+                'paired_file_sha256': m['files'], 'mask_approval_verified': True,
+                'registration_review_verified': review_verified,
+                'observed_valid_fraction': float(valid.mean()),
+                'print': int((labels == builder.LABELS['PRINT']).sum()),
+                'annotation': int((labels == builder.LABELS['ANNOTATION']).sum()),
+                'uncertain': int((labels == builder.LABELS['UNCERTAIN']).sum()),
+                'supervised_print_sampled': sampled_counts[builder.LABELS['PRINT']],
+                'supervised_annotation_sampled': sampled_counts[builder.LABELS['ANNOTATION']],
+            })
+        if not training_rows:
+            raise HTTPException(422, 'No supervised candidate pixels')
+        pd.DataFrame(training_rows).to_parquet(out / 'training_rows.parquet', index=False)
+        (out / 'channel_schema.json').write_text(json.dumps({
+            'channels': list(builder.CHANNELS), 'patch': 33,
+            'labels': builder.LABELS, 'excluded_from_loss': [builder.LABELS['UNCERTAIN']],
+            'cache_format': 'npz-deflate-lossless-v1',
+        }, indent=2))
+        result = {
+            'schema': 'a5-n88-provisional-labels-v1',
+            'source_n87_release': req.release_id, 'source_lock': lock,
+            'n87_model_identity': {
+                'checkpoint_sha256': manifest.get('checkpoint_sha256'),
+                'v89_operator_sha256': manifest.get('v89_operator_sha256'),
+                'settings': manifest.get('n87_settings'),
+            },
+            'observable_only_inputs_recorded': identity.get('observable_only_inputs') is True,
+            'coordinate_system': 'paired-clean-canvas',
+            'label_policy': 'notebook87-adapted-clean-canvas-radius-1',
+            'observed_validity': 'returned-to-clean-nearest-neighbour',
+            'training_ready': False, 'labels_are_provisional': True,
+            'blockers': ['Truth labels are heuristic and remain provisional',
+                         'Source-group eligibility is checked when a training cohort is created'],
+            'pages': audit,
+        }
+        (out / 'manifest.json').write_text(json.dumps(result, indent=2))
+        release_id = sha((req.release_id + sha((out / 'manifest.json').read_bytes())).encode())
+        publish(s3, bucket, N88_LABELS + release_id + '/', out)
+        return {'release_id': release_id, **result}
 
 
 def _verified_file(s3, bucket, prefix, commit, filename):

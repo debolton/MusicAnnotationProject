@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>A5_N88 Contextual Trainer</title>
+  <link href="/static/icons/favicon.ico" rel="icon" type="image/x-icon">
+  <link href="/static/style.css" rel="stylesheet">
+  <link href="/static/control-centre/suite-nav.css" rel="stylesheet">
+  <link href="/static/paired-scan-ingestion/paired-scan-ingestion.css" rel="stylesheet">
+</head>
+<body>
+  {% include 'partials/header.html' %}
+  <main>
+    {% include 'partials/control_centre_nav.html' %}
+    <header>
+      <h1>A5_N88 Contextual CNN Trainer · Page 4D</h1>
+      <p>Source-grouped, development-only training on post-lock paired-scan labels. No model is promoted automatically.</p>
+    </header>
+
+    <section>
+      <h2>Important label caveat</h2>
+      <p>Current labels are provisional Notebook 87-style labels derived from approved paired scans and exact registration replay. The paired workflow’s recorded registration acceptance and mask approval are verified against its immutable source lock. UNCERTAIN pixels are excluded from supervised training. Review label audits and visible page comparisons before treating any result as meaningful; in-sample whole-model results are not generalisation evidence.</p>
+    </section>
+
+    <section>
+      <h2>1. Create post-lock labels from paired-scan evidence</h2>
+      <p>Choose a committed N87 observable-only release. The builder verifies the published batch lock, accepted registration decision, mask approval, original scans and exact homography replay before reading clean truth. It commits a development-only label and channel-cache release.</p>
+      <label for="n87-source">Committed N87 release</label>
+      <select id="n87-source">
+        <option value="">Load releases...</option>
+      </select>
+      <button id="build-labels" type="button" disabled>Build provisional labels</button>
+      <button id="refresh-sources" type="button">Refresh N87 releases</button>
+      <p id="source-status" role="status"></p>
+      <pre id="label-report"></pre>
+    </section>
+
+    <section>
+      <h2>2. Labelled paired-scan releases</h2>
+      <button id="refresh" type="button">Refresh releases</button>
+      <div id="release-list" role="group" aria-label="Provisional N88 label releases"></div>
+      <p id="release-status" role="status"></p>
+      <button id="create-cohort" type="button" disabled>Create source-group cohort</button>
+      <pre id="cohort-report"></pre>
+    </section>
+
+    <section>
+      <h2>3. Train N88 grouped folds and whole-development model</h2>
+      <p>Uses the Notebook 88 12-channel, 33×33 CNN (AdamW, 12 epochs, batch 512) and source-group held-out folds. A CUDA GPU is required. The cohort must include at least three source groups and both PRINT and ANNOTATION samples.</p>
+      <label for="cohort-id">Cohort ID</label>
+      <input id="cohort-id" type="text" readonly spellcheck="false">
+      <button id="train" type="button" disabled>Train grouped folds + whole model</button>
+      <button id="cancel" type="button" disabled>Cancel active run</button>
+      <p id="run-status" role="status"></p>
+      <progress id="progress" max="100" value="0" hidden></progress>
+      <h3>Run result</h3>
+      <pre id="result-report"></pre>
+    </section>
+  </main>
+  {% include 'partials/footer.html' %}
+  <script src="/static/a5-n88-training.js" defer></script>
+  <script src="/static/control-centre/suite-nav.js" defer></script>
+</body>
+</html>

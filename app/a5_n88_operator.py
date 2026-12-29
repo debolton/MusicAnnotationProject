@@ -306,6 +306,7 @@ def _build_channels(
     p_print_value: Array,
     p_print_available: Array,
     channel_names: Sequence[str],
+    depth_divisor: Optional[float] = None,
 ) -> Dict[str, Array]:
     shape = observed.shape
     mask = authoritative_mask.astype(bool)
@@ -326,10 +327,12 @@ def _build_channels(
         5,
     ).astype(np.float32)
 
-    max_depth = float(depth.max())
-
-    if max_depth > 0:
-        depth /= max_depth
+    if depth_divisor is None:
+        max_depth = float(depth.max())
+        if max_depth > 0:
+            depth /= max_depth
+    else:
+        depth = np.clip(depth / depth_divisor, 0.0, 1.0)
 
     edge = (
         cv2.Canny(observed, 70, 170) > 0
@@ -635,6 +638,7 @@ class A5N88Runner:
         p_print_value: Optional[Array] = None,
         p_print_available: Optional[Array] = None,
         eligible_mask: Optional[Array] = None,
+        reviewed_mask: Optional[Array] = None,
     ) -> A5N88Result:
         observed = _as_gray_u8("observed", observed)
         shape = observed.shape
@@ -652,6 +656,11 @@ class A5N88Runner:
         authority = _as_bool(
             "authoritative_mask",
             authoritative_mask,
+            shape,
+        )
+        channel_mask = authority if reviewed_mask is None else _as_bool(
+            "reviewed_mask",
+            reviewed_mask,
             shape,
         )
         ambiguous = _as_bool(
@@ -720,6 +729,14 @@ class A5N88Runner:
                 "eligible_mask contains pixels outside ambiguous_mask."
             )
 
+        channel_paper = paper
+        channel_support = (horizontal, vertical, compact)
+        if reviewed_mask is not None:
+            from app.a5_dataset_release.n88_dataset_builder import background, support
+
+            channel_paper = background(observed, channel_mask)
+            channel_support = support(observed, channel_mask)
+
         ys, xs = np.where(eligible)
 
         probability = np.full(
@@ -762,16 +779,15 @@ class A5N88Runner:
 
         channels = _build_channels(
             observed,
-            authority,
+            channel_mask,
             ambiguous,
-            paper,
-            horizontal,
-            vertical,
-            compact,
+            channel_paper,
+            *channel_support,
             p_ann,
             p_print,
             p_print_available_value,
             self.channel_names,
+            16.0 if reviewed_mask is not None else None,
         )
 
         fold_probabilities = []
@@ -941,6 +957,7 @@ def run_a5_n88(
     p_print_value: Optional[Array] = None,
     p_print_available: Optional[Array] = None,
     eligible_mask: Optional[Array] = None,
+    reviewed_mask: Optional[Array] = None,
     config: Optional[A5N88Config] = None,
 ) -> A5N88Result:
     """Compatibility wrapper that creates a runner for one page."""
@@ -957,6 +974,7 @@ def run_a5_n88(
         p_print_value=p_print_value,
         p_print_available=p_print_available,
         eligible_mask=eligible_mask,
+        reviewed_mask=reviewed_mask,
     )
 
 
