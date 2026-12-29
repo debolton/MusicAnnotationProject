@@ -20,6 +20,7 @@ async function refresh(){
     });
     const counts=new Map();
     for(const [,name] of labels)counts.set(name,(counts.get(name)||0)+1);
+    labels.sort((a,b)=>a[1].localeCompare(b[1],undefined,{sensitivity:'base'})||a[0].localeCompare(b[0]));
     for(const [id,name] of labels){
       const label=document.createElement('label'),check=document.createElement('input');
       check.type='checkbox';check.value=id;check.addEventListener('change',update);

@@ -48,6 +48,17 @@ function setup(fetch, batch = '', timers = {setTimeout, clearTimeout}) {
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const response = data => ({ok: true, json: async () => data});
 
+test('batch selector sorts names while preserving IDs and excluding published batches', async () => {
+  const ui = setup(async () => response({batches: [
+    {batch_id: 'a', name: 'Winter', pages: 1, state: 'DRAFT'},
+    {batch_id: 'b', name: 'summer', pages: 2, state: 'PREPARED'},
+    {batch_id: 'c', name: 'Alpha', pages: 1, state: 'PUBLISHED'},
+    {batch_id: 'd', name: 'Autumn', pages: 1, state: 'DRAFT'}
+  ]}));
+  await settle();
+  assert.deepEqual(ui['psi-batches'].children.map(option => option.value), ['', 'd', 'b', 'a']);
+});
+
 test('shows readiness and keeps finish disabled while publishing or after deselection', async () => {
   const batches = [
     {batch_id: 'draft', name: 'Draft', pages: 2, state: 'DRAFT'},

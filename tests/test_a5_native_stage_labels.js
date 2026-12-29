@@ -54,9 +54,18 @@ test('stage selectors show batch and page names but keep hash IDs as option valu
                 {lock_id: secondLock, batch_name: 'Winter scans', pages},
                 {lock_id: thirdLock, batch_name: 'Summer scans', pages}
               ],
-              n88: [{release_id: releaseId, lock_id: firstLock, batch_name: 'Winter scans', pages}],
-              pprint: [{dataset_id: datasetId, lock_id: firstLock, pages, status: 'ready'}],
-              premove: [{dataset_id: releaseId, n87_id: releaseId, lock_id: firstLock, pages}],
+              n88: [
+                {release_id: releaseId, lock_id: firstLock, batch_name: 'Winter scans', pages},
+                {release_id: thirdLock, lock_id: firstLock, batch_name: 'Summer scans', pages}
+              ],
+              pprint: [
+                {dataset_id: datasetId, lock_id: firstLock, pages, status: 'ready'},
+                {dataset_id: thirdLock, lock_id: firstLock, pages: ['Another page'], status: 'ready'}
+              ],
+              premove: [
+                {dataset_id: releaseId, n87_id: releaseId, lock_id: firstLock, pages},
+                {dataset_id: thirdLock, n87_id: releaseId, lock_id: firstLock, pages: ['Another page']}
+              ],
               historical_unverified: 0
             };
           }
@@ -82,18 +91,22 @@ test('stage selectors show batch and page names but keep hash IDs as option valu
   assert.deepEqual(
     elements.release.children.slice(1).map(option => [option.text, option.value]),
     [
+      ['Summer scans · Page Alpha', thirdLock],
       [`Winter scans · Page Alpha · ${firstLock.slice(-8)}`, firstLock],
       [`Winter scans · Page Alpha · ${secondLock.slice(-8)}`, secondLock],
-      ['Summer scans · Page Alpha', thirdLock]
     ]
   );
   assert.deepEqual(
     elements['stage-n88'].children.slice(1).map(option => [option.text, option.value]),
-    [['Winter scans · Page Alpha', releaseId]]
+    [['Summer scans · Page Alpha', thirdLock], ['Winter scans · Page Alpha', releaseId]]
   );
   assert.deepEqual(
     elements['stage-pprint'].children.slice(1).map(option => [option.text, option.value]),
-    [['Page Alpha', datasetId]]
+    [['Another page', thirdLock], ['Page Alpha', datasetId]]
+  );
+  assert.deepEqual(
+    elements['stage-premove'].children.slice(1).map(option => [option.text, option.value]),
+    [['Another page', thirdLock], ['Page Alpha', releaseId]]
   );
 
   elements.release.value = firstLock;

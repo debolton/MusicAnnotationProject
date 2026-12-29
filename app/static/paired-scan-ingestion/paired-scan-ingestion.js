@@ -153,6 +153,7 @@
     const activeBatches = (result.batches || []).filter(
       batch => batch.state !== 'PUBLISHED'
     );
+    activeBatches.sort((a, b) => a.name.localeCompare(b.name, undefined, {sensitivity: 'base'}) || a.batch_id.localeCompare(b.batch_id));
 
     for (const batch of activeBatches) {
       select.add(

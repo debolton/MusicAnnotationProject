@@ -77,13 +77,56 @@ test('trainer shows batch and page names and preserves dataset IDs in checkbox v
   const labels = getElement('dataset-list').children;
   assert.deepEqual(
     labels.map(label => label.children[1].textContent),
-    [`Winter scans · Page Alpha · ${firstId.slice(-8)}`,
-      `Winter scans · Page Alpha · ${secondId.slice(-8)}`,
+    [`Dataset ${fifthId.slice(0, 8)}`,
+      'Historical page',
       'Summer scans · Page Alpha, Page Beta, Page Gamma +1 more',
-      'Historical page', `Dataset ${fifthId.slice(0, 8)}`]
+      `Winter scans · Page Alpha · ${firstId.slice(-8)}`,
+      `Winter scans · Page Alpha · ${secondId.slice(-8)}`,
+    ]
   );
   assert.deepEqual(
     labels.map(label => label.children[0].value),
-    [firstId, secondId, thirdId, fourthId, fifthId]
+    [fifthId, fourthId, thirdId, firstId, secondId]
   );
+});
+
+test('p_remove trainer sorts displayed dataset names and keeps IDs', async () => {
+  const elements = new Map();
+  const getElement = id => {
+    if (!elements.has(id)) elements.set(id, new Element());
+    return elements.get(id);
+  };
+  const ids = ['a'.repeat(64), 'b'.repeat(64), 'c'.repeat(64), 'd'.repeat(64)];
+  vm.runInNewContext(fs.readFileSync('app/static/premove-training/premove_training.js', 'utf8'), {
+    document: {
+      getElementById: getElement,
+      createElement: tagName => new Element(tagName),
+      createTextNode: text => ({textContent: text}),
+      querySelectorAll: () => []
+    },
+    fetch: async url => ({
+      ok: true,
+      json: async () => url.endsWith('/datasets') ? {
+        datasets: ids,
+        dataset_details: [
+          {dataset_id: ids[0], batch_name: 'Winter', pages: ['Page A']},
+          {dataset_id: ids[1], batch_name: 'summer', pages: ['Page B']},
+          {dataset_id: ids[2], pages: ['Historical page']},
+          {dataset_id: ids[3], pages: []}
+        ]
+      } : url.endsWith('/stages') ? [] : {runs: []}
+    }),
+    setInterval: () => 1,
+    clearInterval() {},
+    Option: class { constructor(text, value) { this.text = text; this.value = value; } }
+  });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const labels = getElement('dataset-list').children;
+  assert.deepEqual(labels.map(label => label.children[0].value), [ids[3], ids[2], ids[1], ids[0]]);
+  assert.deepEqual(labels.map(label => label.children[1].textContent), [
+    `Dataset ${ids[3].slice(0, 8)} · ${ids[3].slice(-8)}`,
+    `Historical page · ${ids[2].slice(-8)}`,
+    `summer · Page B · ${ids[1].slice(-8)}`,
+    `Winter · Page A · ${ids[0].slice(-8)}`
+  ]);
 });
