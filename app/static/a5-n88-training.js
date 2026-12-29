@@ -60,7 +60,10 @@
     $('release-status').textContent = 'Loading committed label releases...';
     try {
       const response = await api('datasets');
-      $('release-list').replaceChildren(...response.datasets.map(item => {
+      const name = item => item.source_groups.join(', ');
+      const datasets = [...response.datasets].sort((a, b) =>
+        name(a).localeCompare(name(b), undefined, {sensitivity: 'base'}) || a.release_id.localeCompare(b.release_id));
+      $('release-list').replaceChildren(...datasets.map(item => {
         const label = document.createElement('label');
         const checkbox = document.createElement('input');
         checkbox.type = 'checkbox';
@@ -69,7 +72,7 @@
         label.append(
           checkbox,
           document.createTextNode(
-            ` ${item.pages} page(s) · ${item.source_groups.join(', ')} · ` +
+            ` ${item.pages} page(s) · ${name(item)} · ` +
             `${item.print.toLocaleString()} PRINT / ${item.annotation.toLocaleString()} ANNOTATION · ` +
             `${item.release_id.slice(0, 12)}`
           )

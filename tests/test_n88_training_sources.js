@@ -59,3 +59,36 @@ test('empty N88 batches stay disabled after building and refreshing sources', as
   assert.match(select.children[1].text, /no labels exist/);
   assert.equal(select.children[1].disabled, true);
 });
+
+test('labelled releases are listed alphabetically by source group name', async () => {
+  const elements = {};
+  const element = id => elements[id] ||= new Element();
+  const release = (id, pages, name) => (
+    {release_id: id.repeat(64), pages, source_groups: [name], print: 1, annotation: 1});
+  vm.runInNewContext(
+    fs.readFileSync(path.join(__dirname, '../app/static/a5-n88-training.js'), 'utf8'),
+    {
+      document: {
+        getElementById: element,
+        querySelectorAll: () => [],
+        createElement: () => ({children: [], append(...items) { this.children = items; }, addEventListener() {}}),
+        createTextNode: text => text,
+      },
+      Option: class {},
+      fetch: async url => ({
+        ok: true,
+        json: async () => url.endsWith('/sources') ? {sources: []} : {datasets: [
+          release('a', 1, 'Winter'),
+          release('b', 3, 'autumn'),
+          release('d', 2, 'Summer'),
+          release('c', 4, 'Summer'),
+        ]},
+      }),
+    }
+  );
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(
+    element('release-list').children.map(label => label.children[0].value[0]),
+    ['b', 'c', 'd', 'a']
+  );
+});
