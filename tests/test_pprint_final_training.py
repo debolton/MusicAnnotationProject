@@ -123,6 +123,16 @@ def test_preflight_separates_all_roles(inputs):
     assert report['gold_standard_used'] is False
 
 
+def test_combined_workflow_preflight_does_not_require_a_preexisting_oof_run(inputs):
+    s3, _, _ = inputs
+    report, _, train, calibration, selection = final.inspect_inputs(
+        s3, 'bucket', DEV, AUX, ['calA', 'calB'], ['select'], None)
+    assert report['development_run_id'] is None
+    assert set(train.source_group) == {'devA', 'devB', 'devC'}
+    assert set(calibration.source_group) == {'calA', 'calB'}
+    assert set(selection.source_group) == {'select'}
+
+
 def test_preflight_rejects_overlaps_and_incomplete_assignment(inputs):
     s3, _, _ = inputs
     with pytest.raises(ValueError, match='overlap'):
@@ -159,6 +169,7 @@ def test_final_training_commits_one_model_and_separate_policy(inputs, monkeypatc
 
     def train_fold(frame, provider, device, epochs, batch, **kwargs):
         trained.append(set(frame.source_group))
+        kwargs['on_diagnostics']({'phase': 'epoch_profile', 'epoch': 1, 'gpu_compute_seconds': 1.25})
         return set(frame.source_group), [{'epoch': 1, 'mean_loss': .2}]
 
     def predict(model, frame, provider, device, batch, **kwargs):
@@ -203,9 +214,12 @@ def test_final_training_commits_one_model_and_separate_policy(inputs, monkeypatc
         return
     result = final.train_final(s3, 'bucket', DEV, auxiliary_cohort_id=AUX,
                                calibration_groups=['calA', 'calB'], threshold_groups=['select'],
-                               development_run_id=RUN, epochs=1, batch=16)
+                               development_run_id=RUN, epochs=1, batch=16, job_id='a' * 64)
     assert trained == [{'devA', 'devB', 'devC'}]
     assert result['status'] == expected
+    timing_key = next(key for key in s3.objects if '/timings/' in key)
+    timing = json.loads(s3.objects[timing_key])
+    assert timing['training_phase'] == 'whole_model' and timing['gpu_compute_seconds'] == 1.25
     assert result['gold_standard_used'] is False
     assert result['promotion_authorised'] is False
     assert result['threshold_selection']['threshold'] is not None if separable else result['threshold_selection']['threshold'] is None

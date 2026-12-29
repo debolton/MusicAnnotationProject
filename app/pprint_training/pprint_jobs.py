@@ -2,7 +2,7 @@
 One worker per Space process; S3 conditional lease prevents duplicate active jobs.
 """
 from __future__ import annotations
-import json, threading, uuid, time, os
+import json, threading, uuid, time, os, re
 from datetime import datetime,timezone
 from botocore.exceptions import ClientError
 from . import pprint_cohorts as cohort
@@ -49,7 +49,7 @@ def training_profile(batch, epochs):
 
 def start(s3,bucket,cohort_id,runner,epochs=12,batch=32,max_folds=None,resume_run_id=None,fold_mode='c1_grouped10',defer_cohort_check=False,job_kind='oof'):
     if not cohort.HEX.fullmatch(cohort_id):raise ValueError('Invalid cohort ID')
-    if job_kind not in ('oof','final'):raise ValueError('Invalid job kind')
+    if job_kind not in ('oof','final','combined'):raise ValueError('Invalid job kind')
     if job_kind=='final' and (max_folds is not None or resume_run_id is not None):
         raise ValueError('Final jobs do not support fold testing or resume')
     # Validate cohort before scheduling; Doyen's one group is blocked.
@@ -111,8 +111,12 @@ def start(s3,bucket,cohort_id,runner,epochs=12,batch=32,max_folds=None,resume_ru
                     report(state='COMPLETED',stage='completed_development_test',development_result='COMPLETED_DEVELOPMENT_TEST',progress_percent=100,
                            run_id=result.get('run_id'))
                 else:
-                    report(state='COMPLETED',stage='completed',phase='completed',progress_percent=100,
-                           run_id=result.get('run_id'))
+                    completed={'state':'COMPLETED','stage':'completed','phase':'completed',
+                               'progress_percent':100,
+                               'run_id':result.get('final_run_id',result.get('run_id'))}
+                    for name in ('oof_run_id','final_run_id','oof_status','final_status'):
+                        if name in result:completed[name]=result[name]
+                    report(**completed)
             except TrainingCancelled:
                 report(state='CANCELLED',stage='cancelled',cancel_requested=True)
             except Exception as exc:
@@ -221,7 +225,7 @@ def recovery_inventory(s3,bucket):
                         'folds_total':total,'committed_folds':committed,'completed_folds':len(committed),
                         'next_fold':next((f for f in range(1,total+1) if f not in committed),total+1),
                         'lease_present':lease is not None,'lease_job_id':lease.get('job_id') if isinstance(lease,dict) else None,
-                        'can_request_resume':lease is None and bool(committed),
+                        'can_request_resume':lease is None,
                         'status':'LOCKED_CHECK_WORKER' if lease else ('RECOVERY_AVAILABLE' if committed else 'NO_COMMITTED_FOLDS')})
         except Exception as exc:
             out.append({'run_id':rid,'status':'EVIDENCE_REVIEW_REQUIRED','error':str(exc),'can_request_resume':False})
@@ -229,7 +233,7 @@ def recovery_inventory(s3,bucket):
 
 
 def delete_empty_run(s3,bucket,run_id,confirmation):
-    """Delete only an uncommitted, unleased, zero-fold run. Never touch cohort data."""
+    """Delete an uncommitted partial run after verifying every object belongs to its training record."""
     if not cohort.HEX.fullmatch(run_id) or confirmation != run_id:
         raise ValueError('Full run ID confirmation required')
     base=cohort.RUNS+run_id+'/'
@@ -237,10 +241,20 @@ def delete_empty_run(s3,bucket,run_id,confirmation):
         keys=list(_keys(s3,bucket,base))
         if not keys:raise ValueError('Run no longer exists')
         if len(keys)>1000:raise ValueError('Too many run objects; manual evidence review required')
-        if any(k.endswith('/COMMIT.json') or '/fold_evidence/' in k or '/models/' in k or '/calibrators/' in k or '/tables/' in k or '/history/' in k for k in keys):
-            raise ValueError('Run contains model, fold, or committed evidence; deletion prohibited')
-        allowed={'run_started.json','fold_plan.json'}
-        if any(k[len(base):] not in allowed for k in keys):
+        if any(k==base+'COMMIT.json' for k in keys):
+            raise ValueError('Completed runs cannot be deleted')
+        allowed_roots={'run_started.json','fold_plan.json','development_summary.json'}
+        known=all(
+            k[len(base):] in allowed_roots
+            or re.fullmatch(r'(?:models/fold\d+\.pt|history/fold\d+\.csv|'
+                            r'calibrators/fold\d+(?:_diagnostics)?\.(?:joblib|json)|'
+                            r'fold_evidence/fold\d+_(?:COMMIT|stable|eligible|calibration)\.(?:json|parquet)|'
+                            r'fold_evidence/fold\d+_provenance\.json|'
+                            r'tables/oof_predictions\.parquet|threshold/pooled_oof_selection\.json)',
+                            k[len(base):]) is not None
+            for k in keys
+        )
+        if not known:
             raise ValueError('Unknown run evidence present; deletion prohibited')
         started=_optional_json(s3,bucket,base+'run_started.json')
         if started is not None:
@@ -258,8 +272,8 @@ def delete_empty_run(s3,bucket,run_id,confirmation):
                 if state.get('state') in ('QUEUED','RUNNING'):
                     raise ValueError('A training job may still own this run')
         # Audit before mutation; immutable tombstone is outside the run prefix.
-        audit=PREFIX+'deletion_audit/'+run_id+'.json'
-        s3.put_object(Bucket=bucket,Key=audit,Body=json.dumps({'run_id':run_id,'keys':keys,'deleted_utc':utc(),'schema':'pprint-empty-run-deletion-v1'},sort_keys=True).encode(),IfNoneMatch='*')
+        audit=PREFIX+'deletion_audit/'+run_id+'/'+uuid.uuid4().hex+'.json'
+        s3.put_object(Bucket=bucket,Key=audit,Body=json.dumps({'run_id':run_id,'keys':keys,'deleted_utc':utc(),'schema':'pprint-partial-run-deletion-v1'},sort_keys=True).encode(),IfNoneMatch='*')
         # Recheck lease and object listing before deleting.
         if _optional_json(s3,bucket,PREFIX+'leases/'+cid+'.json') is not None or set(_keys(s3,bucket,base))!=set(keys):
             raise ValueError('Run changed during deletion; stopped')
@@ -283,7 +297,8 @@ def resume_metadata(s3,bucket,run_id):
     epochs=int(started['epochs']);batch=int(started['requested_batch_size'])
     training_profile(batch,epochs)
     if _optional_json(s3,bucket,PREFIX+'leases/'+cid+'.json') is not None:raise ValueError('Training lease still exists')
-    return {'cohort_id':cid,'fold_mode':mode,'epochs':epochs,'batch':batch}
+    return {'cohort_id':cid,'fold_mode':mode,'epochs':epochs,'batch':batch,
+            'workflow':started.get('workflow')}
 
 
 def inspect_lease(s3,bucket,cohort_id):

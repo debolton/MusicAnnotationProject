@@ -6,8 +6,10 @@ import contextlib
 import hashlib
 import io
 import json
+import re
 import threading
 import time
+import uuid
 
 import cv2
 import numpy as np
@@ -21,7 +23,7 @@ from . import premove_cohorts as cohorts
 from . import premove_spec as spec
 
 RUNS = 'music_annotation_evidence/v89_p_remove/runs/'
-MODEL_IDS = {'b1': 'premove-b1-hgb-isotonic-v1', 't1': 'premove-t1-cnn33-isotonic-v1'}
+MODEL_IDS = {'b1': 'premove-b1-hgb-isotonic-v2', 't1': 'premove-t1-cnn33-isotonic-v2'}
 PATCH = 33
 T1_TRAIN_CAP = 600_000
 T1_EPOCHS = 10
@@ -88,7 +90,8 @@ def b1_fit_predict(frame, models=None):
     return fit_predict
 
 
-def grouped_oof(frame, n_folds=None, fit_predict=None, cancelled=None, report=None, calibrators=None):
+def grouped_oof(frame, n_folds=None, fit_predict=None, cancelled=None, report=None,
+                calibrators=None, resume_raw=None, fold_complete=None, models=None, fit_timing=None):
     y = (frame.label.to_numpy() == 0).astype(int)
     folds = fold_assignment(frame.source_group, n_folds or min(MAX_FOLDS, frame.source_group.nunique()))
     k = int(folds.max()) + 1
@@ -102,7 +105,22 @@ def grouped_oof(frame, n_folds=None, fit_predict=None, cancelled=None, report=No
         test = folds == f
         if y[~test].min() == y[~test].max():
             raise ValueError('A training fold contains only one class')
-        raw[test] = fit_predict(np.flatnonzero(~test), np.flatnonzero(test))
+        if resume_raw and f in resume_raw:
+            values=np.asarray(resume_raw[f],dtype=np.float64)
+            if len(values)!=int(test.sum()) or not np.isfinite(values).all():
+                raise ValueError('Saved fold predictions do not match the verified cohort')
+            raw[test]=values
+            if models is not None:models.append(None)
+            if report:report(stage='verified_fold_reused',fold=f+1,folds_total=k,
+                             progress_percent=int(90*(f+1)/k))
+            continue
+        started = time.perf_counter()
+        values=fit_predict(np.flatnonzero(~test), np.flatnonzero(test))
+        if fit_timing:
+            fit_timing(f, time.perf_counter() - started)
+        raw[test]=values
+        if fold_complete:
+            fold_complete(f, np.flatnonzero(test), values)
     if report:
         report(stage='calibrating', progress_percent=92)
     # Cross-fitted calibration: each fold is calibrated using only other folds' out-of-fold scores.
@@ -268,8 +286,10 @@ def evaluate(frame, probability, arm='b1'):
     removed, region = region_policy(frame, probability, INCUMBENT_THRESHOLD)
     headline = dict(headline, worst_false_regions=worst_regions(frame, removed, region))
     incumbent = frame.safe_remove.to_numpy().astype(bool)
-    return {'challenger_' + arm: headline, 'incumbent_b0': {'pooled': metrics(frame, incumbent),
-                                                        'by_group': per_group(frame, incumbent)},
+    return {'challenger_' + arm: {'status':'EVALUATED',**headline},
+            'incumbent_b0': {'status':'FROZEN_INCUMBENT_EVALUATED',
+                             'pooled': metrics(frame, incumbent),
+                             'by_group': per_group(frame, incumbent)},
             'threshold_sensitivity': {t: v['pooled'] for t, v in thresholds.items()},
             'headline_threshold': INCUMBENT_THRESHOLD, 'thresholds_frozen': False}
 
@@ -277,6 +297,62 @@ def evaluate(frame, probability, arm='b1'):
 def run_id(cohort_id, arm='b1', train_cap=None, epochs=None):
     budget = f'|{train_cap or T1_TRAIN_CAP}|{epochs or T1_EPOCHS}' if arm == 't1' else ''
     return hashlib.sha256(f'{cohort_id}|{spec.spec_lock_id()}|{MODEL_IDS[arm]}{budget}'.encode()).hexdigest()
+
+
+def _fold_object_name(fold):
+    return f'fold_evidence/fold_{int(fold)}'
+
+
+def _read_fold(s3,bucket,rid,fold,frame,folds):
+    base=RUNS+rid+'/'
+    key=base+_fold_object_name(fold)+'_COMMIT.json'
+    try:
+        commit=json.loads(cohorts.get(s3,bucket,key))
+    except Exception as exc:
+        if getattr(exc,'response',{}).get('Error',{}).get('Code') in ('NoSuchKey','404','NotFound'):
+            return None
+        raise
+    if (commit.get('schema')!='premove-fold-evidence-v1' or commit.get('run_id')!=rid
+            or commit.get('fold')!=int(fold) or commit.get('cohort_id')!=frame.attrs.get('cohort_id')):
+        raise ValueError('Saved premove fold identity mismatch')
+    indexes=np.flatnonzero(folds==fold)
+    expected=frame.iloc[indexes][['dataset_id','candidate_id','page','source_group','y','x','label']].reset_index(drop=True)
+    if commit.get('rows')!=len(expected):raise ValueError('Saved premove fold row count mismatch')
+    files=commit.get('files',{})
+    if set(files)!={'predictions.parquet','model.bin'}:
+        raise ValueError('Saved premove fold inventory is incomplete')
+    pred_bytes=cohorts.get(s3,bucket,base+_fold_object_name(fold)+'/predictions.parquet',files['predictions.parquet'])
+    saved=pd.read_parquet(io.BytesIO(pred_bytes))
+    columns=list(expected.columns)
+    if len(saved)!=len(expected) or not saved[columns].reset_index(drop=True).equals(expected):
+        raise ValueError('Saved premove fold population differs from the verified cohort')
+    values=saved.raw_score.to_numpy(dtype=np.float64)
+    if not np.isfinite(values).all() or np.any((values<0)|(values>1)):
+        raise ValueError('Saved premove fold scores are invalid')
+    cohorts.get(s3,bucket,base+_fold_object_name(fold)+'/model.bin',files['model.bin'])
+    return values
+
+
+def _save_fold(s3,bucket,rid,fold,frame,indexes,values,model,arm):
+    import joblib
+    base=RUNS+rid+'/'+_fold_object_name(fold)+'/'
+    selected=frame.iloc[indexes][['dataset_id','candidate_id','page','source_group','y','x','label']].copy()
+    selected['raw_score']=np.asarray(values,dtype=np.float64)
+    buffer=io.BytesIO();selected.to_parquet(buffer,index=False);predictions=buffer.getvalue()
+    if arm=='t1':
+        import torch
+        model_buffer=io.BytesIO();torch.save(model,model_buffer);model_bytes=model_buffer.getvalue()
+    else:
+        model_buffer=io.BytesIO();joblib.dump(model,model_buffer);model_bytes=model_buffer.getvalue()
+    files={}
+    for name,data in [('predictions.parquet',predictions),('model.bin',model_bytes)]:
+        digest=hashlib.sha256(data).hexdigest()
+        s3.put_object(Bucket=bucket,Key=base+name,Body=data)
+        files[name]=digest
+    commit={'schema':'premove-fold-evidence-v1','run_id':rid,'cohort_id':frame.attrs['cohort_id'],
+            'fold':int(fold),'rows':len(selected),'files':files}
+    s3.put_object(Bucket=bucket,Key=base[:-1]+'_COMMIT.json',
+                  Body=json.dumps(commit,sort_keys=True).encode())
 
 
 def load_pages(s3, bucket, cohort):
@@ -332,7 +408,8 @@ def gather(frame, stacks, index):
     return out
 
 
-def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=None, models=None):
+def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=None, models=None,
+                   timing=None):
     import torch
     from torch import nn
     train_cap = train_cap or T1_TRAIN_CAP
@@ -357,17 +434,42 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=No
         loss_fn = nn.BCEWithLogitsLoss(pos_weight=torch.tensor((1 - positive) / max(positive, 1e-6), device=device))
         optimiser = torch.optim.AdamW(net.parameters(), lr=2e-3, weight_decay=1e-4)
         for epoch in range(epochs or T1_EPOCHS):
+            epoch_started = time.perf_counter()
+            prepare_seconds = transfer_seconds = compute_seconds = loss_seconds = 0.0
             net.train()
             total = 0.0
             order = rng.permutation(train)
             for start in range(0, len(order), 512):
                 batch = order[start:start + 512]
-                x = torch.from_numpy(gather(frame, stacks, batch)).to(device)
+                tick = time.perf_counter()
+                x = torch.from_numpy(gather(frame, stacks, batch))
+                labels = torch.from_numpy(y[batch])
+                prepare_seconds += time.perf_counter() - tick
+                tick = time.perf_counter()
+                x = x.to(device)
+                labels = labels.to(device)
+                if timing and device == 'cuda':
+                    torch.cuda.synchronize()
+                transfer_seconds += time.perf_counter() - tick
+                tick = time.perf_counter()
                 optimiser.zero_grad()
-                loss = loss_fn(net(x).squeeze(1), torch.from_numpy(y[batch]).to(device))
+                loss = loss_fn(net(x).squeeze(1), labels)
                 loss.backward()
                 optimiser.step()
+                if timing and device == 'cuda':
+                    torch.cuda.synchronize()
+                compute_seconds += time.perf_counter() - tick
+                tick = time.perf_counter()
                 total += float(loss) * len(batch)
+                loss_seconds += time.perf_counter() - tick
+            if timing:
+                timing({'epoch': epoch + 1, 'device': device,
+                        'wall_seconds': round(time.perf_counter() - epoch_started, 3),
+                        'patch_cpu_seconds': round(prepare_seconds, 3),
+                        'transfer_seconds': round(transfer_seconds, 3),
+                        'gpu_compute_seconds' if device == 'cuda' else 'cpu_compute_seconds': round(compute_seconds, 3),
+                        'loss_reporting_seconds': round(loss_seconds, 3),
+                        'timings_overlap': False})
             if report:
                 report(stage='epoch_complete', epoch=epoch + 1, latest_loss=total / len(order))
         net.eval()
@@ -396,11 +498,47 @@ def train_oof(s3, bucket, cohort_id, arm='b1', cancelled=None, report=None, trai
     report = report or (lambda **fields: None)
     report(stage='loading_cohort', arm=arm, progress_percent=1)
     cohort, frame = load_frame(s3, bucket, cohort_id)
+    frame.attrs['cohort_id']=cohort_id
     report(candidates=len(frame), source_groups=int(frame.source_group.nunique()), pages=int(frame.page.nunique()))
     if not cohort.get('enough_groups_for_grouped_oof'):
         raise ValueError(f"Grouped OOF needs at least {cohorts.OOF_GROUPS} source groups; cohort has "
                          f"{cohort['source_groups']}")
-    models, calibrators = [], []
+    rid=run_id(cohort_id,arm,train_cap,epochs)
+    base=RUNS+rid+'/'
+    attempt_id=uuid.uuid4().hex
+    phase={'training_phase':'oof','fold':None}
+    def timing(fields):
+        from app import training_timing
+        event=training_timing.write(s3,bucket,base+'timings/',
+                                    {'run_id':rid,'attempt_id':attempt_id,'arm':arm,**phase,**fields})
+        report(training_timing_last_epoch=event)
+    def fold_report(**fields):
+        if fields.get('stage')=='training_fold':
+            phase['fold']=fields['fold']
+        report(**fields)
+    if saved(s3,bucket,rid) is not None:
+        raise ValueError('This training run is already complete')
+    models,calibrators=[],[]
+    fold_ids=fold_assignment(frame.source_group,min(MAX_FOLDS,frame.source_group.nunique()))
+    resume_raw={}
+    for fold in sorted(set(fold_ids)):
+        scores=_read_fold(s3,bucket,rid,fold,frame,fold_ids)
+        if scores is not None:resume_raw[fold]=scores
+    started={'schema':'premove-training-run-v1','run_id':rid,'cohort_id':cohort_id,'arm':arm,
+             'model':MODEL_IDS[arm],'spec_lock_id':spec.spec_lock_id(),
+             'train_cap':train_cap or T1_TRAIN_CAP if arm=='t1' else None,
+             'epochs':epochs or T1_EPOCHS if arm=='t1' else None,'state':'RUNNING'}
+    try:
+        old=json.loads(cohorts.get(s3,bucket,base+'run_started.json'))
+    except Exception as exc:
+        if getattr(exc,'response',{}).get('Error',{}).get('Code') not in ('NoSuchKey','404','NotFound'):
+            raise
+        old=None
+    if old is not None and old!=started:
+        raise ValueError('Saved run configuration differs from this training request')
+    if old is None:
+        s3.put_object(Bucket=bucket,Key=base+'run_started.json',
+                      Body=json.dumps(started,sort_keys=True).encode())
     fit_predict = b1_fit_predict(frame, models)
     lane = contextlib.nullcontext()
     if arm == 't1':
@@ -408,29 +546,65 @@ def train_oof(s3, bucket, cohort_id, arm='b1', cancelled=None, report=None, trai
         pages = load_pages(s3, bucket, cohort)
         report(stage='building_patches', progress_percent=5)
         fit_predict = t1_fit_predict(frame, pages, epochs=epochs, train_cap=train_cap, report=report,
-                                     models=models)
+                                     models=models,timing=timing)
         from app.pprint_training.pprint_gpu_lane import gpu_lane
         report(stage='waiting_for_gpu')
         lane = gpu_lane(cancelled)
+    def save_fold(fold,indexes,values):
+        model=models[-1]
+        _save_fold(s3,bucket,rid,fold,frame,indexes,values,model,arm)
+        report(stage='verified_fold_saved',fold=fold+1,folds_total=len(set(fold_ids)),
+               progress_percent=int(90*(fold+1)/len(set(fold_ids))))
+    lane_started=time.perf_counter()
     with lane:
-        folds, raw, calibrated = grouped_oof(frame, fit_predict=fit_predict, cancelled=cancelled, report=report,
-                                           calibrators=calibrators)
+        if arm=='t1':
+            timing({'gpu_guard_wait_seconds':round(time.perf_counter()-lane_started,3),
+                    'timings_overlap':False})
+        folds,raw,calibrated=grouped_oof(
+            frame,fit_predict=fit_predict,cancelled=cancelled,report=fold_report,
+            calibrators=calibrators,resume_raw=resume_raw,fold_complete=save_fold,models=models,
+            fit_timing=(lambda fold,seconds:timing({'fold':fold+1,'cpu_fit_and_score_seconds':round(seconds,3),
+                                                    'timings_overlap':False})) if arm=='b1' else None)
+    report(stage='training_whole_model',progress_percent=91)
+    phase.update(training_phase='whole_model',fold=None)
+    full_models=[]
+    if arm=='b1':
+        x=frame[spec.PREDICTOR_ALLOWLIST].to_numpy(dtype=float)
+        y=(frame.label.to_numpy()==0).astype(int)
+        started=time.perf_counter()
+        full_models.append(new_model().fit(x,y))
+        timing({'cpu_fit_seconds':round(time.perf_counter()-started,3),'timings_overlap':False})
+    else:
+        full_predict=t1_fit_predict(frame,pages,epochs=epochs,train_cap=train_cap,
+                                   report=report,models=full_models,timing=timing)
+        from app.pprint_training.pprint_gpu_lane import gpu_lane
+        lane_started=time.perf_counter()
+        with gpu_lane(cancelled=cancelled):
+            timing({'gpu_guard_wait_seconds':round(time.perf_counter()-lane_started,3),
+                    'timings_overlap':False})
+            full_predict(np.arange(len(frame)),np.arange(len(frame)))
+    if len(full_models)!=1:raise RuntimeError('Whole-model training did not produce exactly one model')
+    whole_calibrator=IsotonicRegression(out_of_bounds='clip').fit(
+        raw,(frame.label.to_numpy()==0).astype(int))
     report(stage='evaluating', progress_percent=95)
     evaluation = evaluate(frame, calibrated, arm)
-    result = {'schema': 'premove-oof-run-v1', 'run_id': run_id(cohort_id, arm, train_cap, epochs), 'cohort_id': cohort_id,
+    result = {'schema': 'premove-training-run-v1', 'run_id': rid, 'cohort_id': cohort_id,
               'arm': arm, 'model': MODEL_IDS[arm],
               'patch': PATCH if arm == 't1' else None,
               'train_cap_per_fold': (train_cap or T1_TRAIN_CAP) if arm == 't1' else None,
               'epochs': (epochs or T1_EPOCHS) if arm == 't1' else None, 'label_diagnostics': label_diagnostics(frame), 'spec_lock_id': spec.spec_lock_id(), 'role': 'DEVELOPMENT_ONLY',
               'folds': int(folds.max()) + 1, 'candidates': len(frame),
               'target': 'REMOVE vs not REMOVE', 'decision_unit': 'page-global 8-connected run, minimum size 2',
+              'oof_status':'COMPLETED','whole_model_status':'TRAINED',
               'evaluation': evaluation, 'gates': score_gates(evaluation), 'promotion': 'NOT_AUTHORISED'}
     report(stage='publishing', progress_percent=96)
-    publish(s3, bucket, result, frame, folds, raw, calibrated, models, calibrators, arm)
+    publish(s3,bucket,result,frame,folds,raw,calibrated,models,calibrators,arm,
+            full_models[0],whole_calibrator)
     return result
 
 
-def publish(s3, bucket, result, frame, folds, raw, calibrated, models, calibrators, arm):
+def publish(s3, bucket, result, frame, folds, raw, calibrated, models, calibrators, arm,
+            whole_model=None,whole_calibrator=None):
     """Store every run artefact under the run prefix; result.json is written last as the completion marker."""
     import joblib
     base = RUNS + result['run_id'] + '/'
@@ -450,15 +624,33 @@ def publish(s3, bucket, result, frame, folds, raw, calibrated, models, calibrato
     for k, iso in enumerate(calibrators):
         dump(f'calibrators/fold_{k}.joblib', lambda b, m=iso: joblib.dump(m, b))
     for k, model in enumerate(models):
+        if model is None:
+            evidence=json.loads(cohorts.get(s3,bucket,base+_fold_object_name(k)+'_COMMIT.json'))
+            model_bytes=cohorts.get(s3,bucket,base+_fold_object_name(k)+'/model.bin',
+                                    evidence['files']['model.bin'])
+            files[f'models/fold_{k}'+('.pt' if arm=='t1' else '.joblib')]={
+                'sha256':hashlib.sha256(model_bytes).hexdigest(),'bytes':len(model_bytes)}
+            s3.put_object(Bucket=bucket,Key=base+f'models/fold_{k}'+('.pt' if arm=='t1' else '.joblib'),Body=model_bytes)
+            continue
         if arm == 't1':
             import torch
             dump(f'models/fold_{k}.pt', lambda b, m=model: torch.save(m, b))
         else:
             dump(f'models/fold_{k}.joblib', lambda b, m=model: joblib.dump(m, b))
+    if whole_model is not None:
+        if arm=='t1':
+            import torch
+            dump('models/whole.pt',lambda b:torch.save(whole_model,b))
+        else:
+            dump('models/whole.joblib',lambda b:joblib.dump(whole_model,b))
+    if whole_calibrator is not None:
+        dump('calibrators/whole.joblib',lambda b:joblib.dump(whole_calibrator,b))
     manifest = {'schema': 'premove-run-artifacts-v1', 'run_id': result['run_id'], 'cohort_id': result['cohort_id'],
                 'spec_lock_id': result['spec_lock_id'], 'arm': arm, 'model': result['model'],
                 'datasets': sorted(frame.dataset_id.unique().tolist()), 'role': 'DEVELOPMENT_ONLY',
-                'fold_models': 'trained on the other folds; fold k scores fold k only', 'files': files}
+                'fold_models': 'trained on the other folds; fold k scores fold k only',
+                'whole_model': 'trained on all development candidates; calibration uses OOF scores',
+                'files': files}
     s3.put_object(Bucket=bucket, Key=base + 'run_manifest.json', Body=json.dumps(manifest, sort_keys=True).encode())
     result['artifacts'] = sorted(files) + ['run_manifest.json', 'result.json']
     s3.put_object(Bucket=bucket, Key=base + 'result.json', Body=json.dumps(result, sort_keys=True).encode())
@@ -484,24 +676,36 @@ def start(s3, bucket, cohort_id, arm='b1', train_cap=None, epochs=None):
     if arm == 't1':
         require_gpu()
     rid = run_id(cohort_id, arm, train_cap, epochs)
+    completed=saved(s3,bucket,rid)
+    if completed is not None:
+        return {'run_id':rid,'state':'completed','result':completed}
     with _lock:
         if any(j['state'] == 'running' for j in _jobs.values()):
             raise ValueError('A p_remove training job is already running')
-        _jobs[rid] = {'run_id': rid, 'state': 'running', 'started': time.time()}
+        _jobs[rid] = {'run_id': rid, 'state': 'running','stage':'queued','started': time.time()}
         stop = _stops[rid] = threading.Event()
 
     def report(**fields):
         with _lock:
             _jobs[rid].update(fields)
+            state=dict(_jobs[rid])
+        s3.put_object(Bucket=bucket,Key=RUNS+rid+'/status.json',
+                      Body=json.dumps(state,sort_keys=True,default=str).encode())
 
     def work():
         try:
-            train_oof(s3, bucket, cohort_id, arm, stop.is_set, report, train_cap, epochs)
-            state = {'state': 'completed'}
+            result=train_oof(s3,bucket,cohort_id,arm,stop.is_set,report,train_cap,epochs)
+            state={'state':'completed','stage':'completed','whole_model_status':'TRAINED',
+                   'run_id':rid,'result_status':result.get('gates',{}).get('overall')}
         except Exception as exc:
-            state = {'state': 'cancelled' if stop.is_set() else 'failed', 'error': f'{type(exc).__name__}: {exc}'}
+            state={'state':'cancelled' if stop.is_set() else 'failed',
+                   'stage':'cancelled' if stop.is_set() else 'failed',
+                   'error':f'{type(exc).__name__}: {exc}','run_id':rid}
         with _lock:
             _jobs[rid].update(state, finished=time.time())
+            saved_state=dict(_jobs[rid])
+        s3.put_object(Bucket=bucket,Key=RUNS+rid+'/status.json',
+                      Body=json.dumps(saved_state,sort_keys=True,default=str).encode())
     threading.Thread(target=work, daemon=True).start()
     return dict(_jobs[rid])
 
@@ -516,7 +720,7 @@ def cancel(rid):
 
 
 def list_runs(s3, bucket):
-    """Saved runs plus any job active in this process."""
+    """Completed, recoverable and active training runs."""
     ids, token = set(), None
     while True:
         kw = {'Bucket': bucket, 'Prefix': RUNS, 'MaxKeys': 1000}
@@ -524,17 +728,31 @@ def list_runs(s3, bucket):
             kw['ContinuationToken'] = token
         page = s3.list_objects_v2(**kw)
         for obj in page.get('Contents', []):
-            if obj['Key'].endswith('/result.json'):
-                ids.add(obj['Key'][len(RUNS):-len('/result.json')])
+            for suffix in ('/result.json','/run_started.json'):
+                if obj['Key'].endswith(suffix):
+                    ids.add(obj['Key'][len(RUNS):-len(suffix)])
         token = page.get('NextContinuationToken')
         if not page.get('IsTruncated'):
             break
     runs = []
+    with _lock:
+        local_active={rid for rid,job in _jobs.items() if job['state']=='running'}
     for rid in sorted(ids):
         r = saved(s3, bucket, rid)
         if r:
             runs.append({'run_id': rid, 'cohort_id': r['cohort_id'], 'arm': r.get('arm', 'b1'),
                          'gates': r.get('gates', {}).get('overall'), 'state': 'completed'})
+        else:
+            try:
+                started=json.loads(cohorts.get(s3,bucket,RUNS+rid+'/run_started.json'))
+                status_record=json.loads(cohorts.get(s3,bucket,RUNS+rid+'/status.json'))
+            except Exception:
+                started,status_record={},{}
+            run_state=status_record.get('state','interrupted')
+            if run_state=='running' and rid not in local_active:run_state='interrupted'
+            runs.append({'run_id':rid,'cohort_id':started.get('cohort_id'),
+                         'arm':started.get('arm'),'state':run_state,
+                         'stage':status_record.get('stage'),'can_resume':True})
     with _lock:
         active = [dict(j) for j in _jobs.values() if j['state'] == 'running']
     return {'runs': runs, 'active': active}
@@ -548,4 +766,90 @@ def status(s3, bucket, rid):
         return job
     if result:
         return {'run_id': rid, 'state': 'completed', 'result': result}
-    return job or {'run_id': rid, 'state': 'not_found'}
+    if job:return job
+    try:
+        stored=json.loads(cohorts.get(s3,bucket,RUNS+rid+'/status.json'))
+        if stored.get('state')=='running':
+            stored={**stored,'state':'interrupted','stage':'recoverable','can_resume':True}
+        return stored
+    except Exception as exc:
+        if getattr(exc,'response',{}).get('Error',{}).get('Code') not in ('NoSuchKey','404','NotFound'):
+            raise
+    try:
+        started=json.loads(cohorts.get(s3,bucket,RUNS+rid+'/run_started.json'))
+        return {'run_id':rid,'cohort_id':started.get('cohort_id'),'state':'interrupted',
+                'stage':'recoverable','can_resume':True}
+    except Exception as exc:
+        if getattr(exc,'response',{}).get('Error',{}).get('Code') not in ('NoSuchKey','404','NotFound'):
+            raise
+    return {'run_id':rid,'state':'not_found'}
+
+
+def recovery_metadata(s3,bucket,rid):
+    if not re.fullmatch(r'[a-f0-9]{64}',rid):raise ValueError('Invalid run ID')
+    if saved(s3,bucket,rid) is not None:raise ValueError('Completed runs cannot be resumed or deleted')
+    return json.loads(cohorts.get(s3,bucket,RUNS+rid+'/run_started.json'))
+
+
+def resume(s3,bucket,rid):
+    metadata=recovery_metadata(s3,bucket,rid)
+    return start(s3,bucket,metadata['cohort_id'],metadata['arm'],
+                 metadata.get('train_cap'),metadata.get('epochs'))
+
+
+def delete_partial_run(s3,bucket,rid,confirmation):
+    if not re.fullmatch(r'[a-f0-9]{64}',rid) or confirmation!=rid:
+        raise ValueError('Full run ID confirmation required')
+    base=RUNS+rid+'/'
+    with _lock:
+        if _jobs.get(rid,{}).get('state')=='running':
+            raise ValueError('A training job may still own this run')
+        keys=[];token=None
+        while True:
+            request={'Bucket':bucket,'Prefix':base,'MaxKeys':1000}
+            if token:request['ContinuationToken']=token
+            page=s3.list_objects_v2(**request)
+            keys.extend(obj['Key'] for obj in page.get('Contents',[]))
+            if not page.get('IsTruncated'):break
+            token=page.get('NextContinuationToken')
+            if not token:raise RuntimeError('Incomplete run listing')
+        if not keys:raise ValueError('Run no longer exists')
+        if len(keys)>1000:raise ValueError('Too many run objects; manual evidence review required')
+        if base+'result.json' in keys:raise ValueError('Completed runs cannot be deleted')
+        try:
+            remote_status=json.loads(cohorts.get(s3,bucket,base+'status.json'))
+        except Exception as exc:
+            if getattr(exc,'response',{}).get('Error',{}).get('Code') not in ('NoSuchKey','404','NotFound'):
+                raise
+            remote_status={}
+        if remote_status.get('state') in ('queued','running','cancelling'):
+            raise ValueError('A training job may still own this run')
+        metadata=recovery_metadata(s3,bucket,rid)
+        if metadata.get('run_id')!=rid:raise ValueError('Run identity mismatch')
+        allowed=all(
+            key==base+'run_started.json' or key==base+'status.json'
+            or re.fullmatch(
+                re.escape(base)+r'(?:fold_evidence/fold_\d+(?:_COMMIT\.json|/(?:predictions\.parquet|model\.bin))|'
+                r'models/(?:fold_\d+\.(?:pt|joblib)|whole\.(?:pt|joblib))|'
+                r'calibrators/(?:fold_\d+\.joblib|whole\.joblib|fold_\d+_diagnostics\.json)|'
+                r'timings/[a-f0-9]{32}\.json|oof_predictions\.parquet|run_manifest\.json)',key) is not None
+            for key in keys)
+        if not allowed:raise ValueError('Unknown run evidence present; deletion prohibited')
+        audit=RUNS+'deletion_audit/'+rid+'/'+uuid.uuid4().hex+'.json'
+        s3.put_object(Bucket=bucket,Key=audit,Body=json.dumps({
+            'run_id':rid,'keys':keys,'deleted_utc':time.time(),
+            'schema':'premove-partial-run-deletion-v1'},sort_keys=True).encode(),
+            IfNoneMatch='*')
+        confirm=[];token=None
+        while True:
+            request={'Bucket':bucket,'Prefix':base,'MaxKeys':1000}
+            if token:request['ContinuationToken']=token
+            page=s3.list_objects_v2(**request)
+            confirm.extend(obj['Key'] for obj in page.get('Contents',[]))
+            if not page.get('IsTruncated'):break
+            token=page.get('NextContinuationToken')
+            if not token:raise RuntimeError('Incomplete run recheck')
+        if set(confirm)!=set(keys):raise ValueError('Run changed during deletion; stopped')
+        response=s3.delete_objects(Bucket=bucket,Delete={'Objects':[{'Key':key} for key in keys]})
+        if response.get('Errors'):raise RuntimeError('S3 deletion errors: '+str(response['Errors']))
+        return {'deleted':True,'run_id':rid,'objects':len(keys)}

@@ -22,6 +22,12 @@ class FinalRunRequest(BaseModel):
     calibration_groups:list[str]
     threshold_groups:list[str]
 
+class CombinedRunRequest(BaseModel):
+    cohort_id:str
+    auxiliary_cohort_id:str
+    calibration_groups:list[str]
+    threshold_groups:list[str]
+
 def connection():return store.client(),store.settings.bucket
 def check(value):
     if not HEX.fullmatch(value):raise HTTPException(422,'Invalid ID')
@@ -86,6 +92,13 @@ def create_cohort(req:Cohort):
     return result
 @router.get('/cohorts/{cohort_id}')
 def inspect_cohort(cohort_id:str):check(cohort_id);return invoke(service.inspect_cohort,cohort_id)
+
+@router.get('/jobs/{job_id}/timings')
+def job_timings(job_id:str):
+    from app import training_timing
+    check(job_id)
+    return invoke(training_timing.read,jobs.PREFIX+job_id+'/timings/')
+
 @router.post('/train-oof',status_code=202)
 def train_oof(req:CohortRun):
     check(req.cohort_id)
@@ -123,6 +136,55 @@ def final_train(req:FinalRunRequest):
         return jobs.start(s3,bucket,req.cohort_id,runner,epochs=12,batch=32,job_kind='final')
     except HTTPException:raise
     except Exception as exc:raise HTTPException(409,f'Final training launch blocked: {type(exc).__name__}: {exc}') from exc
+
+def _combined_runner(auxiliary_cohort_id,calibration_groups,threshold_groups):
+    from . import pprint_final_training as final
+    workflow={'auxiliary_cohort_id':auxiliary_cohort_id,
+              'calibration_groups':calibration_groups,'threshold_groups':threshold_groups}
+    def run(s3,bucket,cohort_id,*,epochs,batch,progress,should_cancel,job_id,
+            max_folds,resume_run_id,fold_mode):
+        oof=service.train_oof(s3,bucket,cohort_id,epochs=epochs,batch=batch,
+            progress=progress,should_cancel=should_cancel,job_id=job_id,
+            max_folds=max_folds,resume_run_id=resume_run_id,fold_mode=fold_mode,
+            workflow=workflow)
+        progress(stage='oof_completed',phase='oof_completed',oof_run_id=oof['run_id'],
+                 run_id=oof['run_id'],progress_percent=76)
+        trained=final.train_final(s3,bucket,cohort_id,auxiliary_cohort_id=auxiliary_cohort_id,
+            calibration_groups=calibration_groups,threshold_groups=threshold_groups,
+            development_run_id=oof['run_id'],epochs=epochs,batch=batch,progress=progress,
+            should_cancel=should_cancel,job_id=job_id)
+        return {'run_id':trained['run_id'],'oof_run_id':oof['run_id'],
+                'final_run_id':trained['run_id'],'oof_status':oof['status'],
+                'final_status':trained['status']}
+    return run
+
+
+@router.post('/combined/preflight')
+def combined_preflight(req:CombinedRunRequest):
+    from . import pprint_final_training as final
+    check(req.cohort_id);check(req.auxiliary_cohort_id)
+    return invoke(lambda s3,bucket:final.inspect_inputs(
+        s3,bucket,req.cohort_id,req.auxiliary_cohort_id,
+        req.calibration_groups,req.threshold_groups,None)[0])
+
+
+@router.post('/combined/train',status_code=202)
+def combined_train(req:CombinedRunRequest):
+    from . import pprint_final_training as final
+    check(req.cohort_id);check(req.auxiliary_cohort_id)
+    try:
+        s3,bucket=connection()
+        final.inspect_inputs(s3,bucket,req.cohort_id,req.auxiliary_cohort_id,
+                             req.calibration_groups,req.threshold_groups,None)
+        for cid in (req.cohort_id,req.auxiliary_cohort_id):
+            if preparation.ready(s3,bucket,cid).get('ready') is not True:
+                raise ValueError('Both cohorts require verified CPU preparation')
+        return jobs.start(s3,bucket,req.cohort_id,
+            _combined_runner(req.auxiliary_cohort_id,req.calibration_groups,req.threshold_groups),
+            epochs=12,batch=32,job_kind='combined')
+    except HTTPException:raise
+    except Exception as exc:
+        raise HTTPException(409,f'Combined training launch blocked: {type(exc).__name__}: {exc}') from exc
 
 @router.get('/final/runs/{run_id}')
 def final_run(run_id:str):
@@ -261,14 +323,14 @@ def start_one_fold(req:OneFoldRequest):
 class ResumeRequest(BaseModel):
     cohort_id: str
     run_id: str
-    fold_mode: str = 'c1_grouped10'
-    epochs: int = 12
-    batch: int = 256
+    fold_mode: str | None = None
+    epochs: int | None = None
+    batch: int | None = None
 
 @router.post('/development/resume',status_code=202)
 def resume_development(req:ResumeRequest):
     check(req.cohort_id);check(req.run_id)
-    raise HTTPException(409,'Resume is unavailable until verified fold-evidence recovery is implemented')
+    return _resume_oof_run(req.run_id,req.cohort_id,req.fold_mode,req.epochs,req.batch)
 
 @router.get('/development/recoverable-runs')
 def recoverable_runs():
@@ -280,11 +342,47 @@ class ResumeSelected(BaseModel):
 @router.post('/development/resume-selected',status_code=202)
 def resume_selected(req:ResumeSelected):
     check(req.run_id)
-    raise HTTPException(409,'Resume is unavailable until verified fold-evidence recovery is implemented')
+    return _resume_oof_run(req.run_id)
+
+def _resume_oof_run(run_id,cohort_id=None,fold_mode=None,epochs=None,batch=None):
+    try:
+        s3,bucket=connection()
+        metadata=jobs.resume_metadata(s3,bucket,run_id)
+        if cohort_id is not None and cohort_id!=metadata['cohort_id']:
+            raise ValueError('Run belongs to a different cohort')
+        if fold_mode is not None and fold_mode!=metadata['fold_mode']:
+            raise ValueError('Fold mode differs from the saved run')
+        if epochs is not None and epochs!=metadata['epochs']:
+            raise ValueError('Epoch count differs from the saved run')
+        if batch is not None and batch!=metadata['batch']:
+            raise ValueError('Batch size differs from the saved run')
+        if preparation.ready(s3,bucket,metadata['cohort_id']).get('ready') is not True:
+            raise ValueError('CPU preparation is not READY for this cohort')
+        workflow=metadata.get('workflow')
+        if workflow is not None:
+            if not isinstance(workflow,dict):raise ValueError('Saved combined workflow metadata is invalid')
+            auxiliary=workflow.get('auxiliary_cohort_id')
+            calibration=workflow.get('calibration_groups')
+            threshold=workflow.get('threshold_groups')
+            check(auxiliary)
+            from . import pprint_final_training as final
+            final.inspect_inputs(s3,bucket,metadata['cohort_id'],auxiliary,calibration,threshold,None)
+            if preparation.ready(s3,bucket,auxiliary).get('ready') is not True:
+                raise ValueError('Auxiliary cohort is not READY for this workflow')
+            runner=_combined_runner(auxiliary,calibration,threshold)
+            return jobs.start(s3,bucket,metadata['cohort_id'],runner,
+                epochs=metadata['epochs'],batch=metadata['batch'],
+                resume_run_id=run_id,fold_mode=metadata['fold_mode'],job_kind='combined')
+        return jobs.start(s3,bucket,metadata['cohort_id'],service.train_oof,
+                          epochs=metadata['epochs'],batch=metadata['batch'],
+                          resume_run_id=run_id,fold_mode=metadata['fold_mode'])
+    except Exception as exc:
+        raise HTTPException(409,f'Resume launch blocked: {type(exc).__name__}: {exc}') from exc
 
 class DeleteEmptyRun(BaseModel):
     run_id: str
     confirm_run_id: str
+@router.post('/development/delete-partial-run')
 @router.post('/development/delete-empty-run')
 def delete_empty_run(req:DeleteEmptyRun):
     check(req.run_id)

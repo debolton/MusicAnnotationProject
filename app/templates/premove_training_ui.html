@@ -24,7 +24,7 @@
 
             <section>
                 <h2>Workflow status</h2>
-                <p>Only the P1 specification is implemented. Later stages are listed so that nothing is mistaken for a working trainer.</p>
+                <p>The training workflow runs grouped OOF evaluation first, then fits and saves one whole-cohort model. The incumbent remains frozen; all results are development-only.</p>
                 <ol id="stage-list"></ol>
             </section>
 
@@ -52,12 +52,17 @@
             </section>
 
             <section>
-                <h2>3. Train B1 or T1 and compare with the incumbent</h2>
-                <p>Source-group out-of-fold B1 (gradient boosting) or T1 (compact 33-pixel patch CNN on observed pixels, mask and p_print; T1 needs datasets built with observed pages), each with cross-fitted isotonic calibration with the page-global region policy, compared with the frozen incumbent. Development-only; thresholds are sensitivity evidence and are not frozen. Needs ten source groups.</p>
-                <button id="train-oof" type="button">Train B1 on the cohort above</button>
-                <button id="train-t1" type="button">Train T1 (CUDA GPU required) on the cohort above</button>
+                <h2>3. Train OOF and whole model; compare with incumbent</h2>
+                <p>One launch runs source-group OOF B1 (gradient boosting) or T1 (compact 33-pixel patch CNN on observed pixels, mask and p_print), scores both against the frozen incumbent, then trains a whole-cohort model. T1 needs datasets built with observed pages and a CUDA GPU. Thresholds remain sensitivity evidence, not frozen policy.</p>
+                <button id="train-oof" type="button">Train B1 OOF + whole model</button>
+                <button id="train-t1" type="button">Train T1 OOF + whole model (CUDA GPU)</button>
                 <p id="train-status" role="status"></p>
+                <h3>Latest training timing</h3>
+                <p>B1 reports CPU fit and scoring; T1 reports CPU patch preparation, transfer and synchronized compute. Device synchronization can affect throughput. The log retains each resumed attempt.</p>
+                <pre id="training-timing">No timing recorded yet.</pre>
+                <a id="training-timing-log" download="premove-training-timings.json" hidden>Download this run's timing log (JSON)</a>
                 <button id="cancel-run" type="button">Cancel running job</button>
+                <table id="comparison-table" aria-label="Incumbent and challenger comparison"><thead><tr><th>Model</th><th>Status</th><th>Removed</th><th>Correct REMOVE</th><th>False REMOVE</th><th>Uncertain</th></tr></thead><tbody></tbody></table>
                 <table id="gate-table" aria-label="Proposed gate results"><thead><tr><th>Gate</th><th>Value</th><th>Limit</th><th>Status</th></tr></thead><tbody></tbody></table>
                 <p id="gate-note"></p>
                 <h3>Previous runs</h3>

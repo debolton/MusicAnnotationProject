@@ -126,6 +126,8 @@ def test_training_reserves_group_and_publishes_policy(monkeypatch):
     used_providers = []
     def train_fold(training, provider, device, epochs, batch, **kwargs):
         used_providers.append(provider)
+        kwargs['on_diagnostics']({'phase': 'epoch_profile', 'epoch': 1, 'collate_cpu_seconds': .5,
+                                  'gpu_compute_seconds': 1.0})
         return set(training.source_group), []
 
     def predict(model_groups, rows, provider, device, batch, **kwargs):
@@ -161,12 +163,18 @@ def test_training_reserves_group_and_publishes_policy(monkeypatch):
             self.objects[Key] = Body
 
         def get_object(self, *, Bucket, Key):
+            if Key not in self.objects:
+                from botocore.exceptions import ClientError
+                raise ClientError({'Error': {'Code': 'NoSuchKey'}}, 'GetObject')
             body = self.objects[Key]
             return {'Body': io.BytesIO(body), 'ContentLength': len(body)}
 
     storage = Storage()
-    summary = service.train_oof(storage, 'bucket', 'c' * 64, epochs=1, batch=16)
+    summary = service.train_oof(storage, 'bucket', 'c' * 64, epochs=1, batch=16, job_id='a' * 64)
     assert len(used_providers) == 10
+    timings = [json.loads(value) for key, value in storage.objects.items() if '/timings/' in key]
+    assert {timing['fold'] for timing in timings} == set(range(1, 11))
+    assert all(timing['training_phase'] == 'oof' and timing['gpu_compute_seconds'] == 1 for timing in timings)
     assert all(isinstance(p, service.StreamingPageProvider) for p in used_providers)
     assert not used_providers[0].folder.exists()
     prefix = service.RUNS + summary['run_id'] + '/'
