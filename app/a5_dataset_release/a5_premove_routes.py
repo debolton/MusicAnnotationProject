@@ -49,7 +49,12 @@ def build_premove_from_s3(req: Pages):
             if any(x in role for x in ('independent', 'holdout', 'test')):
                 raise HTTPException(409, f'{page}: independent/test data excluded')
             files = native.verified_files(s3, bucket, req.lock_id, page, m)
-            dest = pages_dir / page
+            base_pages_dir = pages_dir.resolve()
+            dest = (pages_dir / page).resolve()
+            try:
+                dest.relative_to(base_pages_dir)
+            except ValueError:
+                raise HTTPException(422, f'Invalid page path: {page}')
             dest.mkdir()
             for src, name in [('returned_aligned.png', 'observed.png'),
                               ('authoritative_mask.png', 'reviewed_seed.png'),
