@@ -24,6 +24,8 @@ RUNS_PREFIX = 'music_annotation_evidence/a5_n88/runs/'
 MODEL_ID = 'a5-n88-context-cnn33-development-v1'
 EPOCHS = 12
 BATCH_SIZE = 512
+LIVE_INTERVAL = 2.0
+LOG_LINES = 80
 _guard = threading.Lock()
 _jobs: dict[str, dict] = {}
 _stops: dict[str, threading.Event] = {}
@@ -305,6 +307,8 @@ class _PageCache:
     def __init__(self, s3, bucket, refs):
         self.s3, self.bucket, self.refs = s3, bucket, refs
         self.data = OrderedDict()
+        self.fetches = 0
+        self.fetch_seconds = 0.0
 
     def get(self, dataset_id, page):
         key = (dataset_id, page)
@@ -312,9 +316,12 @@ class _PageCache:
             self.data.move_to_end(key)
         else:
             ref = self.refs[key]
+            started = time.perf_counter()
             archive = _get(self.s3, self.bucket, ref['base'] + ref['archive'], ref['archive_hash'])
             with np.load(io.BytesIO(archive), allow_pickle=False) as saved:
                 arrays = {name: saved[name] for name in builder.CHANNELS}
+            self.fetches += 1
+            self.fetch_seconds += time.perf_counter() - started
             self.data[key] = arrays
             if len(self.data) > 2:
                 self.data.popitem(last=False)
@@ -358,39 +365,73 @@ def _train_model(frame, pages, train_idx, epochs, cancelled, report, tag):
     weights = torch.as_tensor(counts.sum() / np.maximum(counts, 1), dtype=torch.float32, device=device)
     loss_fn = nn.CrossEntropyLoss(weight=weights)
     rng = np.random.default_rng(42)
+    batches = -(-len(train_idx) // BATCH_SIZE)
+    run_started = time.perf_counter()
+    last_report = 0.0
     for epoch in range(epochs):
         if cancelled():
             raise RuntimeError('Cancelled')
         model.train()
         order = rng.permutation(train_idx)
         weighted_loss = 0.0
-        for start in range(0, len(order), BATCH_SIZE):
+        epoch_started = time.perf_counter()
+        data_seconds = gpu_seconds = 0.0
+        for number, start in enumerate(range(0, len(order), BATCH_SIZE), 1):
             if cancelled():
                 raise RuntimeError('Cancelled')
             batch = order[start:start + BATCH_SIZE]
+            loaded = time.perf_counter()
             inputs = torch.from_numpy(pages.patches(frame.iloc[batch])).to(device)
             labels = torch.from_numpy(y[batch]).to(device)
+            computing = time.perf_counter()
             optimizer.zero_grad(set_to_none=True)
             loss = loss_fn(model(inputs), labels)
             loss.backward()
             optimizer.step()
             weighted_loss += float(loss.detach()) * len(batch)
+            done = time.perf_counter()
+            data_seconds += computing - loaded
+            gpu_seconds += done - computing
+            if done - last_report >= LIVE_INTERVAL and number < batches:
+                last_report = done
+                epochs_done = epoch + number / batches
+                elapsed = done - run_started
+                report(stage='training', model=tag, epoch=epoch + 1, epochs=epochs,
+                       batch=number, batches=batches, epochs_done=epochs_done,
+                       batch_data_seconds=round(data_seconds, 1),
+                       batch_gpu_seconds=round(gpu_seconds, 1),
+                       samples_per_second=round(number * BATCH_SIZE / max(done - epoch_started, 1e-9)),
+                       model_eta_seconds=round(elapsed / epochs_done * (epochs - epochs_done)),
+                       page_fetches=pages.fetches, page_fetch_seconds=round(pages.fetch_seconds, 1),
+                       loss=weighted_loss / (start + len(batch)))
+        mean_loss = weighted_loss / len(order)
         report(stage='training', model=tag, epoch=epoch + 1, epochs=epochs,
-               loss=weighted_loss / len(order))
+               batch=batches, batches=batches, epochs_done=epoch + 1, loss=mean_loss,
+               page_fetches=pages.fetches, page_fetch_seconds=round(pages.fetch_seconds, 1),
+               event=(f'{tag} epoch {epoch + 1}/{epochs} finished in '
+                      f'{time.perf_counter() - epoch_started:.1f}s · loss {mean_loss:.4f} · '
+                      f'data loading {data_seconds:.1f}s · GPU {gpu_seconds:.1f}s'))
     return model
 
 
-def _predict(model, frame, pages, indexes, cancelled):
+def _predict(model, frame, pages, indexes, cancelled, report=None, tag=''):
     import torch
     model.eval()
     scores = np.empty(len(indexes), dtype=np.float64)
+    batches = -(-len(indexes) // BATCH_SIZE)
+    started = last_report = time.perf_counter()
     with torch.no_grad():
-        for start in range(0, len(indexes), BATCH_SIZE):
+        for number, start in enumerate(range(0, len(indexes), BATCH_SIZE), 1):
             if cancelled():
                 raise RuntimeError('Cancelled')
             positions = indexes[start:start + BATCH_SIZE]
             x = torch.from_numpy(pages.patches(frame.iloc[positions])).to(next(model.parameters()).device)
             scores[start:start + len(positions)] = torch.softmax(model(x), dim=1)[:, 1].cpu().numpy()
+            now = time.perf_counter()
+            if report and now - last_report >= LIVE_INTERVAL and number < batches:
+                last_report = now
+                report(stage='scoring', model=tag, batch=number, batches=batches,
+                       samples_per_second=round((start + len(positions)) / max(now - started, 1e-9)))
     return scores
 
 
@@ -445,9 +486,24 @@ def start(s3, bucket, cohort_id):
                          'started': time.time(), 'role': 'DEVELOPMENT_ONLY'}
 
     def report(**fields):
+        now = time.time()
+        event = fields.pop('event', None)
         with _guard:
-            _jobs[run_id].update(fields)
-            state = dict(_jobs[run_id])
+            job = _jobs[run_id]
+            stage = fields.get('stage')
+            if stage and stage != job.get('stage'):
+                previous = job.get('stage')
+                if previous:
+                    seconds = job.setdefault('stage_seconds', {})
+                    seconds[previous] = round(
+                        seconds.get(previous, 0) + now - job.get('stage_started', job['started']), 1)
+                job['stage_started'] = now
+            if event:
+                lines = job.setdefault('log', [])
+                lines.append({'elapsed': round(now - job['started'], 1), 'message': event})
+                del lines[:-LOG_LINES]
+            job.update(fields)
+            state = dict(job)
         _job(s3, bucket, run_id, state)
 
     def work():
@@ -470,7 +526,8 @@ def start(s3, bucket, cohort_id):
 
 def train(s3, bucket, cohort_id, run_id, cancelled, report):
     from sklearn.metrics import roc_auc_score
-    report(stage='loading_cohort', progress=0)
+    report(stage='loading_cohort', progress=0, event='Loading and verifying the cohort from S3')
+    loading = time.perf_counter()
     cohort, frame, refs = load_cohort(s3, bucket, cohort_id)
     pages = _PageCache(s3, bucket, refs)
     y = frame.label.to_numpy(np.int64)
@@ -478,17 +535,31 @@ def train(s3, bucket, cohort_id, run_id, cancelled, report):
     raw_oof = np.full(len(frame), np.nan, dtype=np.float64)
     artifact_prefix = RUNS_PREFIX + run_id + '/'
     inventory_models, inventory_calibrators = [], []
+    report(samples=len(frame), folds=len(folds), event=(
+        f'Cohort ready in {time.perf_counter() - loading:.1f}s: {len(frame):,} samples, '
+        f'{cohort["pages"]} pages, {len(folds)} held-out folds'))
     for fold, (train_idx, test_idx) in enumerate(folds, 1):
-        report(stage='training_fold', fold=fold, folds=len(folds),
-               progress=int(80 * (fold - 1) / len(folds)))
+        fold_started = time.perf_counter()
+        report(stage='training', fold=fold, folds=len(folds), epoch=0, batch=0,
+               progress=int(80 * (fold - 1) / len(folds)),
+               event=f'Fold {fold}/{len(folds)}: training on {len(train_idx):,} samples, '
+                     f'holding out {len(test_idx):,}')
         def fold_report(**fields):
-            epoch = int(fields.get('epoch', 0))
-            progress = int(80 * ((fold - 1) + epoch / EPOCHS) / len(folds))
+            done = float(fields.get('epochs_done', EPOCHS))
+            progress = int(80 * ((fold - 1) + done / EPOCHS) / len(folds))
             report(fold=fold, folds=len(folds), progress=progress, **fields)
 
         model = _train_model(frame, pages, train_idx, EPOCHS, cancelled,
                              fold_report, f'fold_{fold}')
-        raw_oof[test_idx] = _predict(model, frame, pages, test_idx, cancelled)
+        trained = time.perf_counter()
+        report(stage='scoring', fold=fold, batch=0,
+               event=f'Fold {fold}/{len(folds)}: scoring {len(test_idx):,} held-out samples')
+        raw_oof[test_idx] = _predict(model, frame, pages, test_idx, cancelled, fold_report,
+                                     f'fold_{fold}')
+        scored = time.perf_counter()
+        report(stage='saving_fold', event=(
+            f'Fold {fold}/{len(folds)}: trained in {trained - fold_started:.1f}s, '
+            f'scored in {scored - trained:.1f}s'))
         model_name = f'fold_{fold}.pt'
         model_data = _model_bytes(model)
         key = artifact_prefix + 'models/' + model_name
@@ -499,9 +570,12 @@ def train(s3, bucket, cohort_id, run_id, cancelled, report):
         import torch
         torch.cuda.empty_cache()
         report(stage='fold_complete', fold=fold, folds=len(folds),
-               progress=int(80 * fold / len(folds)))
+               progress=int(80 * fold / len(folds)),
+               event=f'Fold {fold}/{len(folds)} complete in {time.perf_counter() - fold_started:.1f}s')
     if not np.isfinite(raw_oof).all():
         raise RuntimeError('OOF scoring incomplete')
+    report(stage='calibrating', progress=80, event='Fitting per-fold isotonic calibrators')
+    calibrating = time.perf_counter()
     calibrated_oof = np.empty_like(raw_oof)
     for fold, (train_idx, test_idx) in enumerate(folds, 1):
         calibrator = IsotonicRegression(out_of_bounds='clip')
@@ -515,13 +589,19 @@ def train(s3, bucket, cohort_id, run_id, cancelled, report):
         s3.put_object(Bucket=bucket, Key=artifact_prefix + 'calibrators/' + name, Body=raw)
         inventory_calibrators.append({'fold': fold, 'path': 'calibrators/' + name,
                                       'sha256': sha(raw)})
-    report(stage='training_whole_model', progress=85)
+    report(stage='training', progress=85, fold=0, epoch=0, batch=0, event=(
+        f'Calibrators saved in {time.perf_counter() - calibrating:.1f}s; '
+        f'training the whole-development model on {len(frame):,} samples'))
+    whole_started = time.perf_counter()
     def whole_report(**fields):
-        epoch = int(fields.get('epoch', 0))
-        report(progress=int(85 + 14 * epoch / EPOCHS), **fields)
+        done = float(fields.get('epochs_done', 0))
+        report(progress=int(85 + 14 * done / EPOCHS), **fields)
 
     whole = _train_model(frame, pages, np.arange(len(frame)), EPOCHS, cancelled,
                          whole_report, 'whole')
+    report(stage='saving_results', event=(
+        f'Whole-development model trained in {time.perf_counter() - whole_started:.1f}s; '
+        'saving artefacts'))
     whole_calibrator = IsotonicRegression(out_of_bounds='clip').fit(raw_oof, y)
     whole_data = _model_bytes(whole)
     s3.put_object(Bucket=bucket, Key=artifact_prefix + 'models/whole.pt', Body=whole_data)
@@ -577,7 +657,7 @@ def train(s3, bucket, cohort_id, run_id, cancelled, report):
         'fold_models': inventory_models, 'fold_calibrators': inventory_calibrators,
     }
     result_data = json.dumps(result, sort_keys=True, indent=2).encode()
-    s3.put_object(Bucket=bucket, Key=result_key, Body=result_data)
+    s3.put_object(Bucket=bucket, Key=artifact_prefix + 'result.json', Body=result_data)
     commit_files = {
         'result.json': sha(result_data),
         **{f'models/{r["path"].split("/")[-1]}': r['sha256'] for r in inventory_models},
@@ -590,7 +670,7 @@ def train(s3, bucket, cohort_id, run_id, cancelled, report):
               'files': commit_files, 'role': 'DEVELOPMENT_ONLY'}
     s3.put_object(Bucket=bucket, Key=artifact_prefix + 'COMMIT.json',
                   Body=json.dumps(commit, sort_keys=True, indent=2).encode())
-    report(stage='completed', progress=100)
+    report(stage='completed', progress=100, event='Training run committed')
     return result
 
 
@@ -600,6 +680,10 @@ def status(s3, bucket, run_id):
     with _guard:
         current = dict(_jobs.get(run_id, {}))
     if current:
+        if current.get('state') == 'running':
+            now = time.time()
+            current['elapsed'] = round(now - current['started'], 1)
+            current['stage_elapsed'] = round(now - current.get('stage_started', current['started']), 1)
         return current
     try:
         return json.loads(_get(s3, bucket, RUNS_PREFIX + run_id + '/status.json'))
