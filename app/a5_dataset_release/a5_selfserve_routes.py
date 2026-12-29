@@ -312,6 +312,10 @@ def build_n88_provisional_labels(req: Release):
         identity = json.loads((src / 'source_identity.json').read_text())
         manifest = json.loads((src / 'manifest.json').read_text())
         lock, pages = identity.get('source_lock'), identity.get('selected_pages')
+        records = manifest.get('pages')
+        if 'selected_pages' not in identity and isinstance(records, list) and all(
+                isinstance(record, dict) for record in records):
+            pages = [record.get('page') for record in records]
         if (not isinstance(lock, str) or not native.HEX.fullmatch(lock)
                 or not isinstance(pages, list) or not pages
                 or not all(native.valid_page(page) for page in pages)
@@ -321,7 +325,6 @@ def build_n88_provisional_labels(req: Release):
                 or manifest.get('clean_truth_read') is not False
                 or manifest.get('model_training') is not False):
             raise HTTPException(409, 'N87 observable lock is invalid')
-        records = manifest.get('pages')
         if (not isinstance(records, list) or any(not isinstance(r, dict) for r in records)
                 or len(records) != len(pages)
                 or {r.get('page') for r in records} != set(pages)):
@@ -348,6 +351,7 @@ def build_n88_provisional_labels(req: Release):
             locked = locked_by_page[page]
             if (m['files'] != locked.get('files')
                     or m['source_group'] != source_lock.get('source_group')
+                    or ('registration' in locked and m.get('registration') != locked['registration'])
                     or locked.get('review', {}).get('approved') is not True
                     or locked.get('review', {}).get('mask_sha256') != m['files'].get('authoritative_mask.png')):
                 raise HTTPException(409, f'{page}: published metadata differs from approved source lock')
@@ -382,9 +386,17 @@ def build_n88_provisional_labels(req: Release):
                     raise HTTPException(409, f'{page}: missing N87 candidates')
                 ambiguous = arrays['ambiguous']
             try:
+                registration = locked.get('registration', m.get('registration')) or {}
+                if not isinstance(registration, dict):
+                    raise ValueError('Invalid registration evidence')
+                method = registration.get('rescue_method')
+                affine_methods = ('translation', 'euclidean', 'affine', 'staff_euclidean',
+                                  'staff_affine', 'manual', 'refine')
+                if method is not None and method not in (*affine_methods, 'tiled'):
+                    raise ValueError('Unknown registration rescue method')
                 labels, valid = builder.paired_truth_labels(
                     clean, observed, originals['returned_original.bin'],
-                    json.loads(files['homography.json']), ambiguous,
+                    json.loads(files['homography.json']), ambiguous, affine=method in affine_methods,
                 )
             except (ValueError, TypeError, cv2.error) as exc:
                 raise HTTPException(409, f'{page}: invalid registration or candidates: {exc}') from exc
@@ -431,6 +443,7 @@ def build_n88_provisional_labels(req: Release):
                 'page': page, 'source_group': m['source_group'],
                 'paired_file_sha256': m['files'], 'mask_approval_verified': True,
                 'registration_review_verified': review_verified,
+                'registration_replay': 'affine-linear' if method in affine_methods else 'perspective-cubic',
                 'observed_valid_fraction': float(valid.mean()),
                 'print': int((labels == builder.LABELS['PRINT']).sum()),
                 'annotation': int((labels == builder.LABELS['ANNOTATION']).sum()),

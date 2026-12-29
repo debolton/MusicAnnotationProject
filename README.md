@@ -36,6 +36,10 @@ with JSON `{"release_id":"..."}`
 replays the paired registration and saves provisional post-lock labels. Its
 manifest identifies the clean-coordinate adaptation, observed coverage, and
 whether registration-review evidence was recorded in the original batch lock.
+Legacy N87 releases without a selected-page field use their committed manifest
+roster, verified against the paired source lock. Affine rescues are replayed
+with their original linear-interpolation method; registration must still match
+the committed aligned image exactly.
 New N87 runs read only the observed image and reviewed mask before their
 evidence is committed; older runs do not record that stronger guarantee.
 These labels are not a
