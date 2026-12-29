@@ -60,7 +60,7 @@ def read(s3, bucket, key):
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(502, f"S3 read failed: {type(exc).__name__}: {exc}") from exc
+        raise HTTPException(502, f"S3 read failed for s3://{bucket}/{key}: {type(exc).__name__}: {exc}") from exc
 
 
 def json_at(s3, bucket, key):
