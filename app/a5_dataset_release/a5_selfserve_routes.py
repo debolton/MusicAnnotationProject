@@ -21,6 +21,7 @@ router = APIRouter(prefix='/api/a5-native', tags=['A5 self-serve'])
 N87 = 'music_annotation_evidence/a5_n87/releases/'
 N88 = 'music_annotation_evidence/a5_n88/datasets/'
 N88_LABELS = 'music_annotation_evidence/a5_n88/provisional_labels/'
+N88_LABEL_OUTCOMES = 'music_annotation_evidence/a5_n88/label_outcomes/'
 PREMOVE = 'music_annotation_evidence/v89_p_remove/datasets/'
 RECON = 'music_annotation_evidence/v89_p_print/reconciliation/v1/'
 
@@ -305,6 +306,8 @@ def build_n88_provisional_labels(req: Release):
     s3, bucket = native.connection()
     if req.release_id not in list_commits(s3, bucket, N87):
         raise HTTPException(404, 'N87 evidence not committed')
+    if no_labels_exist(s3, bucket, req.release_id):
+        raise HTTPException(409, 'No labels exist for this N87 release')
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         src, out = root / 'source', root / 'output'
@@ -463,8 +466,12 @@ def build_n88_provisional_labels(req: Release):
                 'supervised_annotation_sampled': sampled_counts[builder.LABELS['ANNOTATION']],
             })
         if not training_rows:
-            return {'status': 'NO_SUPERVISED_PAGES', 'source_n87_release': req.release_id,
-                    'pages': [], 'skipped_pages': skipped_pages, 'training_ready': False}
+            result = {'status': 'NO_SUPERVISED_PAGES', 'source_n87_release': req.release_id,
+                      'pages': [], 'skipped_pages': skipped_pages, 'training_ready': False}
+            s3.put_object(
+                Bucket=bucket, Key=N88_LABEL_OUTCOMES + req.release_id + '.json',
+                Body=json.dumps(result).encode())
+            return result
         pd.DataFrame(training_rows).to_parquet(out / 'training_rows.parquet', index=False)
         (out / 'channel_schema.json').write_text(json.dumps({
             'channels': list(builder.CHANNELS), 'patch': 33,
@@ -493,6 +500,25 @@ def build_n88_provisional_labels(req: Release):
         release_id = sha((req.release_id + sha((out / 'manifest.json').read_bytes())).encode())
         publish(s3, bucket, N88_LABELS + release_id + '/', out)
         return {'release_id': release_id, **result}
+
+
+def no_labels_exist(s3, bucket, release_id):
+    if not native.HEX.fullmatch(release_id):
+        raise HTTPException(422, 'Invalid N87 release ID')
+    try:
+        outcome = native.json_at(s3, bucket, N88_LABEL_OUTCOMES + release_id + '.json')
+    except Exception as exc:
+        cause = exc.__cause__ or exc
+        if getattr(cause, 'response', {}).get('Error', {}).get('Code') in (
+                'NoSuchKey', '404', 'NotFound'):
+            return False
+        raise
+    if (outcome.get('status') != 'NO_SUPERVISED_PAGES'
+            or outcome.get('source_n87_release') != release_id
+            or outcome.get('pages') != []
+            or outcome.get('training_ready') is not False):
+        raise HTTPException(409, 'Invalid N88 label outcome')
+    return True
 
 
 def _verified_file(s3, bucket, prefix, commit, filename):

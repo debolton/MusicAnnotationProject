@@ -61,9 +61,12 @@ def build_labels(request: LabelRequest):
     from . import a5_selfserve_routes as selfserve
     try:
         s3, bucket = connection()
-        if any(row['release_id'] == request.release_id and row['labels_built']
-               for row in service.list_n87_sources(s3, bucket)['sources']):
-            raise HTTPException(409, 'Provisional labels already exist for this N87 release')
+        for row in service.list_n87_sources(s3, bucket)['sources']:
+            if row['release_id'] == request.release_id:
+                if row['labels_built']:
+                    raise HTTPException(409, 'Provisional labels already exist for this N87 release')
+                if row['no_labels_exist']:
+                    raise HTTPException(409, 'No labels exist for this N87 release')
         return selfserve.build_n88_provisional_labels(
             selfserve.Release(release_id=request.release_id))
     except HTTPException:
