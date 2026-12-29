@@ -188,7 +188,8 @@ function renderPromotionGates(gateway){
   const pending=gates.filter(gate=>gate.status==='PENDING').length;
   const passed=gates.filter(gate=>gate.status==='PASS').length;
   const section=node('details',undefined,'final-assessment-gate-stage');
-  const summaryLine=node('summary',`${title}: ${String(record.status||'NOT EVALUATED').replaceAll('_',' ')} · ${failed} failed · ${pending} pending · ${passed} passed`);
+  const challengerStatus=String(record.status||'NOT EVALUATED').replaceAll('_',' ');
+  const summaryLine=node('summary',`${title}: ${challengerStatus} · ${failed} failed · ${pending} pending · ${passed} passed · Incumbent status: FROZEN_REFERENCE · Challenger status: ${challengerStatus}`);
   section.append(summaryLine);
   if(stage==='independent_diagnostic'){
    section.append(node('p','Conditional diagnostics only. The cohort is not authenticated as independent; these gate outcomes are not official I-series results and cannot support promotion.'));

@@ -70,23 +70,25 @@
             </section>
             
             <section>
-                <h2>4. Development OOF training (GPU)</h2>
-                <p>Requires CUDA GPU and at least 10 independent source groups in the development cohort. Each source-group-held-out CNN reserves a separate source group for isotonic calibration. The page-policy threshold targets 99.5% development precision with at least 30 binary-labelled pixels. Independent validation is required.</p>
-                <div class="training-cohort-panel"><label for="training-cohort">Select prepared cohort</label><div class="training-cohort-picker"><select id="training-cohort"><option value="">Select prepared cohort</option></select><button id="refresh-cohorts" type="button">Refresh cohorts</button></div><div id="cohort-summary" class="cohort-summary" aria-live="polite">Choose a cohort to see its details.</div><div class="training-actions"><button id="train" type="button">Start development training</button><button id="cancel" type="button" disabled>Request cancellation</button></div></div>
+                <h2>4. Combined OOF + whole-model training (GPU)</h2>
+                <p>One job runs ten source-group-held-out CNN folds, evaluates OOF predictions, then fits the whole-cohort CNN. It requires a separate prepared cohort for calibration and threshold selection. Independent validation remains required.</p>
+                <div class="training-cohort-panel"><label for="training-cohort">Select prepared development cohort</label><div class="training-cohort-picker"><select id="training-cohort"><option value="">Select prepared cohort</option></select><button id="refresh-cohorts" type="button">Refresh cohorts</button></div><div id="cohort-summary" class="cohort-summary" aria-live="polite">Choose a cohort to see its details.</div><div class="training-actions"><button id="cancel" type="button" disabled>Request cancellation</button></div></div>
                 <label for="job-id">Current job ID</label>
                 <input id="job-id" type="text" spellcheck="false" placeholder="Job ID">
                 <button id="check-job" type="button">Check status</button>
                 <label for="progress">Progress</label>
                 <progress id="progress" max="100" value="0" style="width:100%"></progress>
                 <p id="train-status" role="status"></p>
+                <h3>Latest epoch timing</h3>
+                <p>Wall-clock seconds; CPU collation overlaps GPU work and must not be added to GPU time. GPU timings synchronize the device and may affect throughput. Each resumed job has its own log.</p>
+                <pre id="training-timing">No timing recorded yet.</pre>
+                <a id="training-timing-log" download="pprint-training-timings.json" hidden>Download this job's timing log (JSON)</a>
                 <pre id="train-report"></pre>
             </section>
 
             <section>
-                <h2>5. Train the final development CNN</h2>
-                <p>Trains one CNN on every source group's stable samples in the selected development cohort. A separate prepared cohort must supply disjoint groups for calibration and threshold selection. Gold-standard testing data must not be used.</p>
-                <label for="final-development-run">Completed OOF run ID for the selected development cohort</label>
-                <input id="final-development-run" type="text" spellcheck="false" placeholder="64-character OOF run ID">
+                <h2>5. Whole-model roles and combined launch</h2>
+                <p>After OOF completes, the same job trains one CNN on every source group's stable samples and calibrates/selects policy using the disjoint groups below. Gold-standard testing data must not be used.</p>
                 <label for="final-auxiliary-cohort">Separate calibration/selection cohort ID</label>
                 <input id="final-auxiliary-cohort" type="text" spellcheck="false" placeholder="64-character cohort ID">
                 <button id="final-inspect-cohort" type="button">List auxiliary source groups</button>
@@ -95,8 +97,8 @@
                 <label for="final-threshold-groups">Threshold-selection source groups (one exact name per line)</label>
                 <textarea id="final-threshold-groups" rows="3"></textarea>
                 <p>Assign every auxiliary source group exactly once. Both cohorts must be prepared and source groups must not overlap.</p>
-                <button id="final-preflight" type="button">Verify final training inputs</button>
-                <button id="final-train" type="button">Start final development training</button>
+                <button id="combined-preflight" type="button">Verify combined training inputs</button>
+                <button id="combined-train" type="button">Start combined OOF + whole-model workflow</button>
                 <label for="final-run-id">Completed final run ID</label>
                 <input id="final-run-id" type="text" spellcheck="false" placeholder="64-character final run ID">
                 <button id="final-inspect-run" type="button">Show final run result</button>
@@ -107,7 +109,7 @@
             <section>
                 <h2>6. Saved runs</h2>
                   <h3>Interrupted training</h3>
-                  <p>Find saved training runs. Resume is unavailable until verified fold-evidence recovery is implemented.</p>
+                  <p>Resume training from verified committed folds, or delete an incomplete run and its saved evidence. Completed runs cannot be deleted here.</p>
                   <button id="refresh-recovery" type="button">Find interrupted training</button>
                   <p id="recovery-status" role="status" aria-live="polite"></p>
                   <div id="recovery-list" aria-label="Interrupted training runs"></div>

@@ -15,7 +15,7 @@ STAGES = [
     ("P1", "Build and lock candidates from frozen V8.9 evidence", "IMPLEMENTED_IN_DATASET_PAGE"),
     ("P2", "Build predictors and clean-truth labels", "IMPLEMENTED_IN_DATASET_PAGE"),
     ("P2", "Assemble cohorts from p_remove datasets", "IMPLEMENTED"),
-    ("P2", "Grouped OOF B1 and T1 training, cross-fitted calibration and region policy", "IMPLEMENTED"),
+    ("P2", "Grouped OOF and whole-model B1/T1 training, cross-fitted calibration and incumbent comparison", "IMPLEMENTED"),
     ("P3", "Combined V8.9 challenger evaluation", "NOT_IMPLEMENTED"),
 ]
 
@@ -155,6 +155,13 @@ def run_status(run_id: str):
     check(run_id)
     return invoke(service.status, run_id)
 
+@router.get('/runs/{run_id}/timings')
+def run_timings(run_id: str):
+    from app import training_timing
+    from . import premove_training_service as service
+    check(run_id)
+    return invoke(training_timing.read, service.RUNS + run_id + '/timings/')
+
 
 @router.get('/runs')
 def list_runs():
@@ -170,3 +177,27 @@ def cancel_run(run_id: str):
         return service.cancel(run_id)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+@router.post('/runs/{run_id}/resume', status_code=202)
+def resume_run(run_id: str):
+    from . import premove_training_service as service
+    check(run_id)
+    try:
+        return service.resume(*connection(),run_id)
+    except Exception as exc:
+        raise HTTPException(409,f'Resume launch blocked: {type(exc).__name__}: {exc}') from exc
+
+
+class DeleteRun(BaseModel):
+    confirm_run_id: str
+
+
+@router.post('/runs/{run_id}/delete-partial')
+def delete_partial_run(run_id: str, request: DeleteRun):
+    from . import premove_training_service as service
+    check(run_id)
+    try:
+        return service.delete_partial_run(*connection(),run_id,request.confirm_run_id)
+    except Exception as exc:
+        raise HTTPException(409,f'Deletion blocked: {type(exc).__name__}: {exc}') from exc

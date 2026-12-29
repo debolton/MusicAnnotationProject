@@ -1,7 +1,7 @@
 (()=>{if(window.__pprintTrainerInitialised)return;window.__pprintTrainerInitialised=true;'use strict';const $=id=>document.getElementById(id);let busy=false;
 async function api(path,options={}){const r=await fetch('/api/pprint-training/'+path,{cache:'no-store',...options});if(!r.ok){let d;try{d=await r.json()}catch{}throw Error(d?.detail||'HTTP '+r.status)}return r.json()}
 function chosen(){return [...document.querySelectorAll('#dataset-list input:checked')].map(x=>x.value)}
-function update(){const count=document.querySelectorAll('#dataset-list input[type=checkbox]').length;$('select-all').disabled=busy||!count;$('clear-selection').disabled=busy||!count;const n=chosen().length;$('inspect').disabled=busy||n!==1;$('smoke').disabled=busy||n!==1;$('create-cohort').disabled=busy||n<2;$('train').disabled=busy;$('final-preflight').disabled=busy;$('final-train').disabled=busy}
+function update(){const count=document.querySelectorAll('#dataset-list input[type=checkbox]').length;$('select-all').disabled=busy||!count;$('clear-selection').disabled=busy||!count;const n=chosen().length;$('inspect').disabled=busy||n!==1;$('smoke').disabled=busy||n!==1;$('create-cohort').disabled=busy||n<2;$('combined-preflight').disabled=busy;$('combined-train').disabled=busy}
 async function execute(button,status,report,fn){busy=true;update();$(status).textContent='Working...';if(report)$(report).textContent='';try{const d=await fn();$(status).textContent='Completed. Development-only.';if(report)$(report).textContent=JSON.stringify(d,null,2);return d}catch(e){$(status).textContent='Blocked: '+e.message;return null}finally{busy=false;update()}}
 async function refresh(){
   await execute('refresh','dataset-status',null,async()=>{
@@ -44,6 +44,8 @@ function stopPoll(){if(poll){clearInterval(poll);poll=null}}
 async function checkJob(){const id=$('job-id').value.trim();if(!/^[0-9a-f]{64}$/.test(id)){$('train-status').textContent='Enter a valid job ID';return}
 try{const d=await api('jobs/'+id);$('progress').value=Math.max(0,Math.min(100,Number(d.progress_percent)||0));const phases={preparing_fold:'Preparing fold',preparing_batches:'Preparing training batches (CPU)',gpu_training:'Training on GPU',epoch_complete:'Epoch completed',scoring_heldout:'Scoring held-out pixels',calibrating:'Calibrating probabilities',staging_page_channels:'Staging page channels from S3',training_final:'Training final model',calibrating_final:'Scoring calibration pixels',selecting_final_threshold:'Scoring threshold-selection pixels',publishing_final:'Publishing final artifacts',completed:'Completed'};const phase=phases[d.phase||d.stage]||d.stage||'Queued';const fold=d.fold&&d.job_kind!=='final'?` · current fold ${d.fold}/${d.folds_total||'?'}`:'';const ep=d.epoch!=null?` · current epoch ${d.epoch}/${d.epochs_total||'?'}`:'';const batches=d.batches_total&&d.job_kind!=='final'?` · current batch ${d.batch_completed||0}/${d.batches_total}`:'';const pages=(d.phase||d.stage)==='staging_page_channels'&&d.staging_pages_total?` · page ${(d.staging_pages_completed||0)+1}/${d.staging_pages_total}: ${d.staging_page}`:'';const rows=d.scoring_rows_total?` · scored pixels ${d.scored_rows||0}/${d.scoring_rows_total}`:'';const tensors=d.tensor_total?` · tensors ${d.tensor_completed||0}/${d.tensor_total} (${Math.round(100*(d.tensor_completed||0)/d.tensor_total)}%)`:'';$('train-status').textContent=`${d.state}: ${phase}${fold}${ep}${batches}${pages}${rows}${tensors}`;$('train-report').textContent=JSON.stringify(d,null,2);if(d.job_kind==='final'&&d.state==='COMPLETED'&&d.run_id)$('final-run-id').value=d.run_id;$('cancel').disabled=!['QUEUED','RUNNING'].includes(d.state);if(['COMPLETED','FAILED','CANCELLED','INTERRUPTED'].includes(d.state))stopPoll()}
 catch(e){$('train-status').textContent='Status temporarily unavailable: '+e.message}}
+const checkJobForCombined=checkJob;
+checkJob=async()=>{await checkJobForCombined();const raw=$('train-report').textContent;if(!raw)return;const d=JSON.parse(raw);if(d.job_kind==='combined'&&d.state==='COMPLETED'&&d.final_run_id)$('final-run-id').value=d.final_run_id;const id=$('job-id').value.trim();if(/^[a-f0-9]{64}$/.test(id)){$('training-timing-log').href='/api/pprint-training/jobs/'+id+'/timings';$('training-timing-log').hidden=false}if(d.training_timing_last_epoch)$('training-timing').textContent=JSON.stringify(d.training_timing_last_epoch,null,2)};
 function startPoll(recovery=false){stopPoll();checkJob();let fast=recovery;poll=setInterval(()=>{checkJob();if(fast&&$('train-status').textContent.includes('Training on GPU')){fast=false;stopPoll();poll=setInterval(checkJob,5000)}},recovery?1000:5000)}
 $('check-job').addEventListener('click',startPoll);const previousJob=localStorage.getItem('pprint-active-training-job');if(previousJob&&/^[a-f0-9]{64}$/.test(previousJob)){$('job-id').value=previousJob;startPoll()}
 async function checkPrepare(){const id=$('cohort-id').value.trim();if(!/^[0-9a-f]{64}$/.test(id)){$('prepare-status').textContent='Enter a valid cohort ID';return}try{const v=await api('prepare/'+id);$('prepare-report').textContent=JSON.stringify(v,null,2);$('prepare-progress').value=Number(v.progress_percent)||0;$('prepare-status').textContent=v.ready?'READY for GPU training':((v.state||'NOT_PREPARED')+' · '+(v.pages_completed||0)+' / '+(v.pages_total||'?')+' pages');if(['COMPLETED','FAILED','CANCELLED'].includes(v.state)){stopPreparePoll();if(lastPreparedRefresh!==id+':'+v.state){lastPreparedRefresh=id+':'+v.state;refreshCohorts()}}}catch(e){$('prepare-status').textContent=e.message}}
@@ -87,12 +89,10 @@ $('check-prepare').addEventListener('click',checkPrepare);
  refreshCohorts();
  const saved=localStorage.getItem('pprint-preparing-cohort');if(saved&&/^[a-f0-9]{64}$/.test(saved)){$('cohort-id').value=saved;checkPrepare().then(()=>{if(!['COMPLETED','FAILED','CANCELLED'].includes(($('prepare-report').textContent&&JSON.parse($('prepare-report').textContent).state)||''))startPreparePoll()}).catch(()=>{})}
  $('prepare').addEventListener('click',()=>{const id=$('cohort-id').value.trim();if(/^[a-f0-9]{64}$/.test(id))localStorage.setItem('pprint-preparing-cohort',id)});
-$('train').addEventListener('click',async()=>{const id=$('training-cohort').value.trim();if(!/^[0-9a-f]{64}$/.test(id)){$('train-status').textContent='Select a prepared cohort';return}if(!confirm('Launch development-only OOF training in the HF Space?'))return;
-const d=await execute('train','train-status','train-report',()=>api('train-oof',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cohort_id:id})}));if(d?.job_id){$('job-id').value=d.job_id;localStorage.setItem('pprint-active-training-job',d.job_id);startPoll()}});
-function finalRequest(){return {cohort_id:$('training-cohort').value.trim(),auxiliary_cohort_id:$('final-auxiliary-cohort').value.trim(),development_run_id:$('final-development-run').value.trim(),calibration_groups:$('final-calibration-groups').value.split('\n').map(s=>s.trim()).filter(Boolean),threshold_groups:$('final-threshold-groups').value.split('\n').map(s=>s.trim()).filter(Boolean)}}
+function finalRequest(){return {cohort_id:$('training-cohort').value.trim(),auxiliary_cohort_id:$('final-auxiliary-cohort').value.trim(),calibration_groups:$('final-calibration-groups').value.split('\n').map(s=>s.trim()).filter(Boolean),threshold_groups:$('final-threshold-groups').value.split('\n').map(s=>s.trim()).filter(Boolean)}}
 $('final-inspect-cohort').addEventListener('click',async()=>{const id=$('final-auxiliary-cohort').value.trim();if(!/^[a-f0-9]{64}$/.test(id)){$('final-status').textContent='Enter a valid auxiliary cohort ID';return}try{const d=await api('cohorts/'+id);$('final-status').textContent='Assign all listed source groups to calibration or threshold selection.';$('final-report').textContent=JSON.stringify(d.source_group_names,null,2)}catch(e){$('final-status').textContent='Cannot inspect cohort: '+e.message}});
-$('final-preflight').addEventListener('click',()=>execute('final-preflight','final-status','final-report',()=>api('final/preflight',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(finalRequest())})));
-$('final-train').addEventListener('click',async()=>{if(!confirm('Start paid GPU training of a development-only final model? Gold-standard data must remain separate.'))return;const d=await execute('final-train','final-status','final-report',()=>api('final/train',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(finalRequest())}));if(d?.job_id){$('job-id').value=d.job_id;localStorage.setItem('pprint-active-training-job',d.job_id);startPoll()}});
+$('combined-preflight').addEventListener('click',()=>execute('combined-preflight','final-status','final-report',()=>api('combined/preflight',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(finalRequest())})));
+$('combined-train').addEventListener('click',async()=>{if(!confirm('Start one paid GPU workflow that runs OOF training and then trains the whole model? Gold-standard data must remain separate.'))return;const d=await execute('combined-train','final-status','final-report',()=>api('combined/train',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(finalRequest())}));if(d?.job_id){$('job-id').value=d.job_id;localStorage.setItem('pprint-active-training-job',d.job_id);startPoll()}});
 $('final-inspect-run').addEventListener('click',()=>{const id=$('final-run-id').value.trim();if(!/^[a-f0-9]{64}$/.test(id)){$('final-status').textContent='Enter a valid final run ID';return}execute('final-inspect-run','final-status','final-report',()=>api('final/runs/'+id))});
 $('cancel').addEventListener('click',async()=>{const id=$('job-id').value.trim();if(!/^[0-9a-f]{64}$/.test(id))return;if(!confirm('Request cancellation at the next training checkpoint?'))return;try{await api('jobs/'+id+'/cancel',{method:'POST'});$('train-status').textContent='Cancellation requested. Waiting for worker acknowledgement.';startPoll()}catch(e){$('train-status').textContent='Cancellation failed: '+e.message}});
 
@@ -108,7 +108,16 @@ $('cancel').addEventListener('click',async()=>{const id=$('job-id').value.trim()
         const info=document.createElement('p');info.textContent=`${row.status} · next fold ${row.next_fold||'?'} · run ${row.run_id}`;
         card.append(title,info);
         if(row.can_request_resume){
-          const warning=document.createElement('p');warning.textContent='Resume unavailable: verified fold-evidence recovery is not implemented.';card.append(warning);
+          const resume=document.createElement('button');resume.type='button';resume.textContent='Resume verified OOF run';
+          resume.onclick=async()=>{
+            resume.disabled=true;
+            try{
+              const job=await api('development/resume-selected',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({run_id:row.run_id})});
+              $('job-id').value=job.job_id;localStorage.setItem('pprint-active-training-job',job.job_id);
+              $('train-status').textContent='Resuming verified OOF training...';startPoll(true);
+            }catch(e){$('recovery-status').textContent='Resume refused: '+e.message;resume.disabled=false}
+          };
+          card.append(resume);
         }else if(row.lease_present){
           const warning=document.createElement('p');warning.textContent='Training lease present. Check its owner before recovery.';card.append(warning);
             if(row.cohort_id){const review=document.createElement('button');review.type='button';review.textContent='Check lease';
@@ -121,20 +130,20 @@ $('cancel').addEventListener('click',async()=>{const id=$('job-id').value.trim()
                 };card.append(clear)}
               }catch(e){const msg=document.createElement('p');msg.textContent='Lease check unavailable: '+e.message;card.append(msg)}finally{review.disabled=false}};card.append(review)}
         }
-          const del=document.createElement('button');del.type='button';del.className='recovery-delete';del.textContent='Delete empty run';
-          del.title='Only runs with no committed folds, models or active leases can be deleted';
-          del.disabled=!!row.lease_present || Number(row.completed_folds||0)>0;
+          const del=document.createElement('button');del.type='button';del.className='recovery-delete';del.textContent='Delete partial run';
+          del.title='Deletes this incomplete run and its saved training evidence after safety checks';
+          del.disabled=!!row.lease_present;
           del.onclick=async()=>{
-            const typed=prompt('Delete only this empty run? Type the FULL run ID to confirm:', '');
+            const typed=prompt('Delete this incomplete run and its saved evidence? Type the FULL run ID to confirm:', '');
             if(typed!==row.run_id)return;
             del.disabled=true;$('recovery-status').textContent='Checking whether this run can be deleted safely...';
-            try{await api('development/delete-empty-run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({run_id:row.run_id,confirm_run_id:typed})});await refreshRecovery()}
+            try{await api('development/delete-partial-run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({run_id:row.run_id,confirm_run_id:typed})});await refreshRecovery()}
             catch(e){
                 const raw=String(e.message||'Unknown error');
                 const note=document.createElement('div');note.className='recovery-warning';note.setAttribute('role','alert');
                 const heading=document.createElement('strong');heading.textContent='Cannot delete this run';
                 const explanation=document.createElement('p');
-                explanation.textContent=raw.includes('model, fold, or committed evidence')?'This run contains saved training evidence. Completed folds, checkpoints and predictions are protected. No files were deleted.':raw.includes('lease')?'A training lease still exists. Confirm the previous worker has stopped before trying again. No files were deleted.':raw.includes('Unknown run evidence')?'This run contains files MART cannot safely classify. No files were deleted.':'MART could not confirm this run is safe to delete. No files were deleted.';
+                explanation.textContent=raw.includes('Completed runs')?'This run is complete and cannot be deleted here.':raw.includes('lease')?'A training lease still exists. Confirm the previous worker has stopped before trying again. No files were deleted.':raw.includes('Unknown run evidence')?'This run contains files MART cannot safely classify. No files were deleted.':'MART could not confirm this run is safe to delete. No files were deleted.';
                 const details=document.createElement('details');const summary=document.createElement('summary');summary.textContent='Technical details';const technical=document.createElement('pre');technical.textContent=raw;details.append(summary,technical);
                 note.append(heading,explanation,details);card.append(note);$('recovery-status').textContent='Deletion refused. See explanation in the run card.';del.disabled=false
               }

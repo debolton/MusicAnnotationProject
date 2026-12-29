@@ -31,7 +31,81 @@ def test_oof_policy_removes_only_runs_and_reports_false_removes():
     evaluation = service.evaluate(frame, calibrated)
     pooled = evaluation['challenger_b1']['pooled']
     assert pooled['correct_remove'] > 300 and pooled['false_remove'] <= 3
+    assert evaluation['challenger_b1']['status'] == 'EVALUATED'
+    assert evaluation['incumbent_b0']['status'] == 'FROZEN_INCUMBENT_EVALUATED'
     assert evaluation['thresholds_frozen'] is False and set(evaluation['challenger_b1']['by_group']) == set(frame.source_group)
+
+
+def test_grouped_oof_reuses_saved_folds_without_refitting():
+    frame = synthetic()
+    folds, raw, calibrated = service.grouped_oof(frame, 5)
+    saved = {fold: raw[folds == fold] for fold in range(5)}
+    models = []
+    def should_not_fit(train, test):
+        raise AssertionError('A verified fold should not be refit')
+    resumed_folds, resumed_raw, resumed_calibrated = service.grouped_oof(
+        frame, 5, fit_predict=should_not_fit, resume_raw=saved, models=models)
+    assert np.array_equal(resumed_folds, folds)
+    assert np.array_equal(resumed_raw, raw)
+    assert np.array_equal(resumed_calibrated, calibrated)
+    assert models == [None] * 5
+
+
+def test_b1_records_only_new_fold_fit_timings():
+    frame = synthetic()
+    folds = service.fold_assignment(frame.source_group, 5)
+    observed = []
+    service.grouped_oof(frame, 5, fit_predict=lambda train, test: np.full(len(test), .5),
+                        resume_raw={0: np.full(sum(folds == 0), .5)},
+                        fit_timing=lambda fold, seconds: observed.append((fold, seconds)))
+    assert [fold for fold, _ in observed] == [1, 2, 3, 4]
+    assert all(seconds >= 0 for _, seconds in observed)
+
+
+def test_b1_training_persists_fold_and_whole_model_timing(monkeypatch):
+    import io
+    from botocore.exceptions import ClientError
+    from app import training_timing
+
+    frame = synthetic().assign(dataset_id='d', candidate_id=lambda d: np.arange(len(d)))
+    monkeypatch.setattr(service, 'load_frame', lambda *args: (
+        {'enough_groups_for_grouped_oof': True}, frame))
+    monkeypatch.setattr(service, 'saved', lambda *args: None)
+    monkeypatch.setattr(service, '_read_fold', lambda *args: None)
+    monkeypatch.setattr(service, '_save_fold', lambda *args: None)
+    monkeypatch.setattr(service, 'publish', lambda *args: None)
+    def fit_predict(frame, models):
+        def fit(train, test):
+            models.append(object())
+            return np.full(len(test), .5)
+        return fit
+    monkeypatch.setattr(service, 'b1_fit_predict', fit_predict)
+    monkeypatch.setattr(service, 'new_model', lambda: type('Model', (), {
+        'fit': lambda self, x, y: self})())
+
+    class Storage:
+        def __init__(self):
+            self.objects = {}
+        def get_object(self, *, Bucket, Key):
+            if Key not in self.objects:
+                raise ClientError({'Error': {'Code': 'NoSuchKey'}}, 'GetObject')
+            raw = self.objects[Key]
+            return {'Body': io.BytesIO(raw), 'ContentLength': len(raw)}
+        def put_object(self, *, Bucket, Key, Body, **kwargs):
+            self.objects[Key] = Body
+        def list_objects_v2(self, *, Bucket, Prefix, MaxKeys):
+            return {'Contents': [{'Key': key} for key in self.objects if key.startswith(Prefix)],
+                    'IsTruncated': False}
+
+    s3 = Storage()
+    updates = []
+    result = service.train_oof(s3, 'bucket', 'a' * 64, report=lambda **fields: updates.append(fields))
+    records = training_timing.read(s3, 'bucket', service.RUNS + result['run_id'] + '/timings/')['records']
+    assert len(records) == 11
+    assert {record['fold'] for record in records if record['training_phase'] == 'oof'} == set(range(1, 11))
+    assert records[-1]['training_phase'] == 'whole_model'
+    assert len({record['attempt_id'] for record in records}) == 1
+    assert len([update for update in updates if 'training_timing_last_epoch' in update]) == 11
 
 
 def test_singleton_candidates_are_not_removed():
@@ -132,11 +206,65 @@ def test_publish_stores_predictions_models_calibrators_and_manifest_before_resul
         def put_object(self, Bucket, Key, Body):
             stored[Key] = Body
     result = {'run_id': 'r', 'cohort_id': 'c', 'spec_lock_id': 's', 'model': 'm'}
-    service.publish(S3(), 'b', result, frame, folds, raw, calibrated, models, calibrators, 'b1')
+    whole_model = service.new_model().fit(
+        frame[spec.PREDICTOR_ALLOWLIST].to_numpy(dtype=float),
+        (frame.label.to_numpy() == 0).astype(int))
+    from sklearn.isotonic import IsotonicRegression
+    whole_calibrator = IsotonicRegression(out_of_bounds='clip').fit(raw, (frame.label.to_numpy() == 0).astype(int))
+    service.publish(S3(), 'b', result, frame, folds, raw, calibrated, models, calibrators, 'b1',
+                    whole_model, whole_calibrator)
     names = [k.split('/', 4)[-1] for k in stored]
     assert names[-1] == 'result.json' and 'oof_predictions.parquet' in names and 'run_manifest.json' in names
-    assert sum(n.startswith('models/') for n in names) == 5 and sum(n.startswith('calibrators/') for n in names) == 5
+    assert sum(n.startswith('models/') for n in names) == 6 and sum(n.startswith('calibrators/') for n in names) == 6
+    assert 'models/whole.joblib' in names and 'calibrators/whole.joblib' in names
     import io
     saved = pd.read_parquet(io.BytesIO(stored[service.RUNS + 'r/oof_predictions.parquet']))
     assert len(saved) == len(frame) and {'fold', 'raw_score', 'calibrated_score', 'region_id'} <= set(saved.columns)
     assert 'result.json' in result['artifacts']
+
+
+def test_partial_premove_run_with_saved_fold_can_be_deleted():
+    import io
+    import json
+    from botocore.exceptions import ClientError
+
+    run_id, cohort_id, bucket = 'a' * 64, 'b' * 64, 'test'
+    base = service.RUNS + run_id + '/'
+
+    class Storage:
+        def __init__(self):
+            self.objects = {
+                base + 'run_started.json': json.dumps({
+                    'run_id': run_id, 'cohort_id': cohort_id,
+                }).encode(),
+                base + 'fold_evidence/fold_0_COMMIT.json': b'fold',
+                base + 'models/fold_0.joblib': b'model',
+                base + 'timings/' + 'c' * 32 + '.json': b'timing',
+            }
+        def get_object(self, *, Bucket, Key):
+            if Key not in self.objects:
+                raise ClientError({'Error': {'Code': 'NoSuchKey'}}, 'GetObject')
+            body = self.objects[Key]
+            return {'Body': io.BytesIO(body), 'ContentLength': len(body)}
+        def list_objects_v2(self, *, Bucket, Prefix, MaxKeys, **kwargs):
+            return {'Contents': [{'Key': key} for key in self.objects if key.startswith(Prefix)],
+                    'IsTruncated': False}
+        def put_object(self, *, Bucket, Key, Body, **kwargs):
+            self.objects[Key] = Body if isinstance(Body, bytes) else Body.encode()
+        def delete_objects(self, *, Bucket, Delete):
+            for item in Delete['Objects']:
+                self.objects.pop(item['Key'], None)
+            return {'Errors': []}
+
+    s3 = Storage()
+    s3.objects[base + 'status.json'] = json.dumps({'state': 'running'}).encode()
+    import pytest
+    with pytest.raises(ValueError, match='may still own'):
+        service.delete_partial_run(s3, bucket, run_id, run_id)
+    del s3.objects[base + 'status.json']
+    result = service.delete_partial_run(s3, bucket, run_id, run_id)
+    assert result == {'deleted': True, 'run_id': run_id, 'objects': 4}
+    assert not any(key.startswith(base) for key in s3.objects)
+    audit = next(value for key, value in s3.objects.items()
+                 if key.startswith(service.RUNS + 'deletion_audit/' + run_id + '/'))
+    assert json.loads(audit)['schema'] == 'premove-partial-run-deletion-v1'

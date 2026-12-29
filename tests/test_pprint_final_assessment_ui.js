@@ -130,9 +130,11 @@ test('final assessment lists final runs and submits the separate evaluation coho
   assert.match(contextual, /D-series gates assess development evidence/);
   assert.match(contextual, /formal approval/i);
   assert.match(contextual, /Development D-series: FAIL SAFETY · 1 failed · 4 pending · 7 passed/);
+  assert.match(contextual, /Incumbent status: FROZEN_REFERENCE .* Challenger status: FAIL SAFETY/);
   assert.match(contextual, /D5 · False-preservation rate/);
   assert.match(contextual, /Official I-series results require a separately locked independent cohort/);
   assert.match(contextual, /Independent I-series: INSUFFICIENT EVIDENCE · 0 failed · 12 pending · 0 passed/);
+  assert.match(contextual, /Incumbent status: FROZEN_REFERENCE .* Challenger status: INSUFFICIENT EVIDENCE/);
   assert.match(contextual, /I12 · Independent gate 12/);
   assert.match(contextual, /Provisional I-series diagnostics: PROVISIONAL NOT AUTHENTICATED · 2 failed · 6 pending · 4 passed/);
   assert.match(contextual, /Conditional diagnostics only. The cohort is not authenticated as independent/);

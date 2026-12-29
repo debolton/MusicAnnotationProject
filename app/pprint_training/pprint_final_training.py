@@ -42,11 +42,14 @@ def _check_observation_separation(s3, bucket, releases, roles):
 
 
 def inspect_inputs(s3, bucket, development_cohort_id, auxiliary_cohort_id,
-                   calibration_groups, threshold_groups, development_run_id):
+                   calibration_groups, threshold_groups, development_run_id=None):
     """Verify immutable inputs and predeclared, disjoint source-group roles."""
-    for value in (development_cohort_id, auxiliary_cohort_id, development_run_id):
+    for value in (development_cohort_id, auxiliary_cohort_id):
         if not isinstance(value, str) or not cohort.HEX.fullmatch(value):
-            raise ValueError('Cohort and run IDs must be 64 lowercase hex characters')
+            raise ValueError('Cohort IDs must be 64 lowercase hex characters')
+    if development_run_id is not None and (
+            not isinstance(development_run_id,str) or not cohort.HEX.fullmatch(development_run_id)):
+        raise ValueError('Run ID must be 64 lowercase hex characters')
     if development_cohort_id == auxiliary_cohort_id:
         raise ValueError('Development and auxiliary cohorts must differ')
     calibration_set = _group_set(calibration_groups, 'calibration_groups')
@@ -83,6 +86,18 @@ def inspect_inputs(s3, bucket, development_cohort_id, auxiliary_cohort_id,
     if set(selection.label.unique()) & {0, 1} != {0, 1}:
         raise ValueError('Threshold-selection groups must contain both binary classes')
 
+    report = {
+        'development_cohort_id': development_cohort_id, 'auxiliary_cohort_id': auxiliary_cohort_id,
+        'development_run_id': development_run_id,'development_run_commit_sha256':None,
+        'training_groups': sorted(dev_groups), 'calibration_groups': sorted(calibration_set),
+        'threshold_groups': sorted(threshold_set), 'training_rows': len(stable),
+        'calibration_binary_rows': len(calibration), 'threshold_eligible_rows': len(selection),
+        'gold_standard_used': False, 'independent_validation': 'NOT_TESTED',
+        'promotion_authorised': False,
+    }
+    if development_run_id is None:
+        return report,dev_releases+aux_releases,stable,calibration,selection
+
     base = cohort.RUNS + development_run_id + '/'
     commit_bytes = cohort.get(s3, bucket, base + 'COMMIT.json')
     commit = json.loads(commit_bytes)
@@ -101,16 +116,7 @@ def inspect_inputs(s3, bucket, development_cohort_id, auxiliary_cohort_id,
                                                 files['tables/oof_predictions.parquet'])))
     verify_oof_frame(s3, bucket, development_run_id, commit, oof)
 
-    report = {
-        'development_cohort_id': development_cohort_id, 'auxiliary_cohort_id': auxiliary_cohort_id,
-        'development_run_id': development_run_id,
-        'development_run_commit_sha256': hashlib.sha256(commit_bytes).hexdigest(),
-        'training_groups': sorted(dev_groups), 'calibration_groups': sorted(calibration_set),
-        'threshold_groups': sorted(threshold_set), 'training_rows': len(stable),
-        'calibration_binary_rows': len(calibration), 'threshold_eligible_rows': len(selection),
-        'gold_standard_used': False, 'independent_validation': 'NOT_TESTED',
-        'promotion_authorised': False,
-    }
+    report['development_run_commit_sha256']=hashlib.sha256(commit_bytes).hexdigest()
     return report, dev_releases + aux_releases, stable, calibration, selection
 
 
@@ -184,8 +190,19 @@ def train_final(s3, bucket, cohort_id, *, auxiliary_cohort_id, calibration_group
                    progress_percent=int(65 * (epoch-1 + done/max(total, 1)) / epochs))
 
         guard = lambda: gpu_lane(cancelled=should_cancel)
+        def on_diagnostics(diagnostic):
+            if diagnostic.get('phase') != 'epoch_profile':
+                return
+            from app import training_timing
+            event = {'training_phase': 'whole_model', 'run_id': run_id, **diagnostic}
+            if job_id:
+                event = training_timing.write(
+                    s3, bucket, 'music_annotation_evidence/v89_p_print/jobs/' + job_id + '/timings/', event)
+            report(training_timing_last_epoch=event)
+
         model, history = train_fold(stable, provider, 'cuda', epochs, batch,
-                                    on_epoch=on_epoch, on_batch=on_batch, gpu_guard=guard)
+                                    on_epoch=on_epoch, on_batch=on_batch, gpu_guard=guard,
+                                    on_diagnostics=on_diagnostics)
         check_cancel()
         checkpoint = save_model(model)
         replay_rows = calibration.iloc[:min(64, len(calibration))]
