@@ -25,8 +25,11 @@ process-local and is lost on restart. B0 is a fresh replay, not verified
 historical production output; it supplies N88 with p_print unavailable. B4 and
 B5 use truth at inference and cannot be deployed.
 
-To add challenger outputs, provide all three committed development run IDs:
-p_print final, p_remove whole-model and A5_N88 whole-model. The viewer then
+Select a published batch and approved page; its source group is filled from
+the published evidence. Use **Refresh selections** to reload available batches,
+models and process-local jobs. To add challenger outputs, select all three
+committed development models: p_print final, p_remove whole-model and A5_N88
+whole-model. Leave all three unselected for B0–B5 only. The viewer then
 creates C0–C4 comparisons: exact incumbent pipeline, p_print challenger,
 p_remove challenger, N88 challenger, and all three challengers. C0 is a byte-exact copy
 of B0; C1 and C2 replace p_print and p_remove while preserving B0's N88 inputs.

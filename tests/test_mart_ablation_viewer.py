@@ -1,4 +1,6 @@
 import json
+import hashlib
+import io
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -61,3 +63,39 @@ def test_challenger_run_selection_requires_all_three_and_reserves_staging_job(tm
     mart_b05_api._JOBS[job_id]['state'] = 'STAGING_CHALLENGERS'
     second = client.post('/api/mart-ablation/jobs', json={'pages': body['pages']})
     assert second.status_code == 409
+
+
+def test_viewer_lists_all_published_sources_and_committed_n88_runs(monkeypatch):
+    from app.a5_dataset_release import a5_native_pipeline as native
+    from app.a5_dataset_release import a5_n88_training_service as n88
+    from app.a5_dataset_release import a5_selfserve_routes as selfserve
+
+    lock, run = 'a' * 64, 'b' * 64
+    result = json.dumps({
+        'run_id': run, 'role': 'DEVELOPMENT_ONLY',
+        'training_ready_for_promotion': False, 'labels_are_provisional': True,
+        'model': 'N88', 'pages': 3,
+    }).encode()
+    files = {'result.json': hashlib.sha256(result).hexdigest(),
+             'models/whole.pt': 'x', 'calibrators/whole.joblib': 'x', 'channel_schema.json': 'x'}
+    commit = json.dumps({'schema': 'a5-n88-training-run-v1', 'run_id': run, 'files': files}).encode()
+
+    class Storage:
+        def get_object(self, Bucket, Key):
+            return {'Body': io.BytesIO(commit if Key.endswith('COMMIT.json') else result)}
+
+    monkeypatch.setattr(native, 'connection', lambda: (Storage(), 'bucket'))
+    monkeypatch.setattr(selfserve, 'list_commits', lambda s3, bucket, prefix:
+                        [lock] if prefix == native.PREFIX else [run])
+    monkeypatch.setattr(selfserve, '_batch_names', lambda s3, bucket, locks: {lock: 'Winter'})
+    app = FastAPI()
+    app.include_router(mart_b05_api.router)
+    client = TestClient(app)
+    assert client.get('/api/mart-ablation/sources').json() == {
+        'releases': [{'lock_id': lock, 'name': 'Winter'}]}
+    assert client.get('/api/mart-ablation/n88-runs').json() == {
+        'runs': [{'run_id': run, 'model': 'N88', 'pages': 3}]}
+
+    files.pop('models/whole.pt')
+    commit = json.dumps({'schema': 'a5-n88-training-run-v1', 'run_id': run, 'files': files}).encode()
+    assert client.get('/api/mart-ablation/n88-runs').json() == {'runs': []}
