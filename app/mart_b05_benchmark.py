@@ -69,17 +69,20 @@ def write_difference_map(incumbent, challenger, path):
     """Write a visual delta: green is brighter, magenta is darker than C0."""
     delta = challenger.astype(np.int16) - incumbent.astype(np.int16)
     strength = np.minimum(255, 64 + 4 * np.abs(delta)).astype(np.uint8)
-    image = np.zeros((*delta.shape, 3), dtype=np.uint8)
-    image[delta > 0] = np.column_stack((
-        np.zeros(np.count_nonzero(delta > 0), dtype=np.uint8),
-        strength[delta > 0],
-        np.zeros(np.count_nonzero(delta > 0), dtype=np.uint8),
+    image = np.zeros((*delta.shape, 4), dtype=np.uint8)
+    brighter = delta > 0
+    darker = delta < 0
+    image[brighter, :3] = np.column_stack((
+        np.zeros(np.count_nonzero(brighter), dtype=np.uint8),
+        strength[brighter],
+        np.zeros(np.count_nonzero(brighter), dtype=np.uint8),
     ))
-    image[delta < 0] = np.column_stack((
-        strength[delta < 0],
-        np.zeros(np.count_nonzero(delta < 0), dtype=np.uint8),
-        strength[delta < 0],
+    image[darker, :3] = np.column_stack((
+        strength[darker],
+        np.zeros(np.count_nonzero(darker), dtype=np.uint8),
+        strength[darker],
     ))
+    image[brighter | darker, 3] = 255
     if not cv2.imwrite(str(path), image):
         raise OSError(f'Could not save challenger difference map: {path}')
 

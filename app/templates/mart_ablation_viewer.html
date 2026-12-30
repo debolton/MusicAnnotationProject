@@ -20,6 +20,11 @@
         .comparison-form select, .viewer-controls select { width: 100%; min-width: 0; padding: 9px; border: 1px solid var(--line-dark); border-radius: 4px; background: var(--white); color: var(--ink); }
         .comparison-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
         #challenger-metrics { overflow-x: auto; }
+        #challenger-metrics .proxy-better { color: #087443; font-weight: 700; }
+        #challenger-metrics .proxy-worse { color: #b42318; font-weight: 700; }
+        #challenger-metrics .proxy-mixed { color: #925900; font-weight: 700; }
+        #challenger-metrics .proxy-unchanged, #challenger-metrics .proxy-incomplete,
+        #challenger-metrics .proxy-baseline { color: #596779; font-weight: 700; }
         @media (max-width: 680px) { .comparison-content { padding: 16px; } }
     </style>
 </head>
@@ -74,7 +79,7 @@
             <label>Overlay width <input id="reveal" type="range" min="0" max="100" value="50"></label>
             <label>Zoom <input id="zoom" type="range" min="100" max="400" value="100" step="25"></label>
         </div>
-            <p>Difference maps compare the selected challenger with C0: green pixels are brighter (lighter) than C0 and magenta pixels are darker. Color intensity indicates the magnitude of grayscale change; unchanged pixels are black. Brighter or darker does not necessarily mean better.</p>
+            <p>Difference maps compare the selected challenger with C0: green pixels are brighter (lighter) than C0 and magenta pixels are darker. Color intensity indicates the magnitude of grayscale change; unchanged pixels are black. These colors show image differences, not better or worse. The proxy assessment below gives a consistent directional comparison, but its thresholded proxy metrics are not ground truth.</p>
         <p id="image-status" role="status"></p>
         <div id="challenger-metrics" aria-live="polite"></div>
         <div class="comparison-viewport">

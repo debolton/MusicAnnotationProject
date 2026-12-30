@@ -141,12 +141,27 @@ test('reports signed pixel differences and offers a challenger delta map', async
       {id: 'page_000', source: 'Batch', page: 'Page1'}
     ]});
     if (url.endsWith('/challengers')) return response({rows: [{
+      artifact_id: 'page_000', mode: 'C0_INCUMBENTS',
+      print_proxy_loss_rate: 0.02, annotation_proxy_removal_rate: 0.6
+    }, {
       artifact_id: 'page_000', mode: 'C1_PPRINT',
       p_print_selection_threshold: 1, p_remove_probability_threshold: 0.995,
       n88_cleanup_threshold: 0.995, print_proxy_loss_rate: 0.01,
       annotation_proxy_removal_rate: 0.75, changed_from_observed: 120,
       changed_vs_c0_pixels: 3, brighter_vs_c0_pixels: 2,
       darker_vs_c0_pixels: 1, net_intensity_delta_vs_c0: 10
+    }, {
+      artifact_id: 'page_000', mode: 'C2_PREMOVE',
+      print_proxy_loss_rate: 0.03, annotation_proxy_removal_rate: 0.55
+    }, {
+      artifact_id: 'page_000', mode: 'C3_N88',
+      print_proxy_loss_rate: 0.01, annotation_proxy_removal_rate: 0.55
+    }, {
+      artifact_id: 'page_000', mode: 'C4_COMBINED',
+      print_proxy_loss_rate: 0.02, annotation_proxy_removal_rate: 0.6
+    }, {
+      artifact_id: 'page_000', mode: 'C5_TEST',
+      print_proxy_loss_rate: null, annotation_proxy_removal_rate: 0.6
     }]});
     return response({jobs: []});
   });
@@ -160,9 +175,19 @@ test('reports signed pixel differences and offers a challenger delta map', async
   const textOf = element => [element.textContent || '', ...(element.children || []).map(textOf)].join(' ');
   const text = textOf(report);
   assert.match(text, /Changed from observed/);
+  assert.match(text, /Proxy assessment vs C0/);
+  assert.match(text, /Green means “Better”/);
   assert.match(text, /Brighter vs C0/);
   assert.match(text, /Darker vs C0/);
   assert.match(text, /Net intensity/);
-  assert.match(text, /positive means brighter overall/);
+  assert.match(text, /lower print proxy loss and higher annotation proxy removal are better/);
+  assert.match(text, /not adjudicated quality scores/);
+  const tableRows = report.children[2].children;
+  assert.equal(tableRows[2].children[6].textContent, 'Better');
+  assert.equal(tableRows[2].children[6].className, 'proxy-better');
+  assert.equal(tableRows[3].children[6].textContent, 'Worse');
+  assert.equal(tableRows[4].children[6].textContent, 'Mixed');
+  assert.equal(tableRows[5].children[6].textContent, 'No change');
+  assert.equal(tableRows[6].children[6].textContent, 'Incomplete');
   assert.ok(ui.overlay.children.some(option => option.value === 'C1_PPRINT_DELTA'));
 });

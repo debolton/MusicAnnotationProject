@@ -26,6 +26,25 @@
         const formatted = formatNumber(value === '' || value == null ? value : Number(value) * 100, 3);
         return formatted === 'n/a' ? formatted : `${formatted}%`;
     };
+    function proxyAssessment(row, baseline) {
+        if (row.mode === 'C0_INCUMBENTS') return {label: 'Baseline', className: 'proxy-baseline'};
+        if (!baseline) return {label: 'No C0 baseline', className: 'proxy-incomplete'};
+        const numeric = value => value == null || value === '' ? null : Number(value);
+        const [printLoss, baselinePrintLoss, annotationRemoval, baselineAnnotationRemoval] = [
+            numeric(row.print_proxy_loss_rate), numeric(baseline.print_proxy_loss_rate),
+            numeric(row.annotation_proxy_removal_rate), numeric(baseline.annotation_proxy_removal_rate)
+        ];
+        if (![printLoss, baselinePrintLoss, annotationRemoval, baselineAnnotationRemoval].every(value =>
+            value !== null && Number.isFinite(value))) {
+            return {label: 'Incomplete', className: 'proxy-incomplete'};
+        }
+        const improved = printLoss < baselinePrintLoss || annotationRemoval > baselineAnnotationRemoval;
+        const worsened = printLoss > baselinePrintLoss || annotationRemoval < baselineAnnotationRemoval;
+        if (improved && worsened) return {label: 'Mixed', className: 'proxy-mixed'};
+        if (improved) return {label: 'Better', className: 'proxy-better'};
+        if (worsened) return {label: 'Worse', className: 'proxy-worse'};
+        return {label: 'No change', className: 'proxy-unchanged'};
+    }
     for (const id of ['base', 'overlay']) {
         for (const [value, label] of Object.entries(images)) {
             $(id).add(new Option(label, value));
@@ -156,18 +175,19 @@
         const root = $('challenger-metrics');
         root.replaceChildren();
         if (!rows.length) return;
+        const baseline = rows.find(row => row.mode === 'C0_INCUMBENTS');
         const heading = document.createElement('h3');
-        heading.textContent = 'Challenger proxy metrics for this page';
+        heading.textContent = 'Page proxy comparison against C0';
         root.append(heading);
         const explanation = document.createElement('p');
-        explanation.textContent = 'Changed from observed counts pixels changed from the input page. The C0 comparison counts pixels where the challenger is brighter or darker than C0; net intensity is the signed sum of grayscale differences (positive means brighter overall). These directions are not quality scores.';
+        explanation.textContent = 'Compared with C0, lower print proxy loss and higher annotation proxy removal are better. Green means “Better” (at least one improves and neither worsens); red means “Worse” (at least one worsens and neither improves); amber means “Mixed” (they move in opposite directions). Gray marks no change, the baseline or incomplete data. These thresholded proxies are not adjudicated quality scores or proof of real-world improvement. Brighter/darker and changed-pixel counts describe image differences only.';
         root.append(explanation);
         const table = document.createElement('table');
         const header = document.createElement('tr');
         for (const label of [
             'Variant', 'Print detection threshold', 'Residual removal threshold', 'Contextual cleanup threshold',
-            'Print proxy lost', 'Annotation proxy removed', 'Changed from observed',
-            'Changed vs C0', 'Brighter vs C0', 'Darker vs C0', 'Net intensity Δ vs C0'
+            'Print proxy lost', 'Annotation proxy removed', 'Proxy assessment vs C0',
+            'Changed from observed', 'Changed vs C0', 'Brighter vs C0', 'Darker vs C0', 'Net intensity Δ vs C0'
         ]) {
             const cell = document.createElement('th');
             cell.textContent = label;
@@ -183,15 +203,22 @@
                 formatNumber(row.n88_cleanup_threshold),
                 formatPercent(row.print_proxy_loss_rate),
                 formatPercent(row.annotation_proxy_removal_rate),
+                proxyAssessment(row, baseline),
                 row.changed_from_observed,
                 row.changed_vs_c0_pixels ?? 'n/a',
                 row.brighter_vs_c0_pixels ?? 'n/a',
                 row.darker_vs_c0_pixels ?? 'n/a',
                 row.net_intensity_delta_vs_c0 ?? 'n/a'
             ];
-            for (const value of values) {
+            for (let index = 0; index < values.length; index++) {
                 const cell = document.createElement('td');
-                cell.textContent = value;
+                const value = values[index];
+                if (index === 6) {
+                    cell.textContent = value.label;
+                    cell.className = value.className;
+                } else {
+                    cell.textContent = value;
+                }
                 tr.append(cell);
             }
             table.append(tr);
