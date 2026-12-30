@@ -23,8 +23,10 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel
 
+from app.dataset_ingestion.config import settings
+
 router = APIRouter(prefix="/api/a5-native", tags=["A5 native release"])
-PREFIX = "music_annotation_evidence/paired_scan_evidence/v1/releases/"
+PREFIX = f"{settings.prefix + '/' if settings.prefix else ''}paired_scan_evidence/v1/releases/"
 HEX = re.compile(r"^[a-f0-9]{64}$")
 REQUIRED = ("clean.png", "returned_aligned.png", "authoritative_mask.png", "homography.json")
 MAX_BYTES = 40_000_000

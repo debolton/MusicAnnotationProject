@@ -69,7 +69,10 @@ def test_viewer_lists_all_published_sources_and_committed_n88_runs(monkeypatch):
     from app.a5_dataset_release import a5_native_pipeline as native
     from app.a5_dataset_release import a5_n88_training_service as n88
     from app.a5_dataset_release import a5_selfserve_routes as selfserve
+    from app.dataset_ingestion.config import settings
 
+    prefix = f'{settings.prefix}/' if settings.prefix else ''
+    assert native.PREFIX == f'{prefix}paired_scan_evidence/v1/releases/'
     lock, run = 'a' * 64, 'b' * 64
     result = json.dumps({
         'run_id': run, 'role': 'DEVELOPMENT_ONLY',
