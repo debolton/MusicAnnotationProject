@@ -86,8 +86,8 @@
             request('/api/pprint-training/final-runs').then(data => populate('pprint-run', 'None — B0–B5 only',
                 (data.runs || []).filter(row => row.status === 'FINAL_DEVELOPMENT_SCORED').map(row =>
                     [`Print detection · ${row.run_id.slice(-8)}`, row.run_id]))),
-            request('/api/premove-training/runs').then(data => populate('premove-run', 'None — B0–B5 only',
-                (data.runs || []).filter(row => row.state === 'completed').map(row =>
+            request(`${api}/premove-runs`).then(data => populate('premove-run', 'None — B0–B5 only',
+                (data.runs || []).map(row =>
                     [`Residual removal ${row.arm || ''} · ${row.run_id.slice(-8)}`, row.run_id]))),
             request(`${api}/n88-runs`).then(data => populate('n88-run', 'None — B0–B5 only',
                 (data.runs || []).map(row => [`${row.model || 'Contextual cleanup'} · ${row.run_id.slice(-8)}`, row.run_id]))),

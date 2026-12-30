@@ -227,6 +227,64 @@ def n88_runs():
     return {'runs': runs}
 
 
+@router.get('/premove-runs')
+def premove_runs():
+    from .premove_training import premove_training_service as premove
+
+    s3, bucket = get_s3_client(), HF_EVIDENCE_BUCKET
+    runs = []
+    for run in premove.list_runs(s3, bucket)['runs']:
+        if run.get('state') != 'completed' or run.get('arm') not in ('b1', 't1'):
+            continue
+        run_id = run['run_id']
+        prefix = premove.RUNS + run_id + '/'
+        try:
+            manifest = json.loads(s3.get_object(
+                Bucket=bucket, Key=prefix + 'run_manifest.json')['Body'].read())
+            result = json.loads(s3.get_object(
+                Bucket=bucket, Key=prefix + 'result.json')['Body'].read())
+        except Exception as exc:
+            code = getattr(exc, 'response', {}).get('Error', {}).get('Code')
+            if code in ('404', 'NoSuchKey', 'NotFound'):
+                continue
+            raise
+        extension = '.pt' if run['arm'] == 't1' else '.joblib'
+        model_name = 'models/whole' + extension
+        calibrator_name = 'calibrators/whole.joblib'
+        if not isinstance(manifest, dict) or not isinstance(result, dict):
+            continue
+        files = manifest.get('files') or {}
+        if not isinstance(files, dict):
+            continue
+        model_record, calibrator_record = files.get(model_name), files.get(calibrator_name)
+        if (not isinstance(model_record, dict) or not isinstance(calibrator_record, dict)
+                or manifest.get('schema') != 'premove-run-artifacts-v1'
+                or manifest.get('run_id') != run_id
+                or manifest.get('arm') != run['arm']
+                or manifest.get('role') != 'DEVELOPMENT_ONLY'
+                or result.get('schema') != 'premove-training-run-v1'
+                or result.get('run_id') != run_id
+                or result.get('role') != 'DEVELOPMENT_ONLY'
+                or result.get('whole_model_status') != 'TRAINED'
+                or not all(isinstance(record.get('sha256'), str)
+                           and re.fullmatch(r'[0-9a-f]{64}', record['sha256'])
+                           for record in (model_record, calibrator_record))):
+            continue
+        for name, record in ((model_name, model_record), (calibrator_name, calibrator_record)):
+            try:
+                artifact = s3.head_object(Bucket=bucket, Key=prefix + name)
+            except Exception as exc:
+                code = getattr(exc, 'response', {}).get('Error', {}).get('Code')
+                if code in ('404', 'NoSuchKey', 'NotFound'):
+                    break
+                raise
+            if artifact.get('ContentLength') != record.get('bytes'):
+                break
+        else:
+            runs.append(run)
+    return {'runs': runs}
+
+
 @router.get('/jobs')
 def list_jobs():
     with _LOCK:

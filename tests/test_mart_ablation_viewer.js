@@ -44,9 +44,8 @@ test('selects published page and optional models without typing identifiers', as
       {run_id: pp, status: 'FINAL_DEVELOPMENT_SCORED'},
       {run_id: 'f'.repeat(64), status: 'FINAL_NO_FEASIBLE_THRESHOLD'}
     ]});
-    if (url.endsWith('/premove-training/runs')) return response({runs: [
-      {run_id: pr, state: 'completed', arm: 'b1'}, {run_id: t1, state: 'completed', arm: 't1'},
-      {run_id: 'f'.repeat(64), state: 'running'}
+    if (url.endsWith('/premove-runs')) return response({runs: [
+      {run_id: pr, state: 'completed', arm: 'b1'}, {run_id: t1, state: 'completed', arm: 't1'}
     ]});
     if (url.endsWith('/n88-runs')) return response({runs: [{run_id: n88, model: 'N88'}]});
     if (url.endsWith('/jobs') && options?.method === 'POST') {

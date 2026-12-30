@@ -79,6 +79,79 @@ def test_viewer_serves_only_known_page_images(tmp_path, monkeypatch):
     assert client.get(f'{base}/page_000/image/manifest.json').status_code == 404
 
 
+def test_premove_inventory_includes_only_runs_with_whole_artifacts(monkeypatch):
+    from botocore.exceptions import ClientError
+    from app.premove_training import premove_training_service as premove
+
+    run_ids = {'b1': 'a' * 64, 't1': 'b' * 64, 'partial': 'c' * 64, 'missing': 'd' * 64}
+    manifests = {}
+    results = {}
+    objects = set()
+    for arm, run_id in (('b1', run_ids['b1']), ('t1', run_ids['t1'])):
+        extension = '.pt' if arm == 't1' else '.joblib'
+        files = {'models/whole' + extension: b'model', 'calibrators/whole.joblib': b'calibrator'}
+        manifests[run_id] = {
+            'schema': 'premove-run-artifacts-v1', 'run_id': run_id, 'arm': arm,
+            'role': 'DEVELOPMENT_ONLY',
+            'files': {name: {'sha256': hashlib.sha256(content).hexdigest(),
+                             'bytes': len(content)} for name, content in files.items()},
+        }
+        results[run_id] = {'schema': 'premove-training-run-v1', 'run_id': run_id,
+                           'role': 'DEVELOPMENT_ONLY', 'whole_model_status': 'TRAINED'}
+        objects.update(premove.RUNS + run_id + '/' + name for name in files)
+    missing_id = run_ids['missing']
+    missing_extension = '.pt'
+    missing_files = {
+        'models/whole' + missing_extension: b'missing model',
+        'calibrators/whole.joblib': b'calibrator',
+    }
+    manifests[missing_id] = {
+        'schema': 'premove-run-artifacts-v1', 'run_id': missing_id, 'arm': 't1',
+        'role': 'DEVELOPMENT_ONLY',
+        'files': {name: {'sha256': hashlib.sha256(content).hexdigest(),
+                         'bytes': len(content)} for name, content in missing_files.items()},
+    }
+    results[missing_id] = {'schema': 'premove-training-run-v1', 'run_id': missing_id,
+                           'role': 'DEVELOPMENT_ONLY', 'whole_model_status': 'TRAINED'}
+    objects.add(premove.RUNS + missing_id + '/calibrators/whole.joblib')
+    partial_id = run_ids['partial']
+    manifests[partial_id] = {
+        'schema': 'premove-run-artifacts-v1', 'run_id': partial_id, 'arm': 't1',
+        'role': 'DEVELOPMENT_ONLY', 'files': {},
+    }
+    results[partial_id] = {'schema': 'premove-training-run-v1', 'run_id': partial_id,
+                           'role': 'DEVELOPMENT_ONLY', 'whole_model_status': 'TRAINED'}
+
+    class Storage:
+        def get_object(self, Bucket, Key):
+            run_id = Key.split('/')[-2]
+            record = results[run_id] if Key.endswith('/result.json') else manifests[run_id]
+            return {'Body': io.BytesIO(json.dumps(record).encode())}
+
+        def head_object(self, Bucket, Key):
+            if Key not in objects:
+                raise ClientError({'Error': {'Code': '404'}}, 'HeadObject')
+            run_id, name = Key[len(premove.RUNS):].split('/', 1)
+            record = manifests[run_id]['files'][name]
+            return {'ContentLength': record['bytes']}
+
+    monkeypatch.setattr(mart_b05_api, 'get_s3_client', Storage)
+    monkeypatch.setattr(mart_b05_api, 'HF_EVIDENCE_BUCKET', 'bucket')
+    monkeypatch.setattr(premove, 'list_runs', lambda s3, bucket: {'runs': [
+        {'run_id': run_ids['b1'], 'arm': 'b1', 'state': 'completed'},
+        {'run_id': run_ids['t1'], 'arm': 't1', 'state': 'completed'},
+        {'run_id': partial_id, 'arm': 't1', 'state': 'completed'},
+        {'run_id': missing_id, 'arm': 't1', 'state': 'completed'},
+        {'run_id': 'e' * 64, 'arm': 't1', 'state': 'failed'},
+    ]})
+    app = FastAPI()
+    app.include_router(mart_b05_api.router)
+    response = TestClient(app).get('/api/mart-ablation/premove-runs')
+    assert response.status_code == 200
+    assert [run['run_id'] for run in response.json()['runs']] == [
+        run_ids['b1'], run_ids['t1']]
+
+
 def test_challenger_run_selection_requires_all_three_and_reserves_staging_job(tmp_path, monkeypatch):
     monkeypatch.setattr(mart_b05_api, 'ROOT', tmp_path)
     monkeypatch.setattr(mart_b05_api, '_JOBS', {})
