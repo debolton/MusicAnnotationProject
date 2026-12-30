@@ -22,10 +22,10 @@ def test_challenger_delta_counts_and_map_show_brightening_and_darkening(tmp_path
     }
     path = tmp_path / 'delta.png'
     benchmark.write_difference_map(incumbent, challenger, path)
-    difference = cv2.imread(str(path), cv2.IMREAD_COLOR)
-    assert tuple(difference[0, 1]) == (0, 164, 0)
-    assert tuple(difference[1, 2]) == (164, 0, 164)
-    assert tuple(difference[0, 0]) == (0, 0, 0)
+    difference = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+    assert tuple(difference[0, 1]) == (0, 164, 0, 255)
+    assert tuple(difference[1, 2]) == (164, 0, 164, 255)
+    assert tuple(difference[0, 0]) == (0, 0, 0, 0)
 
 
 def test_t1_checkpoint_and_page_patches_match_training(tmp_path, monkeypatch):
