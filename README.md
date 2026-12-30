@@ -28,7 +28,7 @@ B5 use truth at inference and cannot be deployed.
 Select a published batch and approved page; its source group is filled from
 the published evidence. Use **Refresh selections** to reload available batches,
 models and process-local jobs. To add challenger outputs, select all three
-committed development models: p_print final, p_remove whole-model and A5_N88
+committed development models: p_print final, p_remove B1 or T1 whole-model and A5_N88
 whole-model. Leave all three unselected for B0–B5 only. The viewer then
 creates C0–C4 comparisons: exact incumbent pipeline, p_print challenger,
 p_remove challenger, N88 challenger, and all three challengers. C0 is a byte-exact copy

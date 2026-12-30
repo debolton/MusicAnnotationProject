@@ -9,6 +9,30 @@ from app import mart_b05_benchmark as benchmark
 from app.premove_training.premove_spec import PREDICTOR_ALLOWLIST
 
 
+def test_t1_checkpoint_and_page_patches_match_training(tmp_path, monkeypatch):
+    import torch
+    from app.premove_training import premove_training_service as training
+
+    monkeypatch.setattr(torch.cuda, 'is_available', lambda: False)
+    observed = np.arange(36, dtype=np.uint8).reshape(6, 6)
+    frame = pd.DataFrame({
+        'dataset_id': ['dataset'] * 4, 'page': ['page'] * 4,
+        'y': [0, 0, 3, 5], 'x': [0, 1, 4, 5],
+        'p_print': [0.1, 0.8, 0.5, 1.0], 'label': [0, 1, 0, 1],
+    })
+    pages = {('dataset', 'page'): observed}
+    models = []
+    indexes = np.arange(len(frame))
+    expected = training.t1_fit_predict(frame, pages, epochs=1, models=models)(indexes, indexes)
+    checkpoint = tmp_path / 'whole.pt'
+    torch.save(models[0], checkpoint)
+    model = benchmark._t1_model()
+    model.load_state_dict(torch.load(checkpoint, map_location='cpu', weights_only=True), strict=True)
+    actual = benchmark._T1Predictor(model, observed).predict_proba(frame[['y', 'x', 'p_print']])
+    np.testing.assert_allclose(actual[:, 1], expected, rtol=1e-6, atol=1e-7)
+    np.testing.assert_allclose(actual.sum(axis=1), 1.0)
+
+
 @pytest.mark.parametrize('arm', ['b1', 't1'])
 def test_premove_challenger_uses_training_inputs(tmp_path, monkeypatch, arm):
     import torch

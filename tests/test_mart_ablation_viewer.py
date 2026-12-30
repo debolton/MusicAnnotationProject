@@ -2,10 +2,41 @@ import json
 import hashlib
 import io
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app import mart_b05_api
+
+
+@pytest.mark.parametrize('arm,extension', [('b1', '.joblib'), ('t1', '.pt')])
+def test_stages_both_premove_whole_model_formats(tmp_path, arm, extension):
+    from app.premove_training.premove_training_service import RUNS
+
+    run = 'a' * 64
+    prefix = RUNS + run + '/'
+    model_name = 'models/whole' + extension
+    cal_name = 'calibrators/whole.joblib'
+    model, calibrator = b'model', b'calibrator'
+    files = {model_name: {'sha256': hashlib.sha256(model).hexdigest()},
+             cal_name: {'sha256': hashlib.sha256(calibrator).hexdigest()}}
+    manifest = {'schema': 'premove-run-artifacts-v1', 'run_id': run,
+                'role': 'DEVELOPMENT_ONLY', 'arm': arm, 'files': files}
+    result = {'schema': 'premove-training-run-v1', 'run_id': run,
+              'role': 'DEVELOPMENT_ONLY', 'whole_model_status': 'TRAINED'}
+    objects = {prefix + 'run_manifest.json': json.dumps(manifest).encode(),
+               prefix + 'result.json': json.dumps(result).encode(),
+               prefix + model_name: model, prefix + cal_name: calibrator}
+
+    class Storage:
+        def get_object(self, Bucket, Key):
+            return {'Body': io.BytesIO(objects[Key])}
+
+    descriptor = {}
+    mart_b05_api._stage_premove(Storage(), 'bucket', tmp_path, run, descriptor)
+    assert descriptor['premove_arm'] == arm
+    assert (tmp_path / 'premove' / ('whole' + extension)).read_bytes() == model
+    assert (tmp_path / 'premove' / 'calibrator.joblib').read_bytes() == calibrator
 
 
 def test_viewer_serves_only_known_page_images(tmp_path, monkeypatch):

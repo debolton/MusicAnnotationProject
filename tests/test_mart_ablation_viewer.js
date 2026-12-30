@@ -29,7 +29,7 @@ function setup(fetch) {
 }
 
 test('selects published page and optional models without typing identifiers', async () => {
-  const lock = 'a'.repeat(64), pp = 'b'.repeat(64), pr = 'c'.repeat(64), n88 = 'd'.repeat(64);
+  const lock = 'a'.repeat(64), pp = 'b'.repeat(64), pr = 'c'.repeat(64), n88 = 'd'.repeat(64), t1 = '9'.repeat(64);
   let submitted;
   const ui = setup(async (url, options) => {
     if (url.endsWith('/sources')) return response({releases: [
@@ -45,7 +45,8 @@ test('selects published page and optional models without typing identifiers', as
       {run_id: 'f'.repeat(64), status: 'FINAL_NO_FEASIBLE_THRESHOLD'}
     ]});
     if (url.endsWith('/premove-training/runs')) return response({runs: [
-      {run_id: pr, state: 'completed', arm: 'b1'}, {run_id: 'f'.repeat(64), state: 'running'}
+      {run_id: pr, state: 'completed', arm: 'b1'}, {run_id: t1, state: 'completed', arm: 't1'},
+      {run_id: 'f'.repeat(64), state: 'running'}
     ]});
     if (url.endsWith('/n88-runs')) return response({runs: [{run_id: n88, model: 'N88'}]});
     if (url.endsWith('/jobs') && options?.method === 'POST') {
@@ -58,7 +59,9 @@ test('selects published page and optional models without typing identifiers', as
   await settle();
   assert.deepEqual(ui.lock.children.map(x => x.value), ['', 'e'.repeat(64), lock]);
   assert.deepEqual(ui['pprint-run'].children.map(x => x.value), ['', pp]);
-  assert.deepEqual(ui['premove-run'].children.map(x => x.value), ['', pr]);
+  assert.deepEqual(ui['premove-run'].children.map(x => x.value), ['', pr, t1]);
+  assert.match(ui['premove-run'].children.find(x => x.value === pr).text, /b1/);
+  assert.match(ui['premove-run'].children.find(x => x.value === t1).text, /t1/);
   ui.lock.value = lock;
   await ui.lock.fire('change');
   assert.deepEqual(ui.page.children.map(x => x.value), ['', 'Page1', 'Page2']);
@@ -76,6 +79,9 @@ test('selects published page and optional models without typing identifiers', as
     pages: [{lock_id: lock, page: 'Page1', source: 'Group A'}],
     pprint_run_id: pp, premove_run_id: pr, n88_run_id: n88
   });
+  ui['premove-run'].value = t1;
+  await ui['start-job'].fire('submit');
+  assert.equal(submitted.premove_run_id, t1);
   assert.equal(ui['job-id'].value, '1'.repeat(32));
 });
 
