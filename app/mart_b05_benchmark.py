@@ -205,31 +205,35 @@ def load_challengers(descriptor_path, bundle_root):
     descriptor = json.loads(Path(descriptor_path).read_text())
     bundle_root = Path(bundle_root)
     bundle_root.mkdir(parents=True, exist_ok=True)
-    pprint_model = TopologyCNN()
-    pprint_model.load_state_dict(torch.load(
-        Path(descriptor['pprint_dir']) / 'model.pt', map_location='cpu', weights_only=True), strict=True)
-    pprint_model.eval()
-    pprint_cal = joblib.load(Path(descriptor['pprint_dir']) / 'calibrator.joblib')
-    if descriptor['premove_arm'] == 'b1':
-        premove_model = joblib.load(descriptor['premove_model'])
-    else:
-        premove_model = torch.load(
-            descriptor['premove_model'], map_location='cpu', weights_only=False)
-        if isinstance(premove_model, dict):
-            model = _t1_model()
-            model.load_state_dict(premove_model, strict=True)
-            premove_model = model
-        premove_model.eval()
-    premove_cal = joblib.load(descriptor['premove_calibrator'])
-    (bundle_root / 'models').mkdir()
-    (bundle_root / 'calibrators').mkdir()
-    n88_dir = Path(descriptor['n88_dir'])
-    shutil.copyfile(n88_dir / 'whole.pt', bundle_root / 'models' / 'fold_1.pt')
-    shutil.copyfile(n88_dir / 'whole.joblib', bundle_root / 'calibrators' / 'fold_1.joblib')
-    shutil.copyfile(n88_dir / 'channel_schema.json', bundle_root / 'channel_schema.json')
-    (bundle_root / 'model_inventory.csv').write_text('fold,path\n1,fold_1.pt\n')
-    (bundle_root / 'calibrator_inventory.csv').write_text('fold,path\n1,fold_1.joblib\n')
-    n88_runner = A5N88Runner(A5N88Config(bundle_dir=bundle_root, device='cpu'))
+    pprint_model = pprint_cal = premove_model = premove_cal = n88_runner = None
+    if descriptor.get('pprint_run_id'):
+        pprint_model = TopologyCNN()
+        pprint_model.load_state_dict(torch.load(
+            Path(descriptor['pprint_dir']) / 'model.pt', map_location='cpu', weights_only=True), strict=True)
+        pprint_model.eval()
+        pprint_cal = joblib.load(Path(descriptor['pprint_dir']) / 'calibrator.joblib')
+    if descriptor.get('premove_run_id'):
+        if descriptor['premove_arm'] == 'b1':
+            premove_model = joblib.load(descriptor['premove_model'])
+        else:
+            premove_model = torch.load(
+                descriptor['premove_model'], map_location='cpu', weights_only=False)
+            if isinstance(premove_model, dict):
+                model = _t1_model()
+                model.load_state_dict(premove_model, strict=True)
+                premove_model = model
+            premove_model.eval()
+        premove_cal = joblib.load(descriptor['premove_calibrator'])
+    if descriptor.get('n88_run_id'):
+        (bundle_root / 'models').mkdir()
+        (bundle_root / 'calibrators').mkdir()
+        n88_dir = Path(descriptor['n88_dir'])
+        shutil.copyfile(n88_dir / 'whole.pt', bundle_root / 'models' / 'fold_1.pt')
+        shutil.copyfile(n88_dir / 'whole.joblib', bundle_root / 'calibrators' / 'fold_1.joblib')
+        shutil.copyfile(n88_dir / 'channel_schema.json', bundle_root / 'channel_schema.json')
+        (bundle_root / 'model_inventory.csv').write_text('fold,path\n1,fold_1.pt\n')
+        (bundle_root / 'calibrator_inventory.csv').write_text('fold,path\n1,fold_1.joblib\n')
+        n88_runner = A5N88Runner(A5N88Config(bundle_dir=bundle_root, device='cpu'))
     source = Path(V89_OPERATOR_PATH).read_text()
     needle = 'provisional = calibrated_print >= 0.995'
     if source.count(needle) != 1:
@@ -246,12 +250,26 @@ def load_challengers(descriptor_path, bundle_root):
         'descriptor': descriptor,
         'pprint_model': pprint_model,
         'pprint_calibrator': pprint_cal,
-        'pprint_threshold': descriptor['pprint_threshold'],
+        'pprint_threshold': descriptor.get('pprint_threshold'),
         'premove_model': premove_model,
         'premove_calibrator': premove_cal,
         'n88_runner': n88_runner,
         'operator_path': operator_path,
     }
+
+
+def challenger_variants(descriptor):
+    selected = (bool(descriptor.get('pprint_run_id')),
+                bool(descriptor.get('premove_run_id')),
+                bool(descriptor.get('n88_run_id')))
+    variants = [(name, *flags) for name, flags in (
+        ('C1_PPRINT', (True, False, False)),
+        ('C2_PREMOVE', (False, True, False)),
+        ('C3_N88', (False, False, True)),
+    ) if all(not flag or chosen for flag, chosen in zip(flags, selected))]
+    if sum(selected) > 1:
+        variants.append(('C4_COMBINED', *selected))
+    return variants
 
 
 def run_challenger_page(page, base, output, incumb_n88, challengers):
@@ -286,13 +304,7 @@ def run_challenger_page(page, base, output, incumb_n88, challengers):
         'image_sha256': sha(c0_target),
         **metrics(obs, clean, baseline_image, seed),
     }]
-    variants = (
-        ('C1_PPRINT', True, False, False),
-        ('C2_PREMOVE', False, True, False),
-        ('C3_N88', False, False, True),
-        ('C4_COMBINED', True, True, True),
-    )
-    for name, use_pprint, use_premove, use_n88 in variants:
+    for name, use_pprint, use_premove, use_n88 in challenger_variants(challengers['descriptor']):
         a1 = A1Operator(device='cpu', v89_operator_path=challengers['operator_path'])
         if use_pprint:
             a1.v89.p_model = challengers['pprint_model']
@@ -421,7 +433,8 @@ def main():
             writer.writeheader()
             writer.writerows(challenger_rows)
     challenger_complete = (bool(challenger_descriptors) and not challenger_failures
-                           and len(challenger_rows) == len(manifest['pages']) * 5
+                           and len(challenger_rows) == len(manifest['pages']) * (
+                               1 + len(challenger_variants(challenger_descriptors['descriptor'])))
                            and all(challenger_baseline_matches))
     challenger_provenance = None
     if challenger_descriptors:
@@ -430,7 +443,7 @@ def main():
             key: selected[key] for key in (
                 'pprint_run_id', 'premove_run_id', 'premove_arm', 'n88_run_id',
                 'pprint_threshold', 'challenger_operator_sha256',
-            )
+            ) if key in selected
         }
     report = dict(schema='mart-b05-results-v1', status='B0_REPLAY_VALIDATED' if valid else 'NOT_VALIDATED',
                   attribution_allowed=valid, rows=len(rows), failures=failures,

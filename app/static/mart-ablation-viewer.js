@@ -9,7 +9,7 @@
         B4: 'B4: residual removal oracle proxy', B5: 'B5: print detection oracle proxy',
         C0_INCUMBENTS: 'C0: incumbent pipeline (exact B0)',
         C1_PPRINT: 'C1: print detection challenger', C2_PREMOVE: 'C2: residual removal challenger',
-        C3_N88: 'C3: contextual cleanup challenger', C4_COMBINED: 'C4: all three challengers'
+        C3_N88: 'C3: contextual cleanup challenger', C4_COMBINED: 'C4: all selected challengers combined'
     };
     let challengerRows = [];
     let pollTimer;
@@ -195,7 +195,6 @@
             const page = sourcePages.find(row => row.page === $('page').value);
             if (!page || !$('lock').value) throw new Error('Select an approved page and batch.');
             const runs = ['pprint-run', 'premove-run', 'n88-run'].map(id => $(id).value);
-            if (runs.some(Boolean) && !runs.every(Boolean)) throw new Error('Select all three challenger models or none.');
             const job = await request(`${api}/jobs`, {
                 method: 'POST', headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({
