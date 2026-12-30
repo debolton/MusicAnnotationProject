@@ -65,8 +65,10 @@ test('selects published page and optional models without typing identifiers', as
   ui.page.value = 'Page1';
   ui['pprint-run'].value = pp;
   await ui['start-job'].fire('submit');
-  assert.equal(submitted, undefined);
-  assert.match(ui.status.textContent, /all three/);
+  assert.deepEqual(submitted, {
+    pages: [{lock_id: lock, page: 'Page1', source: 'Group A'}],
+    pprint_run_id: pp, premove_run_id: null, n88_run_id: null
+  });
   ui['premove-run'].value = pr;
   ui['n88-run'].value = n88;
   await ui['start-job'].fire('submit');

@@ -47,16 +47,9 @@ def _get_verified(s3, bucket, key, expected, max_bytes=250_000_000):
     return raw
 
 
-def _stage_challengers(s3, bucket, job_path, selections):
+def _stage_pprint(s3, bucket, base, pprint_id, descriptor):
     from .pprint_training.pprint_final_training import FINAL_RUNS
-    from .premove_training.premove_training_service import RUNS as PREMOVE_RUNS
-    from .a5_dataset_release.a5_n88_training_service import RUNS_PREFIX as N88_RUNS
 
-    base = job_path / 'challengers'
-    base.mkdir()
-    descriptor = {}
-
-    pprint_id = selections['pprint_run_id']
     pprint_prefix = FINAL_RUNS + pprint_id + '/'
     pprint_commit = json.loads(s3.get_object(
         Bucket=bucket, Key=pprint_prefix + 'COMMIT.json')['Body'].read())
@@ -90,7 +83,10 @@ def _stage_challengers(s3, bucket, job_path, selections):
     descriptor.update(pprint_run_id=pprint_id, pprint_dir=str(pprint_dir),
                       pprint_threshold=float(threshold['threshold']))
 
-    premove_id = selections['premove_run_id']
+
+def _stage_premove(s3, bucket, base, premove_id, descriptor):
+    from .premove_training.premove_training_service import RUNS as PREMOVE_RUNS
+
     premove_prefix = PREMOVE_RUNS + premove_id + '/'
     premove_manifest = json.loads(s3.get_object(
         Bucket=bucket, Key=premove_prefix + 'run_manifest.json')['Body'].read())
@@ -123,7 +119,10 @@ def _stage_challengers(s3, bucket, job_path, selections):
                       premove_arm=arm, premove_model=str(premove_dir / ('whole' + extension)),
                       premove_calibrator=str(premove_dir / 'calibrator.joblib'))
 
-    n88_id = selections['n88_run_id']
+
+def _stage_n88(s3, bucket, base, n88_id, descriptor):
+    from .a5_dataset_release.a5_n88_training_service import RUNS_PREFIX as N88_RUNS
+
     n88_prefix = N88_RUNS + n88_id + '/'
     n88_commit = json.loads(s3.get_object(
         Bucket=bucket, Key=n88_prefix + 'COMMIT.json')['Body'].read())
@@ -149,6 +148,17 @@ def _stage_challengers(s3, bucket, job_path, selections):
     (n88_dir / 'whole.joblib').write_bytes(n88_cal)
     (n88_dir / 'channel_schema.json').write_bytes(n88_schema)
     descriptor.update(n88_run_id=n88_id, n88_dir=str(n88_dir))
+
+
+def _stage_challengers(s3, bucket, job_path, selections):
+    base = job_path / 'challengers'
+    base.mkdir()
+    descriptor = {}
+    for name, stage_model in (('pprint_run_id', _stage_pprint),
+                              ('premove_run_id', _stage_premove),
+                              ('n88_run_id', _stage_n88)):
+        if selections.get(name):
+            stage_model(s3, bucket, base, selections[name], descriptor)
 
     descriptor_path = base / 'manifest.json'
     descriptor_path.write_text(json.dumps(descriptor, indent=2))
@@ -229,8 +239,6 @@ def create_job(body:RequestBody):
         raise HTTPException(403,'B0-B5 diagnostics disabled')
     selections = {name: getattr(body, name) for name in
                   ('pprint_run_id', 'premove_run_id', 'n88_run_id')}
-    if any(selections.values()) and not all(selections.values()):
-        raise HTTPException(422, 'Select all three challenger run IDs or none')
     if any(value and not _RUN_ID.fullmatch(value) for value in selections.values()):
         raise HTTPException(422, 'Invalid challenger run ID')
     if not any(selections.values()):
