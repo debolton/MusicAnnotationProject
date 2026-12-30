@@ -52,6 +52,7 @@ def test_viewer_serves_only_known_page_images(tmp_path, monkeypatch):
     results.mkdir()
     (results / 'page_000_B0.png').write_bytes(b'baseline')
     (results / 'page_000_C4_COMBINED.png').write_bytes(b'combined')
+    (results / 'page_000_C4_COMBINED_DELTA.png').write_bytes(b'delta')
     monkeypatch.setattr(mart_b05_api, 'ROOT', tmp_path)
     monkeypatch.setitem(mart_b05_api._JOBS, job, {'state': 'COMPLETE'})
     app = FastAPI()
@@ -74,6 +75,7 @@ def test_viewer_serves_only_known_page_images(tmp_path, monkeypatch):
     assert client.get(f'{base}/page_000/image/observed').content == b'observed'
     assert client.get(f'{base}/page_000/image/B0').content == b'baseline'
     assert client.get(f'{base}/page_000/image/C4_COMBINED').content == b'combined'
+    assert client.get(f'{base}/page_000/image/C4_COMBINED_DELTA').content == b'delta'
     assert client.get(f'{base}/page_000/image/B1').status_code == 404
     assert client.get(f'{base}/page_001/image/observed').status_code == 404
     assert client.get(f'{base}/page_000/image/manifest.json').status_code == 404

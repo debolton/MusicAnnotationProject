@@ -129,3 +129,40 @@ test('shows replay failures and only selected challenger variants', async () => 
   assert.ok(choices.includes('C4_COMBINED'));
   assert.ok(!choices.includes('C3_N88'));
 });
+
+test('reports signed pixel differences and offers a challenger delta map', async () => {
+  const job = '2'.repeat(32);
+  const ui = setup(async url => {
+    if (url.endsWith(`/jobs/${job}`)) return response({
+      state: 'COMPLETE',
+      summary: {challenger_models: {pprint_run_id: 'print'}}
+    });
+    if (url.endsWith('/pages')) return response({pages: [
+      {id: 'page_000', source: 'Batch', page: 'Page1'}
+    ]});
+    if (url.endsWith('/challengers')) return response({rows: [{
+      artifact_id: 'page_000', mode: 'C1_PPRINT',
+      p_print_selection_threshold: 1, p_remove_probability_threshold: 0.995,
+      n88_cleanup_threshold: 0.995, print_proxy_loss_rate: 0.01,
+      annotation_proxy_removal_rate: 0.75, changed_from_observed: 120,
+      changed_vs_c0_pixels: 3, brighter_vs_c0_pixels: 2,
+      darker_vs_c0_pixels: 1, net_intensity_delta_vs_c0: 10
+    }]});
+    return response({jobs: []});
+  });
+  await settle();
+  ui['job-id'].value = job;
+  await ui['open-job'].fire('click');
+  await settle();
+  ui['page-select'].value = 'page_000';
+  await ui['page-select'].fire('change');
+  const report = ui['challenger-metrics'];
+  const textOf = element => [element.textContent || '', ...(element.children || []).map(textOf)].join(' ');
+  const text = textOf(report);
+  assert.match(text, /Changed from observed/);
+  assert.match(text, /Brighter vs C0/);
+  assert.match(text, /Darker vs C0/);
+  assert.match(text, /Net intensity/);
+  assert.match(text, /positive means brighter overall/);
+  assert.ok(ui.overlay.children.some(option => option.value === 'C1_PPRINT_DELTA'));
+});

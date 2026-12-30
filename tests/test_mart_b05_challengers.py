@@ -9,6 +9,25 @@ from app import mart_b05_benchmark as benchmark
 from app.premove_training.premove_spec import PREDICTOR_ALLOWLIST
 
 
+def test_challenger_delta_counts_and_map_show_brightening_and_darkening(tmp_path):
+    incumbent = np.full((2, 3), 100, dtype=np.uint8)
+    challenger = incumbent.copy()
+    challenger[0, 1] = 125
+    challenger[1, 2] = 75
+    assert benchmark.difference_metrics(incumbent, challenger) == {
+        'changed_vs_c0_pixels': 2,
+        'brighter_vs_c0_pixels': 1,
+        'darker_vs_c0_pixels': 1,
+        'net_intensity_delta_vs_c0': 0,
+    }
+    path = tmp_path / 'delta.png'
+    benchmark.write_difference_map(incumbent, challenger, path)
+    difference = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    assert tuple(difference[0, 1]) == (0, 164, 0)
+    assert tuple(difference[1, 2]) == (164, 0, 164)
+    assert tuple(difference[0, 0]) == (0, 0, 0)
+
+
 def test_t1_checkpoint_and_page_patches_match_training(tmp_path, monkeypatch):
     import torch
     from app.premove_training import premove_training_service as training

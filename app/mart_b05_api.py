@@ -23,7 +23,9 @@ _ARTIFACT_ID = re.compile(r'^page_[0-9]{3}$')
 _RUN_ID = re.compile(r'^[0-9a-f]{64}$')
 _VARIANTS = frozenset(('B0', 'B1', 'B2', 'B3', 'B4', 'B5',
                        'C0_INCUMBENTS', 'C1_PPRINT', 'C2_PREMOVE',
-                       'C3_N88', 'C4_COMBINED'))
+                       'C3_N88', 'C4_COMBINED',
+                       'C1_PPRINT_DELTA', 'C2_PREMOVE_DELTA',
+                       'C3_N88_DELTA', 'C4_COMBINED_DELTA'))
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent / 'templates'))
 class Page(BaseModel):
     lock_id:str

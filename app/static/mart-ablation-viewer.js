@@ -9,7 +9,11 @@
         B4: 'B4: residual removal oracle proxy', B5: 'B5: print detection oracle proxy',
         C0_INCUMBENTS: 'C0: incumbent pipeline (exact B0)',
         C1_PPRINT: 'C1: print detection challenger', C2_PREMOVE: 'C2: residual removal challenger',
-        C3_N88: 'C3: contextual cleanup challenger', C4_COMBINED: 'C4: all selected challengers combined'
+        C3_N88: 'C3: contextual cleanup challenger', C4_COMBINED: 'C4: all selected challengers combined',
+        C1_PPRINT_DELTA: 'C1 vs C0: brighter (green) / darker (magenta)',
+        C2_PREMOVE_DELTA: 'C2 vs C0: brighter (green) / darker (magenta)',
+        C3_N88_DELTA: 'C3 vs C0: brighter (green) / darker (magenta)',
+        C4_COMBINED_DELTA: 'C4 vs C0: brighter (green) / darker (magenta)'
     };
     let challengerRows = [];
     let pollTimer;
@@ -120,6 +124,13 @@
             C2_PREMOVE: !!selected[1], C3_N88: !!selected[2],
             C4_COMBINED: selected.filter(Boolean).length > 1
         };
+        const deltaModes = {
+            C1_PPRINT_DELTA: 'C1_PPRINT', C2_PREMOVE_DELTA: 'C2_PREMOVE',
+            C3_N88_DELTA: 'C3_N88', C4_COMBINED_DELTA: 'C4_COMBINED'
+        };
+        for (const [delta, mode] of Object.entries(deltaModes)) {
+            enabled[delta] = challengerRows.some(row => row.mode === mode);
+        }
         for (const id of ['base', 'overlay']) {
             const previous = $(id).value;
             $(id).replaceChildren();
@@ -148,11 +159,15 @@
         const heading = document.createElement('h3');
         heading.textContent = 'Challenger proxy metrics for this page';
         root.append(heading);
+        const explanation = document.createElement('p');
+        explanation.textContent = 'Changed from observed counts pixels changed from the input page. The C0 comparison counts pixels where the challenger is brighter or darker than C0; net intensity is the signed sum of grayscale differences (positive means brighter overall). These directions are not quality scores.';
+        root.append(explanation);
         const table = document.createElement('table');
         const header = document.createElement('tr');
         for (const label of [
             'Variant', 'Print detection threshold', 'Residual removal threshold', 'Contextual cleanup threshold',
-            'Print proxy lost', 'Annotation proxy removed', 'Changed pixels'
+            'Print proxy lost', 'Annotation proxy removed', 'Changed from observed',
+            'Changed vs C0', 'Brighter vs C0', 'Darker vs C0', 'Net intensity Δ vs C0'
         ]) {
             const cell = document.createElement('th');
             cell.textContent = label;
@@ -168,7 +183,11 @@
                 formatNumber(row.n88_cleanup_threshold),
                 formatPercent(row.print_proxy_loss_rate),
                 formatPercent(row.annotation_proxy_removal_rate),
-                row.changed_from_observed
+                row.changed_from_observed,
+                row.changed_vs_c0_pixels ?? 'n/a',
+                row.brighter_vs_c0_pixels ?? 'n/a',
+                row.darker_vs_c0_pixels ?? 'n/a',
+                row.net_intensity_delta_vs_c0 ?? 'n/a'
             ];
             for (const value of values) {
                 const cell = document.createElement('td');
@@ -202,11 +221,11 @@
             return;
         }
         if (!['COMPLETE', 'NOT_VALIDATED', 'FAILED'].includes(state.state)) return;
-        selectImages(models);
         const roster = await request(`${api}/jobs/${id}/pages`);
         $('page-select').replaceChildren();
         for (const row of roster.pages) $('page-select').add(new Option(`${row.source} — ${row.page}`, row.id));
         challengerRows = (await request(`${api}/jobs/${id}/challengers`)).rows;
+        selectImages(models);
         refreshImages();
         renderMetrics();
     }
