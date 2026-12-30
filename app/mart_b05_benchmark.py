@@ -272,6 +272,18 @@ def challenger_variants(descriptor):
     return variants
 
 
+def configure_premove(v89, challengers, observed):
+    from app.premove_training.premove_spec import PREDICTOR_ALLOWLIST
+
+    if challengers['descriptor']['premove_arm'] == 't1':
+        v89.r_model = _T1Predictor(challengers['premove_model'], observed)
+        v89.predictors = ['y', 'x', 'p_print']
+    else:
+        v89.r_model = challengers['premove_model']
+        v89.predictors = PREDICTOR_ALLOWLIST
+    v89.r_cal = challengers['premove_calibrator']
+
+
 def run_challenger_page(page, base, output, incumb_n88, challengers):
     from app.a1_operator import A1Operator
 
@@ -311,12 +323,7 @@ def run_challenger_page(page, base, output, incumb_n88, challengers):
             a1.v89.p_cal = challengers['pprint_calibrator']
             a1.v89.p_print_threshold = challengers['pprint_threshold']
         if use_premove:
-            a1.v89.r_model = (
-                _T1Predictor(challengers['premove_model'], obs)
-                if challengers['descriptor']['premove_arm'] == 't1'
-                else challengers['premove_model']
-            )
-            a1.v89.r_cal = challengers['premove_calibrator']
+            configure_premove(a1.v89, challengers, obs)
         captured = {}
         original = a1.v89.run_page
 
@@ -450,7 +457,7 @@ def main():
                   challenger_replays_complete=challenger_complete,
                   challenger_rows=len(challenger_rows), challenger_failures=challenger_failures,
                   challenger_models=challenger_provenance,
-                  challenger_baseline='C0 is a byte-exact copy of B0. C1/C2 replace p_print/p_remove while retaining B0 N88 inputs. C3 uses the trained N88 seed-mask/p_print channel contract with incumbent p_print; C4 combines all three challengers. C1 uses the selected p_print threshold; p_remove region rules and N88 cleanup thresholds remain at incumbent settings.',
+                  challenger_baseline='C0 is a byte-exact copy of B0. C1/C2 replace p_print/p_remove while retaining B0 N88 inputs. C3 uses the trained N88 seed-mask/p_print channel contract with incumbent p_print; C4 combines the selected challengers. C1 uses the selected p_print threshold; p_remove region rules and N88 cleanup thresholds remain at incumbent settings.',
                   challenger_c0_matches_b0=challenger_baseline_matches,
                   warning='Fresh B0 deterministic replay only, NOT historical operational equivalence. Proxy pixel metrics; B4/B5 use truth at inference and are not deployable models. C0-C4 are whole-development challenger replays; their scores are in-sample and not generalisation evidence.')
     if challenger_descriptors and not challenger_complete:

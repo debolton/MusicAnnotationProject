@@ -112,6 +112,23 @@
             $(id).src = `${api}/jobs/${encodeURIComponent(job)}/pages/${encodeURIComponent(page)}/image/${encodeURIComponent($(select).value)}`;
         }
     }
+
+    function selectImages(models) {
+        const selected = [models?.pprint_run_id, models?.premove_run_id, models?.n88_run_id];
+        const enabled = {
+            C0_INCUMBENTS: selected.some(Boolean), C1_PPRINT: !!selected[0],
+            C2_PREMOVE: !!selected[1], C3_N88: !!selected[2],
+            C4_COMBINED: selected.filter(Boolean).length > 1
+        };
+        for (const id of ['base', 'overlay']) {
+            const previous = $(id).value;
+            $(id).replaceChildren();
+            for (const [value, label] of Object.entries(images)) {
+                if (!(value in enabled) || enabled[value]) $(id).add(new Option(label, value));
+            }
+            $(id).value = (!(previous in enabled) || enabled[previous]) ? previous : (id === 'base' ? 'observed' : 'B0');
+        }
+    }
     for (const id of ['base-image', 'overlay-image']) {
         $(id).addEventListener('error', () => { $('image-status').textContent = 'An image is unavailable for this job or page.'; });
         $(id).addEventListener('load', () => { $('image-status').textContent = ''; });
@@ -172,15 +189,20 @@
         const summary = state.summary || {};
         const models = summary.challenger_models;
         const provenance = models
-            ? `Models: print detection ${models.pprint_run_id}; residual removal ${models.premove_run_id} (${models.premove_arm}); contextual cleanup ${models.n88_run_id}; print detection threshold ${models.pprint_threshold}.`
+            ? `Models: print detection ${models.pprint_run_id || 'incumbent'}; residual removal ${models.premove_run_id || 'incumbent'}${models.premove_arm ? ` (${models.premove_arm})` : ''}; contextual cleanup ${models.n88_run_id || 'incumbent'}; print detection threshold ${models.pprint_threshold ?? 'incumbent'}.`
             : '';
-        $('warning').textContent = [summary.warning, summary.challenger_baseline, provenance]
+        const failures = [
+            ...(summary.failures || []).map(failure => `Baseline ${failure.source} / ${failure.page}: ${failure.error}`),
+            ...(summary.challenger_failures || []).map(failure => `Challenger ${failure.source} / ${failure.page}: ${failure.error}`)
+        ];
+        $('warning').textContent = [summary.warning, summary.challenger_baseline, provenance, ...failures]
             .filter(Boolean).join(' ');
         if (['QUEUED', 'STAGING', 'STAGING_CHALLENGERS', 'RUNNING'].includes(state.state)) {
             pollTimer = setTimeout(() => openJob().catch(error => { $('status').textContent = error.message; }), 3000);
             return;
         }
         if (!['COMPLETE', 'NOT_VALIDATED', 'FAILED'].includes(state.state)) return;
+        selectImages(models);
         const roster = await request(`${api}/jobs/${id}/pages`);
         $('page-select').replaceChildren();
         for (const row of roster.pages) $('page-select').add(new Option(`${row.source} — ${row.page}`, row.id));
