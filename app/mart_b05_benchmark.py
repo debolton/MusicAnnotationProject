@@ -54,6 +54,36 @@ def metrics(observed, clean, result, seed, cutoff=160):
                 changed_from_observed=int((result != observed).sum()))
 
 
+def difference_metrics(incumbent, challenger):
+    """Signed grayscale pixel differences relative to the C0 incumbent output."""
+    delta = challenger.astype(np.int16) - incumbent.astype(np.int16)
+    return {
+        'changed_vs_c0_pixels': int(np.count_nonzero(delta)),
+        'brighter_vs_c0_pixels': int(np.count_nonzero(delta > 0)),
+        'darker_vs_c0_pixels': int(np.count_nonzero(delta < 0)),
+        'net_intensity_delta_vs_c0': int(delta.sum()),
+    }
+
+
+def write_difference_map(incumbent, challenger, path):
+    """Write a visual delta: green is brighter, magenta is darker than C0."""
+    delta = challenger.astype(np.int16) - incumbent.astype(np.int16)
+    strength = np.minimum(255, 64 + 4 * np.abs(delta)).astype(np.uint8)
+    image = np.zeros((*delta.shape, 3), dtype=np.uint8)
+    image[delta > 0] = np.column_stack((
+        np.zeros(np.count_nonzero(delta > 0), dtype=np.uint8),
+        strength[delta > 0],
+        np.zeros(np.count_nonzero(delta > 0), dtype=np.uint8),
+    ))
+    image[delta < 0] = np.column_stack((
+        strength[delta < 0],
+        np.zeros(np.count_nonzero(delta < 0), dtype=np.uint8),
+        strength[delta < 0],
+    ))
+    if not cv2.imwrite(str(path), image):
+        raise OSError(f'Could not save challenger difference map: {path}')
+
+
 def patch_operator(v89, mode, observed, clean, seed):
     if mode in ('B1', 'B5'):
         original = v89._score_p_print
@@ -314,6 +344,7 @@ def run_challenger_page(page, base, output, incumb_n88, challengers):
         'n88_minimum_clean_run': int(incumb_n88.config.minimum_clean_run),
         'pprint_run_id': None, 'premove_run_id': None, 'n88_run_id': None,
         'image_sha256': sha(c0_target),
+        **difference_metrics(baseline_image, baseline_image),
         **metrics(obs, clean, baseline_image, seed),
     }]
     for name, use_pprint, use_premove, use_n88 in challenger_variants(challengers['descriptor']):
@@ -360,6 +391,8 @@ def run_challenger_page(page, base, output, incumb_n88, challengers):
         target = output / f"{page['artifact_id']}_{name}.png"
         if not cv2.imwrite(str(target), final):
             raise OSError(f'Could not save {name} challenger comparison')
+        write_difference_map(
+            baseline_image, final, output / f"{page['artifact_id']}_{name}_DELTA.png")
         rows.append({
             'artifact_id': page['artifact_id'], 'source': page['source'],
             'page': page['page'], 'mode': name,
@@ -379,6 +412,7 @@ def run_challenger_page(page, base, output, incumb_n88, challengers):
             'premove_run_id': challengers['descriptor']['premove_run_id'] if use_premove else None,
             'n88_run_id': challengers['descriptor']['n88_run_id'] if use_n88 else None,
             'image_sha256': sha(target),
+            **difference_metrics(baseline_image, final),
             **metrics(obs, clean, final, seed),
         })
     return rows, bool(np.array_equal(baseline_image, cv2.imread(str(c0_target), cv2.IMREAD_GRAYSCALE)))

@@ -29,7 +29,7 @@ function setup(fetch) {
 }
 
 test('selects published page and optional models without typing identifiers', async () => {
-  const lock = 'a'.repeat(64), pp = 'b'.repeat(64), pr = 'c'.repeat(64), n88 = 'd'.repeat(64);
+  const lock = 'a'.repeat(64), pp = 'b'.repeat(64), pr = 'c'.repeat(64), n88 = 'd'.repeat(64), t1 = '9'.repeat(64);
   let submitted;
   const ui = setup(async (url, options) => {
     if (url.endsWith('/sources')) return response({releases: [
@@ -44,8 +44,8 @@ test('selects published page and optional models without typing identifiers', as
       {run_id: pp, status: 'FINAL_DEVELOPMENT_SCORED'},
       {run_id: 'f'.repeat(64), status: 'FINAL_NO_FEASIBLE_THRESHOLD'}
     ]});
-    if (url.endsWith('/premove-training/runs')) return response({runs: [
-      {run_id: pr, state: 'completed', arm: 'b1'}, {run_id: 'f'.repeat(64), state: 'running'}
+    if (url.endsWith('/premove-runs')) return response({runs: [
+      {run_id: pr, state: 'completed', arm: 'b1'}, {run_id: t1, state: 'completed', arm: 't1'}
     ]});
     if (url.endsWith('/n88-runs')) return response({runs: [{run_id: n88, model: 'N88'}]});
     if (url.endsWith('/jobs') && options?.method === 'POST') {
@@ -58,7 +58,9 @@ test('selects published page and optional models without typing identifiers', as
   await settle();
   assert.deepEqual(ui.lock.children.map(x => x.value), ['', 'e'.repeat(64), lock]);
   assert.deepEqual(ui['pprint-run'].children.map(x => x.value), ['', pp]);
-  assert.deepEqual(ui['premove-run'].children.map(x => x.value), ['', pr]);
+  assert.deepEqual(ui['premove-run'].children.map(x => x.value), ['', pr, t1]);
+  assert.match(ui['premove-run'].children.find(x => x.value === pr).text, /b1/);
+  assert.match(ui['premove-run'].children.find(x => x.value === t1).text, /t1/);
   ui.lock.value = lock;
   await ui.lock.fire('change');
   assert.deepEqual(ui.page.children.map(x => x.value), ['', 'Page1', 'Page2']);
@@ -76,6 +78,9 @@ test('selects published page and optional models without typing identifiers', as
     pages: [{lock_id: lock, page: 'Page1', source: 'Group A'}],
     pprint_run_id: pp, premove_run_id: pr, n88_run_id: n88
   });
+  ui['premove-run'].value = t1;
+  await ui['start-job'].fire('submit');
+  assert.equal(submitted.premove_run_id, t1);
   assert.equal(ui['job-id'].value, '1'.repeat(32));
 });
 
@@ -123,4 +128,41 @@ test('shows replay failures and only selected challenger variants', async () => 
   assert.ok(choices.includes('C2_PREMOVE'));
   assert.ok(choices.includes('C4_COMBINED'));
   assert.ok(!choices.includes('C3_N88'));
+});
+
+test('reports signed pixel differences and offers a challenger delta map', async () => {
+  const job = '2'.repeat(32);
+  const ui = setup(async url => {
+    if (url.endsWith(`/jobs/${job}`)) return response({
+      state: 'COMPLETE',
+      summary: {challenger_models: {pprint_run_id: 'print'}}
+    });
+    if (url.endsWith('/pages')) return response({pages: [
+      {id: 'page_000', source: 'Batch', page: 'Page1'}
+    ]});
+    if (url.endsWith('/challengers')) return response({rows: [{
+      artifact_id: 'page_000', mode: 'C1_PPRINT',
+      p_print_selection_threshold: 1, p_remove_probability_threshold: 0.995,
+      n88_cleanup_threshold: 0.995, print_proxy_loss_rate: 0.01,
+      annotation_proxy_removal_rate: 0.75, changed_from_observed: 120,
+      changed_vs_c0_pixels: 3, brighter_vs_c0_pixels: 2,
+      darker_vs_c0_pixels: 1, net_intensity_delta_vs_c0: 10
+    }]});
+    return response({jobs: []});
+  });
+  await settle();
+  ui['job-id'].value = job;
+  await ui['open-job'].fire('click');
+  await settle();
+  ui['page-select'].value = 'page_000';
+  await ui['page-select'].fire('change');
+  const report = ui['challenger-metrics'];
+  const textOf = element => [element.textContent || '', ...(element.children || []).map(textOf)].join(' ');
+  const text = textOf(report);
+  assert.match(text, /Changed from observed/);
+  assert.match(text, /Brighter vs C0/);
+  assert.match(text, /Darker vs C0/);
+  assert.match(text, /Net intensity/);
+  assert.match(text, /positive means brighter overall/);
+  assert.ok(ui.overlay.children.some(option => option.value === 'C1_PPRINT_DELTA'));
 });

@@ -50,7 +50,7 @@
             <label>Published paired-scan batch <select id="lock" required><option value="">Loading batches…</option></select></label>
             <label>Page and source group <select id="page" required disabled><option value="">Select a batch first</option></select></label>
             <label>Print detection model (optional) <select id="pprint-run"><option value="">None — B0–B5 only</option></select></label>
-            <label>Residual removal model (optional) <select id="premove-run"><option value="">None — B0–B5 only</option></select></label>
+            <label>Residual removal model — completed B1/T1 whole models only (optional) <select id="premove-run"><option value="">None — B0–B5 only</option></select></label>
             <label>Contextual cleanup model (optional) <select id="n88-run"><option value="">None — B0–B5 only</option></select></label>
             </div>
             <div class="comparison-actions"><button class="button button--primary" type="submit">Run page comparison</button>
@@ -74,6 +74,7 @@
             <label>Overlay width <input id="reveal" type="range" min="0" max="100" value="50"></label>
             <label>Zoom <input id="zoom" type="range" min="100" max="400" value="100" step="25"></label>
         </div>
+            <p>Difference maps compare the selected challenger with C0: green pixels are brighter (lighter) than C0 and magenta pixels are darker. Color intensity indicates the magnitude of grayscale change; unchanged pixels are black. Brighter or darker does not necessarily mean better.</p>
         <p id="image-status" role="status"></p>
         <div id="challenger-metrics" aria-live="polite"></div>
         <div class="comparison-viewport">
