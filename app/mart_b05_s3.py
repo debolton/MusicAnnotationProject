@@ -4,6 +4,7 @@ import hashlib, json, re, io
 import numpy as np
 from PIL import Image
 from pathlib import Path
+from app.dataset_ingestion.config import settings
 from app.a5_dataset_release import a5_native_pipeline as native
 HEX = re.compile(r"^[0-9a-f]{64}$")
 
@@ -11,7 +12,8 @@ def verified_read(s3, bucket, record):
     if not isinstance(record, dict) or not isinstance(record.get('key'),str) or not HEX.fullmatch(str(record.get('sha256',''))):
         raise ValueError('Explicit S3 key and 64-character SHA-256 required')
     key=record['key']
-    if not key.startswith('music_annotation_evidence/') or '..' in key.split('/'):
+    prefix = f'{settings.prefix}/' if settings.prefix else ''
+    if not key.startswith(f'{prefix}paired_scan_evidence/v1/') or '..' in key.split('/'):
         raise ValueError('S3 key outside approved evidence namespace')
     data=s3.get_object(Bucket=bucket,Key=key)['Body'].read()
     if hashlib.sha256(data).hexdigest()!=record['sha256']:
