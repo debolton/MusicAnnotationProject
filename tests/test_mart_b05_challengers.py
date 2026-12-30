@@ -41,6 +41,8 @@ def test_premove_challenger_uses_training_inputs(tmp_path, monkeypatch, arm):
             self.v89 = self
             self.v89_operator_sha256 = 'operator'
             self.r_policy = {'remove_probability_threshold': .9, 'minimum_remove_run': 2}
+            self.r_model = SimpleNamespace(predict_proba=lambda inputs: np.array([[.3, .7]]))
+            self.predictors = ['component_id']
 
         def run_page(self, obs, seed, page):
             features = pd.DataFrame([{**dict.fromkeys(PREDICTOR_ALLOWLIST, 0.5),
@@ -59,8 +61,10 @@ def test_premove_challenger_uses_training_inputs(tmp_path, monkeypatch, arm):
             return {'output': observed, 'fold_files': ['fold']}
 
     monkeypatch.setattr(a1_operator, 'A1Operator', Operator)
-    descriptor = {'premove_run_id': 'run', 'premove_arm': arm, 'challenger_operator_sha256': 'hash'}
+    descriptor = {'pprint_run_id': 'print', 'premove_run_id': 'run', 'premove_arm': arm,
+                  'challenger_operator_sha256': 'hash'}
     challengers = {'descriptor': descriptor, 'operator_path': 'operator',
+                   'pprint_model': object(), 'pprint_calibrator': object(), 'pprint_threshold': 1.,
                    'premove_model': ScalarModel() if arm == 'b1' else PatchModel(),
                    'premove_calibrator': object(), 'n88_runner': None,
                    'baseline_provenance': {'v89_bundle_id': 'bundle', 'v89_operator_sha256': 'hash',
@@ -70,5 +74,7 @@ def test_premove_challenger_uses_training_inputs(tmp_path, monkeypatch, arm):
             'observed': 'observed', 'clean': 'clean', 'seed': 'seed', 'p_annotation': 'confidence'}
     rows, matches = benchmark.run_challenger_page(page, tmp_path, tmp_path, Runner(), challengers)
     assert matches
-    assert [row['mode'] for row in rows] == ['C0_INCUMBENTS', 'C2_PREMOVE']
+    assert [row['mode'] for row in rows] == ['C0_INCUMBENTS', 'C1_PPRINT',
+                                             'C2_PREMOVE', 'C4_COMBINED']
     assert (tmp_path / 'page_000_C2_PREMOVE.png').is_file()
+    assert (tmp_path / 'page_000_C4_COMBINED.png').is_file()
