@@ -182,6 +182,47 @@ def _run(job_id, items, selections=None):
     except Exception as exc:
         with _LOCK:_JOBS[job_id].update(state='FAILED',error=type(exc).__name__+': '+str(exc)[:300])
 
+
+@router.get('/sources')
+def sources():
+    from .a5_dataset_release import a5_native_pipeline as native
+    from .a5_dataset_release import a5_selfserve_routes as selfserve
+    s3, bucket = native.connection()
+    locks = selfserve.list_commits(s3, bucket, native.PREFIX)
+    names = selfserve._batch_names(s3, bucket, set(locks))
+    return {'releases': [{'lock_id': lock, 'name': names.get(lock)} for lock in locks]}
+
+
+@router.get('/n88-runs')
+def n88_runs():
+    from .a5_dataset_release import a5_n88_training_service as n88
+    from .a5_dataset_release import a5_selfserve_routes as selfserve
+    from .a5_dataset_release import a5_native_pipeline as native
+    s3, bucket = native.connection()
+    runs = []
+    for run_id in selfserve.list_commits(s3, bucket, n88.RUNS_PREFIX):
+        prefix = n88.RUNS_PREFIX + run_id + '/'
+        commit = json.loads(s3.get_object(Bucket=bucket, Key=prefix + 'COMMIT.json')['Body'].read())
+        files = commit.get('files') or {}
+        if (commit.get('schema') != 'a5-n88-training-run-v1'
+                or commit.get('run_id') != run_id
+                or not all(files.get(name) for name in
+                           ('result.json', 'models/whole.pt', 'calibrators/whole.joblib', 'channel_schema.json'))):
+            continue
+        result = json.loads(_get_verified(s3, bucket, prefix + 'result.json', files['result.json']))
+        if (result.get('run_id') == run_id and result.get('role') == 'DEVELOPMENT_ONLY'
+                and result.get('training_ready_for_promotion') is False
+                and result.get('labels_are_provisional') is True):
+            runs.append({'run_id': run_id, 'model': result.get('model'), 'pages': result.get('pages')})
+    return {'runs': runs}
+
+
+@router.get('/jobs')
+def list_jobs():
+    with _LOCK:
+        return {'jobs': [dict(job) for job in _JOBS.values()]}
+
+
 @router.post('/jobs',status_code=202)
 def create_job(body:RequestBody):
     if not os.getenv('MART_B05_DIAGNOSTICS_ENABLED')=='1':
@@ -199,7 +240,8 @@ def create_job(body:RequestBody):
                for v in _JOBS.values()):
             raise HTTPException(409,'Diagnostic job already running')
         job_id=uuid.uuid4().hex
-        _JOBS[job_id]={'job_id':job_id,'state':'QUEUED','challenger_comparison':bool(selections)}
+        _JOBS[job_id]={'job_id':job_id,'state':'QUEUED','challenger_comparison':bool(selections),
+                       'page': body.pages[0].page, 'source': body.pages[0].source}
     ROOT.mkdir(parents=True,exist_ok=True);(ROOT/job_id).mkdir(exist_ok=False)
     _POOL.submit(_run,job_id,[p.model_dump() for p in body.pages],selections)
     return _JOBS[job_id]

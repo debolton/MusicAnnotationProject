@@ -13,6 +13,8 @@
     };
     let challengerRows = [];
     let pollTimer;
+    let sourcePages = [];
+    let pageRequest = 0;
     const formatNumber = (value, digits = 4) =>
         value === '' || value == null || !Number.isFinite(Number(value))
             ? 'n/a' : Number(value).toFixed(digits);
@@ -29,13 +31,78 @@
     $('overlay').value = 'B0';
 
     async function request(url, options) {
-        const response = await fetch(url, options);
+        const response = await fetch(url, {cache: 'no-store', ...options});
         if (!response.ok) {
             const body = await response.json().catch(() => ({}));
             throw new Error(body.detail || `Request failed (${response.status})`);
         }
         return response.json();
     }
+
+    function populate(id, placeholder, entries) {
+        const select = $(id), previous = select.value;
+        select.replaceChildren(new Option(placeholder, ''));
+        entries.sort((a, b) => a[0].localeCompare(b[0], undefined, {sensitivity: 'base'}) || a[1].localeCompare(b[1]));
+        for (const [label, value] of entries) select.add(new Option(label, value));
+        if (entries.some(([, value]) => value === previous)) select.value = previous;
+    }
+
+    async function loadPages() {
+        const lock = $('lock').value, sequence = ++pageRequest, previous = $('page').value;
+        sourcePages = [];
+        $('page').disabled = true;
+        populate('page', lock ? 'Loading pages…' : 'Select a batch first', []);
+        if (!lock) return;
+        try {
+            const data = await request(`/api/a5-native/inspect?lock_id=${encodeURIComponent(lock)}`);
+            if (sequence !== pageRequest) return;
+            sourcePages = (data.pages || []).filter(row => row.approved === true && row.source_group);
+            populate('page', sourcePages.length ? 'Select a page' : 'No approved pages available',
+                sourcePages.map(row => [`${row.page} · ${row.source_group}`, row.page]));
+            if (sourcePages.some(row => row.page === previous)) $('page').value = previous;
+            $('page').disabled = !sourcePages.length;
+        } catch (error) {
+            if (sequence !== pageRequest) return;
+            populate('page', 'Could not load pages', []);
+            throw new Error(`Page lookup failed: ${error.message}`);
+        }
+    }
+
+    async function refreshJobs(selected) {
+        const data = await request(`${api}/jobs`);
+        populate('job-id', 'Select a job', (data.jobs || []).map(job =>
+            [`${job.page || 'Diagnostic'} · ${job.source || 'Unknown source'} · ${job.state} · ${job.job_id.slice(-8)}`, job.job_id]));
+        if (selected) $('job-id').value = selected;
+    }
+
+    async function refreshOptions() {
+        $('selection-status').textContent = 'Loading selections…';
+        const tasks = [
+            request(`${api}/sources`).then(data => {
+                populate('lock', 'Select a batch', (data.releases || []).map(row =>
+                    [`${row.name || 'Published batch'} · ${row.lock_id.slice(-8)}`, row.lock_id]));
+                return loadPages();
+            }),
+            request('/api/pprint-training/final-runs').then(data => populate('pprint-run', 'None — B0–B5 only',
+                (data.runs || []).filter(row => row.status === 'FINAL_DEVELOPMENT_SCORED').map(row =>
+                    [`Print detection · ${row.run_id.slice(-8)}`, row.run_id]))),
+            request('/api/premove-training/runs').then(data => populate('premove-run', 'None — B0–B5 only',
+                (data.runs || []).filter(row => row.state === 'completed').map(row =>
+                    [`Residual removal ${row.arm || ''} · ${row.run_id.slice(-8)}`, row.run_id]))),
+            request(`${api}/n88-runs`).then(data => populate('n88-run', 'None — B0–B5 only',
+                (data.runs || []).map(row => [`${row.model || 'Contextual cleanup'} · ${row.run_id.slice(-8)}`, row.run_id]))),
+            refreshJobs()
+        ];
+        const results = await Promise.allSettled(tasks);
+        const failures = results.map((result, index) => result.status === 'rejected'
+            ? `${['Batches', 'Print detection models', 'Residual removal models', 'Contextual cleanup models', 'Jobs'][index]}: ${result.reason.message}` : null).filter(Boolean);
+        $('selection-status').textContent = failures.length ? `Could not load ${failures.join('; ')}` : 'Selections updated.';
+    }
+    $('lock').addEventListener('change', () => loadPages().catch(error => {
+        $('selection-status').textContent = error.message;
+    }));
+    $('refresh-options').addEventListener('click', refreshOptions);
+    refreshOptions();
 
     function refreshImages() {
         const job = $('job-id').value.trim(), page = $('page-select').value;
@@ -125,16 +192,20 @@
     $('start-job').addEventListener('submit', async event => {
         event.preventDefault();
         try {
+            const page = sourcePages.find(row => row.page === $('page').value);
+            if (!page || !$('lock').value) throw new Error('Select an approved page and batch.');
+            const runs = ['pprint-run', 'premove-run', 'n88-run'].map(id => $(id).value);
+            if (runs.some(Boolean) && !runs.every(Boolean)) throw new Error('Select all three challenger models or none.');
             const job = await request(`${api}/jobs`, {
                 method: 'POST', headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({
-                    pages: [{lock_id: $('lock').value.trim(), page: $('page').value.trim(), source: $('source').value.trim()}],
+                    pages: [{lock_id: $('lock').value, page: page.page, source: page.source_group}],
                     pprint_run_id: $('pprint-run').value.trim() || null,
                     premove_run_id: $('premove-run').value.trim() || null,
                     n88_run_id: $('n88-run').value.trim() || null
                 })
             });
-            $('job-id').value = job.job_id;
+            await refreshJobs(job.job_id);
             await openJob();
         } catch (error) {
             $('status').textContent = error.message;

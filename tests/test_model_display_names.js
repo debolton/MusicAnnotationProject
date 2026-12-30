@@ -22,9 +22,9 @@ test('trainer and comparison pages use consistent model names', () => {
     ['pprint_training_ui.html', 'Print Detection Challenger Trainer'],
     ['premove_training_ui.html', 'Residual Removal Challenger Trainer'],
     ['a5_n88_trainer.html', 'Contextual Cleanup CNN Trainer'],
-    ['mart_ablation_viewer.html', 'Print detection final run ID'],
-    ['mart_ablation_viewer.html', 'Residual removal run ID'],
-    ['mart_ablation_viewer.html', 'Contextual cleanup run ID'],
+    ['mart_ablation_viewer.html', 'Print detection model'],
+    ['mart_ablation_viewer.html', 'Residual removal model'],
+    ['mart_ablation_viewer.html', 'Contextual cleanup model'],
     ['paired_scan_ingestion.html', 'annotation mask review']
   ]) {
     assert.ok(read(file).includes(text), `${file} should contain ${text}`);
