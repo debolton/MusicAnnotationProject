@@ -6,20 +6,30 @@ const vm = require('node:vm');
 function setup(fetch) {
   const handlers = {};
   const classes = new Set();
+  const menuClasses = new Set();
   const timers = new Map();
   let nextTimerId = 0;
   let observeMutation;
   const button = {
     disabled: false,
     classList: {
+      add: value => menuClasses.add(value),
+      remove: value => menuClasses.delete(value),
+      contains: value => menuClasses.has(value)
+    },
+    attributes: {},
+    addEventListener: (event, handler) => { handlers[event] = handler; },
+    setAttribute(name, value) { this.attributes[name] = value; },
+    contains: () => false,
+    focus() {}
+  };
+  const actionButton = {
+    disabled: false,
+    classList: {
       add: value => classes.add(value),
       remove: value => classes.delete(value),
       contains: value => classes.has(value)
-    },
-    addEventListener: (event, handler) => { handlers[event] = handler; },
-    setAttribute() {},
-    contains: () => false,
-    focus() {}
+    }
   };
   const menu = {hidden: true, contains: () => false};
   const badge = {dataset: {}, textContent: ''};
@@ -53,8 +63,8 @@ function setup(fetch) {
     documentElement: {dataset: {}},
     getElementById: id => elements[id],
     querySelectorAll: () => [],
-    addEventListener: (event, handler) => {
-      const key = 'document-' + event;
+    addEventListener: (event, handler, capture) => {
+      const key = 'document-' + event + (capture ? '-capture' : '');
       const previous = handlers[key];
       handlers[key] = previous
         ? value => { previous(value); handler(value); }
@@ -78,8 +88,8 @@ function setup(fetch) {
   });
   return {
     badge, menu, handlers, password, message,
-    button, classes,
-    mutate: () => observeMutation([{target: button}]),
+    button, actionButton, classes, menuClasses,
+    mutate: () => observeMutation([{target: actionButton}]),
     fireTimer: delay => {
       const [id, timer] = [...timers].find(([, value]) => value.delay === delay) || [];
       if (timer) {
@@ -96,34 +106,46 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 
 test('action buttons show the waiting spinner until their disabled action completes', () => {
   const ui = setup(async () => ({ok: true, json: async () => ({})}));
-  const target = {closest: selector => selector === 'button' ? ui.button : null};
-  ui.handlers['document-click']({target});
+  const target = {closest: selector => selector === 'button' ? ui.actionButton : null};
+  ui.handlers['document-click-capture']({target});
   assert.equal(ui.classes.has('processing'), true);
 
-  ui.button.disabled = true;
+  ui.actionButton.disabled = true;
   ui.mutate();
   assert.equal(ui.classes.has('processing'), true);
-  ui.button.disabled = false;
+  ui.actionButton.disabled = false;
   ui.mutate();
   assert.equal(ui.classes.has('processing'), false);
 
-  ui.handlers['document-click']({target});
-  ui.button.disabled = true;
+  ui.handlers['document-click-capture']({target});
+  ui.actionButton.disabled = true;
   ui.mutate();
   ui.fireTimer(1200);
   ui.fireTimer(30000);
   assert.equal(ui.classes.has('processing'), true);
-  ui.button.disabled = false;
+  ui.actionButton.disabled = false;
   ui.mutate();
   assert.equal(ui.classes.has('processing'), false);
 });
 
 test('action buttons that stay enabled clear the waiting spinner after the short delay', () => {
   const ui = setup(async () => ({ok: true, json: async () => ({})}));
-  ui.handlers['document-submit']({submitter: ui.button});
+  ui.handlers['document-submit-capture']({submitter: ui.actionButton});
   assert.equal(ui.classes.has('processing'), true);
   ui.fireTimer(1200);
   assert.equal(ui.classes.has('processing'), false);
+});
+
+test('hamburger toggles the menu without showing the waiting spinner', () => {
+  const ui = setup(async () => ({ok: true, json: async () => ({})}));
+  const target = {closest: selector => selector === 'button' ? ui.button : null};
+  for (const expanded of ['true', 'false']) {
+    ui.handlers['document-click-capture']({target});
+    ui.click();
+    assert.equal(ui.menuClasses.has('processing'), false);
+    assert.equal(ui.button.attributes['aria-expanded'], expanded);
+    assert.equal(ui.menu.hidden, expanded === 'false');
+  }
 });
 
 test('polls only while the menu is open and shows the application device', async () => {
