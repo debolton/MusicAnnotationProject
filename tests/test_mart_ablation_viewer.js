@@ -98,3 +98,29 @@ test('ignores stale page responses and reports independent inventory failures', 
   await first;
   assert.deepEqual(ui.page.children.map(x => x.value), ['', 'New']);
 });
+
+test('shows replay failures and only selected challenger variants', async () => {
+  const job = '1'.repeat(32);
+  const ui = setup(async url => {
+    if (url.endsWith(`/jobs/${job}`)) return response({
+      state: 'NOT_VALIDATED', summary: {
+        challenger_models: {pprint_run_id: 'print', premove_run_id: 'remove', premove_arm: 'b1', pprint_threshold: 1},
+        challenger_failures: [{source: 'Batch', page: 'Page6', error: 'Feature mismatch'}]
+      }
+    });
+    if (url.endsWith('/pages')) return response({pages: [{id: 'page_000', source: 'Batch', page: 'Page6'}]});
+    if (url.endsWith('/challengers')) return response({rows: []});
+    return response({releases: [], runs: [], jobs: []});
+  });
+  await settle();
+  ui['job-id'].value = job;
+  await ui['open-job'].fire('click');
+  await settle();
+  assert.match(ui.warning.textContent, /Challenger Batch \/ Page6: Feature mismatch/);
+  assert.match(ui.warning.textContent, /contextual cleanup incumbent/);
+  assert.doesNotMatch(ui.warning.textContent, /undefined/);
+  const choices = ui.overlay.children.map(item => item.value);
+  assert.ok(choices.includes('C2_PREMOVE'));
+  assert.ok(choices.includes('C4_COMBINED'));
+  assert.ok(!choices.includes('C3_N88'));
+});
