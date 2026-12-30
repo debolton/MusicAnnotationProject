@@ -28,7 +28,15 @@ def test_viewer_serves_only_known_page_images(tmp_path, monkeypatch):
     client = TestClient(app)
 
     viewer = client.get('/api/mart-ablation/viewer')
-    assert viewer.status_code == 200 and 'C0–C4 whole-page challenger replays' in viewer.text
+    assert viewer.status_code == 200
+    assert '<ul>' in viewer.text
+    for label in ('B0 — starting point', 'B4 and B5 — reference-only tests',
+                  'C0 — same starting point', 'C1 and C2 — one alternative at a time',
+                  'C3 — alternative contextual cleanup', 'C4 — combined alternatives'):
+        assert f'<li><strong>{label}:</strong>' in viewer.text
+    assert 'not verified historical production output' in viewer.text
+    assert 'cannot be deployed' in viewer.text
+    assert 'do not prove performance on new data or justify promotion' in viewer.text
     assert 'pprint-run' in viewer.text and 'n88-run' in viewer.text
     assert client.get(f'/api/mart-ablation/jobs/{job}/pages').json()['pages'][0]['page'] == 'Page068'
     base = f'/api/mart-ablation/jobs/{job}/pages'

@@ -35,7 +35,16 @@
     <section class="panel">
         <div class="panel-heading"><div class="panel-number">01</div><div><h2>Start a diagnostic for a published paired page</h2></div></div>
         <div class="comparison-content">
-        <p>Development-only B0–B5 diagnostics and optional C0–C4 whole-page challenger replays. B4 and B5 use clean truth and cannot be deployed. B0 is a fresh replay, not verified historical production output, and supplies contextual cleanup with print detection unavailable. C0 is byte-identical to B0; C1/C2 replace print detection/residual removal while retaining B0 contextual cleanup inputs; C3 uses the contextual cleanup trainer's reviewed-seed and print detection channel contract; C4 combines all three challengers. Challenger runs use whole-development models and provisional labels, so their scores are in-sample visual diagnostics, not generalisation or promotion evidence.</p>
+        <p>Compare the standard diagnostics (B0–B5) and, optionally, alternative models (C0–C4) on a whole page.</p>
+        <ul>
+            <li><strong>B0 — starting point:</strong> A new diagnostic run, not verified historical production output. Its contextual cleanup does not receive print detection results.</li>
+            <li><strong>B4 and B5 — reference-only tests:</strong> These use the clean reference image as ground truth and cannot be deployed.</li>
+            <li><strong>C0 — same starting point:</strong> An exact copy of B0.</li>
+            <li><strong>C1 and C2 — one alternative at a time:</strong> C1 replaces print detection; C2 replaces residual removal. Both keep B0's inputs to contextual cleanup.</li>
+            <li><strong>C3 — alternative contextual cleanup:</strong> Uses the reviewed seed and print detection inputs expected by its training model, with the existing print detector.</li>
+            <li><strong>C4 — combined alternatives:</strong> Uses all three alternative models together.</li>
+        </ul>
+        <p><strong>Development only:</strong> The alternative models were trained on the whole development set and use provisional labels. Their scores describe the data used for development; they do not prove performance on new data or justify promotion.</p>
         <form id="start-job">
             <div class="comparison-form">
             <label>Published paired-scan batch <select id="lock" required><option value="">Loading batches…</option></select></label>
