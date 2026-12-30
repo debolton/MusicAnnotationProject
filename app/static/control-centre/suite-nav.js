@@ -39,14 +39,14 @@
     actionButtons.delete(button);
   }
 
-  function showActionButton(button) {
-    if (button.disabled) return;
-    clearActionButton(button);
+  function showActionButton(actionButton) {
+    if (actionButton.disabled || actionButton === button) return;
+    clearActionButton(actionButton);
     const state = {timer: null, waitingForEnable: false};
-    actionButtons.set(button, state);
-    button.classList.add('processing');
+    actionButtons.set(actionButton, state);
+    actionButton.classList.add('processing');
     state.timer = setTimeout(() => {
-      if (!button.disabled) clearActionButton(button);
+      if (!actionButton.disabled) clearActionButton(actionButton);
     }, 1200);
   }
 
