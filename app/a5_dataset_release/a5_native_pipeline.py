@@ -478,14 +478,14 @@ def prepare_n87(req: N87Build):
     with tempfile.TemporaryDirectory(prefix="a5_n87_") as tmp:
         root = Path(tmp)
         roster = []
-        for page in sorted(req.pages):
+        for page_index, page in enumerate(sorted(req.pages)):
             m = metadata(s3, bucket, req.lock_id, page)
             approved(m, page)
             files = verified_files(s3, bucket, req.lock_id, page, m)
             # Ingestor registration REVIEW is retained, not misrepresented as PASS.
             # The page may be prepared for a later audit without pre-authorisation.
-            observed = root / f"{page}_observed.png"
-            reviewed = root / f"{page}_reviewed.png"
+            observed = root / f"page-{page_index:04d}-observed.png"
+            reviewed = root / f"page-{page_index:04d}-reviewed.png"
             observed.write_bytes(files["returned_aligned.png"])
             reviewed.write_bytes(files["authoritative_mask.png"])
             roster.append({"page": page, "observed": str(observed),

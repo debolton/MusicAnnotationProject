@@ -42,29 +42,23 @@ def build_premove_from_s3(req: Pages):
         root = Path(tmp)
         pages_dir = root / 'pages'
         pages_dir.mkdir()
-        base_pages = pages_dir.resolve()
-        for page in sorted(req.pages):
-            page_path = Path(page)
-            if (not page or page_path.is_absolute() or len(page_path.parts) != 1
-                    or page in ('.', '..')):
-                raise HTTPException(422, f'{page}: invalid page path')
+        for page_index, page in enumerate(sorted(req.pages)):
+            if not page or page in ('.', '..') or '/' in page or '\\' in page:
+                raise HTTPException(422, 'Invalid page ID')
             m = native.metadata(s3, bucket, req.lock_id, page)
             native.approved(m, page)
             role = str(m.get('role') or m.get('data_role') or '').lower()
             if any(x in role for x in ('independent', 'holdout', 'test')):
                 raise HTTPException(409, f'{page}: independent/test data excluded')
             files = native.verified_files(s3, bucket, req.lock_id, page, m)
-            dest = (pages_dir / page).resolve()
-            try:
-                dest.relative_to(base_pages)
-            except ValueError:
-                raise HTTPException(422, f'{page}: invalid page path')
+            dest = pages_dir / f'page-{page_index:04d}'
             dest.mkdir()
             for src, name in [('returned_aligned.png', 'observed.png'),
                               ('authoritative_mask.png', 'reviewed_seed.png'),
                               ('clean.png', 'clean.png')]:
                 (dest / name).write_bytes(files[src])
             (dest / 'metadata.json').write_text(json.dumps({
+                'page': page,
                 'source_group': m['source_group'],
                 'role': 'development',
                 'source_lock': req.lock_id,

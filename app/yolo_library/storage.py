@@ -4,6 +4,7 @@ import base64
 import hashlib
 import io
 import json
+import logging
 import threading
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -20,6 +21,7 @@ MASK_HINTS = ('mask', 'masks', 'corrected')
 ALLOWED_LIMITS = {50, 100, 250, 500}
 MAX_BATCH_ITEMS = 500
 MAX_CORRECTED_MASKS = 100
+logger = logging.getLogger(__name__)
 
 
 def _normalise_limit(value: Any) -> int:
@@ -488,12 +490,13 @@ class HFTrainingStore:
                     record=record,
                     manifest={},
                 )
-            except Exception as error:
+            except Exception:
+                logger.exception('Source-group preflight could not resolve an item')
                 unresolved.append({
                     'item_id': iid,
                     'image_path': image_path,
                     'status': record.get('status', 'needs_review'),
-                    'reason': str(error),
+                    'reason': 'Could not determine the authoritative source group.',
                 })
                 continue
 
@@ -754,8 +757,12 @@ class HFTrainingStore:
             try:
                 digest = sha256_bytes(self._download_bytes(item['image_path']))
                 groups.setdefault(digest, []).append(item)
-            except Exception as error:
-                failures.append({'image_path': item['image_path'], 'error': str(error)})
+            except Exception:
+                logger.exception('Duplicate scan could not inspect a training item')
+                failures.append({
+                    'image_path': item['image_path'],
+                    'error': 'Could not inspect this training item.',
+                })
         return {
             'exact_groups': [
                 {'sha256': digest, 'items': values}

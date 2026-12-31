@@ -1,4 +1,5 @@
 """p_print trainer API with asynchronous OOF jobs and S3-backed status."""
+import logging
 import re
 import json
 import time
@@ -11,6 +12,7 @@ from . import pprint_training_service as service
 from . import pprint_jobs as jobs
 from . import pprint_prepare as preparation
 router=APIRouter(prefix='/api/pprint-training',tags=['p_print training'])
+logger=logging.getLogger(__name__)
 HEX=re.compile('^[a-f0-9]{64}$')
 class Dataset(BaseModel):dataset_id:str
 class Cohort(BaseModel):dataset_ids:list[str]
@@ -34,7 +36,9 @@ def check(value):
 def invoke(fn,*args):
     try:return fn(*connection(),*args)
     except HTTPException:raise
-    except Exception as exc:raise HTTPException(422,f'{type(exc).__name__}: {exc}') from exc
+    except Exception as exc:
+        logger.exception('p_print training request failed')
+        raise HTTPException(422,'The training request could not be completed.') from exc
 @router.get('/datasets')
 def datasets():
     s3,bucket=connection();ids=[];token=None
@@ -67,12 +71,14 @@ def datasets():
             else:excluded+=1
         except Exception as exc:
             # A corrupt or unreadable committed dataset must not silently enter training.
-            raise HTTPException(502,f'Dataset discovery verification failed for {dataset_id}: {exc}') from exc
+            logger.exception('Dataset discovery verification failed')
+            raise HTTPException(502,'Dataset discovery verification failed.') from exc
     if locks:
         try:
             batch_names=native_routes._batch_names(s3,bucket,set(locks.values()))
         except Exception as exc:
-            raise HTTPException(502,f'Batch name discovery failed: {exc}') from exc
+            logger.exception('Batch name discovery failed')
+            raise HTTPException(502,'Batch name discovery failed.') from exc
         for detail in details:
             detail['batch_name']=batch_names.get(locks.get(detail['dataset_id']))
     return {'datasets':eligible,'dataset_details':details,'excluded':excluded}
@@ -109,7 +115,9 @@ def train_oof(req:CohortRun):
         info=service.inspect_cohort(s3,bucket,req.cohort_id)
         if info.get('trainable') is False or info.get('training_eligible') is False:raise ValueError('Cohort is not training eligible')
         return jobs.start(s3,bucket,req.cohort_id,service.train_oof,epochs=12,batch=32,fold_mode='c1_grouped10')
-    except Exception as exc:raise HTTPException(409,f'Training launch blocked: {type(exc).__name__}: {exc}') from exc
+    except Exception as exc:
+        logger.exception('Training launch blocked')
+        raise HTTPException(409,'Training launch blocked.') from exc
 
 @router.post('/final/preflight')
 def final_preflight(req:FinalRunRequest):
@@ -135,7 +143,9 @@ def final_train(req:FinalRunRequest):
                        development_run_id=req.development_run_id)
         return jobs.start(s3,bucket,req.cohort_id,runner,epochs=12,batch=32,job_kind='final')
     except HTTPException:raise
-    except Exception as exc:raise HTTPException(409,f'Final training launch blocked: {type(exc).__name__}: {exc}') from exc
+    except Exception as exc:
+        logger.exception('Final training launch blocked')
+        raise HTTPException(409,'Final training launch blocked.') from exc
 
 def _combined_runner(auxiliary_cohort_id,calibration_groups,threshold_groups):
     from . import pprint_final_training as final
@@ -184,7 +194,8 @@ def combined_train(req:CombinedRunRequest):
             epochs=12,batch=32,job_kind='combined')
     except HTTPException:raise
     except Exception as exc:
-        raise HTTPException(409,f'Combined training launch blocked: {type(exc).__name__}: {exc}') from exc
+        logger.exception('Combined training launch blocked')
+        raise HTTPException(409,'Combined training launch blocked.') from exc
 
 @router.get('/final/runs/{run_id}')
 def final_run(run_id:str):
@@ -283,7 +294,9 @@ def list_cohorts():
                           'source_groups':info.get('source_groups',ready.get('source_groups',0)),
                           'verification':'required_at_training'})
         except Exception as exc:
-            found.append({'cohort_id':cid,'ready':False,'trainable':False,'state':'UNVERIFIED','error':str(exc)})
+            logger.exception('Cohort verification failed')
+            found.append({'cohort_id':cid,'ready':False,'trainable':False,'state':'UNVERIFIED',
+                          'error':'Cohort verification failed.'})
     with _inventory_lock:_inventory_cache[bucket]=(time.monotonic(),found)
     return {'cohorts':found}
 
@@ -377,7 +390,8 @@ def _resume_oof_run(run_id,cohort_id=None,fold_mode=None,epochs=None,batch=None)
                           epochs=metadata['epochs'],batch=metadata['batch'],
                           resume_run_id=run_id,fold_mode=metadata['fold_mode'])
     except Exception as exc:
-        raise HTTPException(409,f'Resume launch blocked: {type(exc).__name__}: {exc}') from exc
+        logger.exception('Development resume blocked')
+        raise HTTPException(409,'Resume launch blocked.') from exc
 
 class DeleteEmptyRun(BaseModel):
     run_id: str
@@ -391,7 +405,8 @@ def delete_empty_run(req:DeleteEmptyRun):
         s3,bucket=connection()
         return jobs.delete_empty_run(s3,bucket,req.run_id,req.confirm_run_id)
     except Exception as exc:
-        raise HTTPException(409,f'Deletion blocked: {type(exc).__name__}: {exc}') from exc
+        logger.exception('Partial run deletion blocked')
+        raise HTTPException(409,'Deletion blocked.') from exc
 
 class LeaseRequest(BaseModel):
     cohort_id: str
