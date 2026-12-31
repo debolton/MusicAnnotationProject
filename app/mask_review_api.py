@@ -395,6 +395,126 @@ def _render_mask_response(
     )
 
 
+def _apply_stroke(
+    working: np.ndarray,
+    stroke_data: Stroke,
+) -> np.ndarray:
+    height, width = working.shape
+    sx = width / stroke_data.view_width
+    sy = height / stroke_data.view_height
+
+    points = [
+        (
+            int(
+                np.clip(
+                    round(x * sx),
+                    0,
+                    width - 1,
+                )
+            ),
+            int(
+                np.clip(
+                    round(y * sy),
+                    0,
+                    height - 1,
+                )
+            ),
+        )
+        for x, y in stroke_data.points
+    ]
+
+    brush = int(
+        np.clip(
+            round(
+                stroke_data.brush
+                * (sx + sy)
+                / 2
+            ),
+            1,
+            max(
+                height,
+                width,
+            ),
+        )
+    )
+
+    stroke_mask = np.zeros(
+        (
+            height,
+            width,
+        ),
+        np.uint8,
+    )
+
+    if len(points) == 1:
+        cv2.circle(
+            stroke_mask,
+            points[0],
+            max(
+                1,
+                brush // 2,
+            ),
+            255,
+            -1,
+        )
+    else:
+        for start, end in zip(
+            points,
+            points[1:],
+        ):
+            cv2.line(
+                stroke_mask,
+                start,
+                end,
+                255,
+                brush,
+                cv2.LINE_AA,
+            )
+
+    if stroke_data.mode == "add":
+        working[stroke_mask > 0] = 255
+    else:
+        working[stroke_mask > 0] = 0
+
+    return working
+
+
+def _persist_mask_revision(
+    sid: str,
+    directory,
+    revision: int,
+    session: dict,
+) -> None:
+    for path in directory.glob(
+        "mask_revision_*.png"
+    ):
+        try:
+            stored_revision = int(
+                path.stem.rsplit(
+                    "_",
+                    1,
+                )[1]
+            )
+        except (
+            IndexError,
+            ValueError,
+        ):
+            continue
+
+        if stored_revision >= revision:
+            path.unlink()
+
+    write_png(
+        directory
+        / f"mask_revision_{revision:03d}.png",
+        session["working"],
+    )
+    store.save(
+        sid,
+        session,
+    )
+
+
 def _delete_correction_outputs(
     sid: str,
 ) -> None:
@@ -537,82 +657,12 @@ def create_mask_review_router(
             session = _load_session(
                 sid
             )
-            height, width = session["working"].shape
-            sx = width / stroke_data.view_width
-            sy = height / stroke_data.view_height
-
-            points = [
-                (
-                    int(
-                        np.clip(
-                            round(x * sx),
-                            0,
-                            width - 1,
-                        )
-                    ),
-                    int(
-                        np.clip(
-                            round(y * sy),
-                            0,
-                            height - 1,
-                        )
-                    ),
-                )
-                for x, y in stroke_data.points
-            ]
-
-            brush = int(
-                np.clip(
-                    round(
-                        stroke_data.brush
-                        * (sx + sy)
-                        / 2
-                    ),
-                    1,
-                    max(
-                        height,
-                        width,
-                    ),
-                )
+            await _run_service(
+                service_executor,
+                _apply_stroke,
+                session["working"],
+                stroke_data,
             )
-
-            stroke_mask = np.zeros(
-                (
-                    height,
-                    width,
-                ),
-                np.uint8,
-            )
-
-            if len(points) == 1:
-                cv2.circle(
-                    stroke_mask,
-                    points[0],
-                    max(
-                        1,
-                        brush // 2,
-                    ),
-                    255,
-                    -1,
-                )
-            else:
-                for start, end in zip(
-                    points,
-                    points[1:],
-                ):
-                    cv2.line(
-                        stroke_mask,
-                        start,
-                        end,
-                        255,
-                        brush,
-                        cv2.LINE_AA,
-                    )
-
-            if stroke_data.mode == "add":
-                session["working"][stroke_mask > 0] = 255
-            else:
-                session["working"][stroke_mask > 0] = 0
 
             audit = store.audit(
                 sid
@@ -637,35 +687,12 @@ def create_mask_review_router(
             directory = store.folder(
                 sid
             )
-            for path in directory.glob(
-                "mask_revision_*.png"
-            ):
-                try:
-                    stored_revision = int(
-                        path.stem.rsplit(
-                            "_",
-                            1,
-                        )[1]
-                    )
-                except (
-                    IndexError,
-                    ValueError,
-                ):
-                    continue
-
-                if stored_revision >= revision:
-                    path.unlink()
-
             await _run_service(
                 service_executor,
-                write_png,
-                directory
-                / f"mask_revision_{revision:03d}.png",
-                session["working"],
-            )
-
-            store.save(
+                _persist_mask_revision,
                 sid,
+                directory,
+                revision,
                 session,
             )
 
@@ -682,7 +709,7 @@ def create_mask_review_router(
                     "revision": revision,
                     "operation_sequence": operation_sequence,
                     "operation": stroke_data.mode,
-                    "points": len(points),
+                    "points": len(stroke_data.points),
                 }
             )
             store.put_audit(
@@ -774,7 +801,9 @@ def create_mask_review_router(
                 )
 
             session["working"] = mask
-            store.save(
+            await _run_service(
+                service_executor,
+                store.save,
                 sid,
                 session,
             )
