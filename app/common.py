@@ -18,8 +18,15 @@ def sha256_bytes(data: bytes) -> str:
 
 
 def sha256_file(path: str | Path) -> str:
+    root = Path(settings.work_root).resolve()
+    target = Path(path).resolve()
+    try:
+        target.relative_to(root)
+    except ValueError as error:
+        raise ValueError("Refusing to hash file outside configured work root.") from error
+
     digest = hashlib.sha256()
-    with Path(path).open("rb") as handle:
+    with target.open("rb") as handle:
         for block in iter(lambda: handle.read(_CHUNK), b""):
             digest.update(block)
     return digest.hexdigest()
