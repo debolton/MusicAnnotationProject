@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import logging
 import mimetypes
 from typing import Annotated, Any
 
@@ -18,6 +19,7 @@ from .storage import (
 )
 
 router = APIRouter(prefix='/api/training-library', tags=['training-library'])
+logger = logging.getLogger(__name__)
 MAX_PATH_LENGTH = 1_000
 MAX_ITEM_ID_LENGTH = 100
 ALLOWED_STATUS_FILTERS = {'all', 'approved', 'needs_review', 'quarantined', 'protected'}
@@ -341,9 +343,10 @@ def source_group_repair_preflight() -> dict[str, Any]:
     try:
         return store().source_group_repair_preflight()
     except Exception as error:
+        logger.exception('Source-group preflight failed')
         raise HTTPException(
             status_code=502,
-            detail=f'Source-group preflight failed: {error}',
+            detail='Source-group preflight failed.',
         ) from error
 
 
@@ -363,9 +366,10 @@ def repair_source_groups(
     except AtomicBatchValidation as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     except Exception as error:
+        logger.exception('Source-group repair failed')
         raise HTTPException(
             status_code=502,
-            detail=f'Source-group repair failed: {error}',
+            detail='Source-group repair failed.',
         ) from error
     if result.get('one_commit') is not True or not result.get('commit_oid'):
         raise HTTPException(
@@ -381,7 +385,8 @@ def duplicates(limit: Annotated[int, Query()] = 250) -> dict[str, Any]:
     try:
         return store().duplicate_scan(limit=limit)
     except ValueError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
+        logger.exception('Duplicate scan request was rejected')
+        raise HTTPException(status_code=422, detail='Invalid duplicate scan request.') from error
     except Exception as error:
         raise HTTPException(status_code=502, detail='Duplicate scanning failed.') from error
 

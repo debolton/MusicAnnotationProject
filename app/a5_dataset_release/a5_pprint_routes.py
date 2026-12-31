@@ -41,7 +41,7 @@ def build_pprint_from_s3(req: Pages):
         root = Path(tmp)
         pages_dir = root / 'pages'
         pages_dir.mkdir()
-        for page in sorted(req.pages):
+        for page_index, page in enumerate(sorted(req.pages)):
             m = native.metadata(s3, bucket, req.lock_id, page)
             # Exactly the N87 evidence-preparation approval checks.
             # Does not require training_eligibility=ELIGIBLE or automatic_gate=PASS.
@@ -50,13 +50,14 @@ def build_pprint_from_s3(req: Pages):
             if any(x in role for x in ('independent', 'holdout', 'test')):
                 raise HTTPException(409, f'{page}: independent/test data excluded')
             files = native.verified_files(s3, bucket, req.lock_id, page, m)
-            dest = pages_dir / page
+            dest = pages_dir / f'page-{page_index:04d}'
             dest.mkdir()
             for src, name in [('returned_aligned.png', 'observed.png'),
                               ('authoritative_mask.png', 'reviewed_seed.png'),
                               ('clean.png', 'clean.png')]:
                 (dest / name).write_bytes(files[src])
             (dest / 'metadata.json').write_text(json.dumps({
+                'page': page,
                 'source_group': m['source_group'],
                 'role': 'development',
                 'source_lock': req.lock_id,

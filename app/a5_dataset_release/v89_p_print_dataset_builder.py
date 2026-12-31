@@ -101,13 +101,15 @@ def build(source,out,operator_path):
     audit=[];candidate=[];page_inputs=[]
     # Stage A: observable-only; no clean page is opened.
     for p in pages:
-        page=p.name
-        require(page not in ('','.','..') and '/' not in page,'Unsafe page ID')
         meta=json.loads((p/'metadata.json').read_text())
+        page=meta.get('page',p.name)
+        require(isinstance(page,str) and page not in ('','.','..')
+                and '/' not in page and '\\' not in page,
+                'Unsafe page ID')
         group=str(meta.get('source_group','')).strip()
         require(group and meta.get('role')=='development',f'{page}: not an approved development role')
         arrays,eligible=observable(p,operator)
-        dest=cache/page;dest.mkdir()
+        dest=cache/p.name;dest.mkdir()
         archive=dest/'observable_channels.npz'
         np.savez_compressed(archive,**arrays)
         with np.load(archive,allow_pickle=False) as z:
@@ -121,7 +123,7 @@ def build(source,out,operator_path):
                       'observable_archive_sha256':sha(archive),
                       'eligible_sha256':sha(dest/'eligible_centres.npz'),
                       'observable_semantic_hashes':{k:array_sha(v) for k,v in arrays.items()}})
-        page_inputs.append({'page':page,'source_group':group,'clean_path':str(p/'clean.png'),
+        page_inputs.append({'page':page,'folder':p.name,'source_group':group,'clean_path':str(p/'clean.png'),
                             'observed_sha256':sha(p/'observed.png'),
                             'reviewed_mask_sha256':sha(p/'reviewed_seed.png')})
     lock={'schema':'v89-pprint-observable-lock-v1','channels':list(CHANNELS),
@@ -130,7 +132,7 @@ def build(source,out,operator_path):
     (out/'observable_lock.json').write_text(json.dumps(lock,indent=2))
     # Stage B: clean truth may now be opened, strictly for labels.
     for row in page_inputs:
-        page=row['page'];folder=cache/page
+        page=row['page'];folder=cache/row['folder']
         with np.load(folder/'observable_channels.npz',allow_pickle=False) as z:
             shape=z['obs'].shape
         with np.load(folder/'eligible_centres.npz',allow_pickle=False) as z:

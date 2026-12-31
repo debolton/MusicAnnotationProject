@@ -24,10 +24,9 @@ const ctx = cv.getContext('2d');
 const stage = $('stage');
 const vp = $('viewport');
 
-function status(message, options = {}) {
+function status(message) {
     const element = $('status');
-    if (options.html === true) element.innerHTML = message;
-    else element.textContent = message;
+    element.textContent = message;
     if (!element.querySelector('.loader')) hideWaiting();
 }
 
@@ -47,7 +46,10 @@ function hideWaiting() {
 }
 
 function waitingStatus(message, title = 'Processing') {
-    status(message + '<div class="loader"></div>', { html: true });
+    const element = $('status');
+    const loader = document.createElement('div');
+    loader.className = 'loader';
+    element.replaceChildren(message, loader);
     showWaiting(title, message);
 }
 

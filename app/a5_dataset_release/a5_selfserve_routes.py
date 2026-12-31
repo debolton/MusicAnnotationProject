@@ -34,7 +34,7 @@ class Release(BaseModel):
     release_id: str
 
 
-from app.common import sha256_bytes as sha
+from app.common import find_child_directory, sha256_bytes as sha
 
 
 def publish(s3, bucket, prefix, folder):
@@ -136,7 +136,7 @@ def publish_n87(req: Pages):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         roster = []
-        for page in sorted(req.pages):
+        for page_index, page in enumerate(sorted(req.pages)):
             m = native.metadata(s3, bucket, req.lock_id, page)
             native.approved(m, page)
             registration = locked_pages[page].get('registration_review') or {}
@@ -148,8 +148,8 @@ def publish_n87(req: Pages):
                 s3, bucket, req.lock_id, page, m,
                 filenames=('returned_aligned.png', 'authoritative_mask.png'),
             )
-            observed = root / (page + '_observed.png')
-            seed = root / (page + '_reviewed.png')
+            observed = root / f'page-{page_index:04d}-observed.png'
+            seed = root / f'page-{page_index:04d}-reviewed.png'
             observed.write_bytes(files['returned_aligned.png'])
             seed.write_bytes(files['authoritative_mask.png'])
             roster.append({
@@ -176,7 +176,7 @@ def publish_n87(req: Pages):
             if result.get('model_training') is not False:
                 raise RuntimeError('N87 unexpectedly authorised training')
             for row in roster:
-                dest = out / row['page']
+                dest = find_child_directory(out, row['page'])
                 (dest / 'observed.png').write_bytes(Path(row['observed']).read_bytes())
                 (dest / 'reviewed_seed.png').write_bytes(Path(row['reviewed_mask']).read_bytes())
                 with np.load(dest / 'arrays.npz', allow_pickle=False) as z:

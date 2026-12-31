@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import numpy as np
@@ -15,6 +16,8 @@ from . import store
 from .queue_models import JobStage
 from .queue_store import QueueConflict
 from .upload_expand import iter_upload_pages
+
+logger = logging.getLogger(__name__)
 
 
 def create_batch_router(
@@ -198,19 +201,20 @@ def create_batch_router(
                 batch_id=batch_id,
                 page_ids=page_ids,
                 stage=stage,
-                error_type=type(exc).__name__,
-                error_message=str(exc.detail),
+                error_type="UploadRejected",
+                error_message=f"{stage} failed.",
             )
             raise
 
         except Exception as exc:
+            logger.exception("Batch upload processing failed")
             await _record_upload_failure(
                 queue_store=queue_store,
                 batch_id=batch_id,
                 page_ids=page_ids,
                 stage=stage,
-                error_type=type(exc).__name__,
-                error_message=str(exc),
+                error_type="UploadProcessingError",
+                error_message=f"{stage} failed.",
             )
 
             status_code = (
@@ -222,11 +226,7 @@ def create_batch_router(
             raise HTTPException(
                 status_code=status_code,
                 detail={
-                    "message": (
-                        f"{stage} failed: "
-                        f"{type(exc).__name__}: "
-                        f"{exc}"
-                    ),
+                    "message": f"{stage} failed.",
                     "batch_id": batch_id,
                 },
             ) from exc
@@ -377,7 +377,7 @@ def create_batch_router(
         except QueueConflict as exc:
             raise HTTPException(
                 status_code=409,
-                detail=str(exc),
+                detail="Batch cannot be deleted in its current state.",
             ) from exc
 
         cleanup = {

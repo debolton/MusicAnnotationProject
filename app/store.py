@@ -1,9 +1,11 @@
 from pathlib import Path
 import json,uuid,numpy as np
+import logging
 import shutil
 
 ROOT=Path(__file__).resolve().parents[1]/'runtime_sessions'
 ROOT.mkdir(exist_ok=True)
+logger=logging.getLogger(__name__)
 
 def create(gray,confidence,draft,name):
     sid=uuid.uuid4().hex
@@ -86,11 +88,11 @@ def delete_many(session_ids: list[str]) -> dict:
                 deleted.append(sid)
             else:
                 missing.append(sid)
-        except Exception as exc:
+        except Exception:
+            logger.exception("Runtime session cleanup failed")
             failures.append({
                 "page_id": sid,
-                "error_type": type(exc).__name__,
-                "error_message": str(exc),
+                "error_message": "Session cleanup failed.",
             })
     return {
         "deleted": deleted,

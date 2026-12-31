@@ -1,5 +1,6 @@
 """Read-only p_print S3 integrity and schema audit. No promotion or model training."""
 import hashlib, io, json, re
+import logging
 from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
@@ -9,6 +10,7 @@ from . import a5_native_pipeline as native
 from . import a5_selfserve_routes as store
 
 router=APIRouter(prefix='/api/a5-native',tags=['p_print validation'])
+logger=logging.getLogger(__name__)
 PREFIX='music_annotation_evidence/v89_p_print/datasets/'
 CHANNELS=('obs','norm','mask','depth','horizontal','vertical','compact','preserve','remove','ambiguous','edge')
 HEX=re.compile(r'^[0-9a-f]{64}$')
@@ -51,7 +53,9 @@ def audit_dataset(s3,bucket,dataset_id):
                 if name.endswith(('.json','.npz','.parquet')):chunks.append(b)
             if h.hexdigest()!=files[name]:raise ValueError('SHA-256 mismatch: '+name)
             if chunks:read_cache[name]=b''.join(chunks)
-        except Exception as exc:failures.append(str(exc))
+        except Exception:
+            logger.exception('Committed p_print object verification failed')
+            failures.append('Committed object verification failed.')
     checks['committed_object_integrity']=not failures
     def jsonfile(name):return json.loads(read_cache[name])
     try:
@@ -98,8 +102,9 @@ def audit_dataset(s3,bucket,dataset_id):
             else:
                 checks['stable_count']=len(frame)==manifest.get('stable')
                 checks['stable_supervised_only']=bool(frame.label.isin([0,1]).all())
-    except Exception as exc:
-        failures.append('Audit interpretation: '+type(exc).__name__+': '+str(exc))
+    except Exception:
+        logger.exception('p_print audit interpretation failed')
+        failures.append('Audit interpretation failed.')
         page_results=[]
     integrity_pass=not failures and bool(checks) and all(v is True for v in checks.values())
     return {'schema':'v89-pprint-integrity-audit-v1','dataset_id':dataset_id,

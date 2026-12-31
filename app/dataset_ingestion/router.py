@@ -1,3 +1,4 @@
+import logging
 from io import BytesIO
 
 import cv2
@@ -12,6 +13,7 @@ from .storage import get_bytes
 
 router = APIRouter(prefix="/api/dataset-ingestion", tags=["dataset-ingestion"])
 SOURCE_PREFIX = "detector_training/objects"
+logger = logging.getLogger(__name__)
 
 
 class ObjectSelection(BaseModel):
@@ -26,7 +28,8 @@ def service() -> Ingester:
     try:
         return Ingester()
     except Exception as error:
-        raise HTTPException(status_code=503, detail=str(error)) from error
+        logger.exception("Dataset-ingestion service initialization failed")
+        raise HTTPException(status_code=503, detail="Dataset-ingestion service is unavailable.") from error
 
 
 @router.get("/scan")
@@ -34,7 +37,8 @@ def scan():
     try:
         return service().scan()
     except Exception as error:
-        raise HTTPException(status_code=409, detail=str(error)) from error
+        logger.exception("Dataset-ingestion scan failed")
+        raise HTTPException(status_code=409, detail="Unable to scan dataset objects.") from error
 
 
 @router.get("/objects/{sample_id}/thumbnail")
@@ -70,7 +74,8 @@ def thumbnail(sample_id: str):
             headers={"Cache-Control": "public, max-age=31536000, immutable"},
         )
     except Exception as error:
-        raise HTTPException(status_code=404, detail=str(error)) from error
+        logger.exception("Dataset-ingestion thumbnail request failed")
+        raise HTTPException(status_code=404, detail="Thumbnail is unavailable.") from error
 
 
 @router.delete("/objects/{sample_id}/duplicate")
@@ -78,9 +83,11 @@ def delete_duplicate(sample_id: str):
     try:
         return service().delete_duplicate(sample_id)
     except ValueError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
+        logger.exception("Dataset duplicate selection was rejected")
+        raise HTTPException(status_code=422, detail="Invalid duplicate selection.") from error
     except Exception as error:
-        raise HTTPException(status_code=409, detail=str(error)) from error
+        logger.exception("Dataset duplicate deletion failed")
+        raise HTTPException(status_code=409, detail="Unable to delete the duplicate.") from error
 
 
 @router.post("/lock")
@@ -88,7 +95,8 @@ def lock(body: ObjectSelection):
     try:
         return service().create_lock(body.sample_ids)
     except Exception as error:
-        raise HTTPException(status_code=409, detail=str(error)) from error
+        logger.exception("Dataset lock creation failed")
+        raise HTTPException(status_code=409, detail="Unable to create the dataset lock.") from error
 
 
 @router.post("/preflight")
@@ -96,7 +104,8 @@ def preflight(body: LockedObjectSelection):
     try:
         return service().preflight(body.sample_ids, body.lock_id)
     except Exception as error:
-        raise HTTPException(status_code=409, detail=str(error)) from error
+        logger.exception("Dataset-ingestion preflight failed")
+        raise HTTPException(status_code=409, detail="Dataset preflight failed.") from error
 
 
 @router.post("/ingest")
@@ -104,4 +113,5 @@ def ingest(body: LockedObjectSelection):
     try:
         return service().ingest(body.sample_ids, body.lock_id)
     except Exception as error:
-        raise HTTPException(status_code=409, detail=str(error)) from error
+        logger.exception("Dataset ingestion failed")
+        raise HTTPException(status_code=409, detail="Unable to ingest the selected objects.") from error

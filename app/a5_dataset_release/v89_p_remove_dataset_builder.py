@@ -82,9 +82,11 @@ def build(source, out, operator_path, print_bundle, remove_bundle, device='cpu')
     observed_pages = {}
     # Stage A: observable only; no clean page is opened.
     for p in pages:
-        page = p.name
-        require(page not in ('', '.', '..') and '/' not in page, 'Unsafe page ID')
         meta = json.loads((p / 'metadata.json').read_text())
+        page = meta.get('page', p.name)
+        require(isinstance(page, str) and page not in ('', '.', '..')
+                and '/' not in page and '\\' not in page,
+                'Unsafe page ID')
         group = str(meta.get('source_group', '')).strip()
         require(group and meta.get('role') == 'development', f'{page}: not an approved development role')
         observed = image(p / 'observed.png')
