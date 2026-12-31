@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -33,13 +34,14 @@ def utc_now() -> str:
 
 
 def write_json_atomic(path: Path, value: dict[str, Any]) -> None:
-    root = Path(settings.work_root).resolve()
-    target = Path(path).resolve()
+    root = Path(settings.work_root).resolve(strict=False)
+    target = Path(path).resolve(strict=False)
 
-    try:
-        target.relative_to(root)
-    except ValueError as error:
-        raise ValueError("Refusing to write outside configured work root.") from error
+    root_abs = os.path.abspath(str(root))
+    target_abs = os.path.abspath(str(target))
+
+    if os.path.commonpath([root_abs, target_abs]) != root_abs:
+        raise ValueError("Refusing to write outside configured work root.")
 
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_suffix(".tmp")
