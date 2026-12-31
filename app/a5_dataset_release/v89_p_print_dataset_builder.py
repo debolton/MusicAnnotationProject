@@ -22,11 +22,7 @@ MAX_PER_PAGE_CLASS=25000
 
 def require(ok,msg):
     if not ok: raise RuntimeError(msg)
-def sha(path):
-    h=hashlib.sha256()
-    with open(path,'rb') as f:
-        for block in iter(lambda:f.read(1024*1024),b''):h.update(block)
-    return h.hexdigest()
+from app.common import sha256_file as sha
 def array_sha(a):
     a=np.ascontiguousarray(a);h=hashlib.sha256()
     h.update(str(a.dtype).encode());h.update(str(a.shape).encode());h.update(a.tobytes())

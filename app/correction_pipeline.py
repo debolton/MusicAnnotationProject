@@ -143,12 +143,7 @@ def write_json_atomic(path: Path, value: Any) -> None:
             temporary.unlink()
 
 
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
+from .common import sha256_file
 
 
 def array_sha256(value: np.ndarray) -> str:

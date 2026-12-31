@@ -3,7 +3,6 @@
 This replaces the old a5_n87_replacement.py and preserves generate() API.
 No training release or model promotion is authorised.
 """
-import hashlib
 import importlib.util
 import json
 import sys
@@ -18,12 +17,7 @@ MODEL_IMAGE_SIZE = 640
 PREDICTION_CONFIDENCE = 0.20
 
 
-def sha256_file(path):
-    h = hashlib.sha256()
-    with open(path, 'rb') as f:
-        for block in iter(lambda: f.read(1048576), b''):
-            h.update(block)
-    return h.hexdigest()
+from app.common import sha256_file
 
 
 def tile_positions(length):

@@ -15,7 +15,7 @@ HEX=re.compile(r'^[0-9a-f]{64}$')
 class Request(BaseModel):
     dataset_id:str
 
-def digest(raw):return hashlib.sha256(raw).hexdigest()
+from app.common import sha256_bytes as digest
 def array_digest(a):
     a=np.ascontiguousarray(a);h=hashlib.sha256()
     h.update(str(a.dtype).encode());h.update(str(a.shape).encode());h.update(a.tobytes())

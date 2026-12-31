@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import csv
-import hashlib
 import json
 import os
 import re
@@ -34,8 +33,7 @@ COMMENTARY_TAIL_LINES = 80
 TRAINING_TAIL_LINES = 160
 
 
-def utc() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from app.common import sha256_file as digest, utc_now as utc, write_json_atomic as atomic
 
 
 def safe(value: Any, name: str) -> str:
@@ -48,24 +46,6 @@ def rdir(run_id: str) -> Path:
     return ROOT / safe(run_id, "run ID")
 
 
-def atomic(path: Path, value: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-
-    temporary = path.with_suffix(".tmp")
-
-    temporary.write_text(
-        json.dumps(
-            value,
-            indent=2,
-            sort_keys=True,
-            default=str,
-        ),
-        encoding="utf-8",
-    )
-
-    temporary.replace(path)
-
-
 def status_file(run_id: str) -> dict[str, Any]:
     path = rdir(run_id) / "status.json"
 
@@ -75,19 +55,6 @@ def status_file(run_id: str) -> dict[str, Any]:
     return json.loads(
         path.read_text(encoding="utf-8")
     )
-
-
-def digest(path: str | Path) -> str:
-    hasher = hashlib.sha256()
-
-    with Path(path).open("rb") as handle:
-        for block in iter(
-            lambda: handle.read(1024 * 1024),
-            b"",
-        ):
-            hasher.update(block)
-
-    return hasher.hexdigest()
 
 
 def choose_device(value: str) -> str:

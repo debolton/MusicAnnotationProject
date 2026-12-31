@@ -1,7 +1,7 @@
 """Unified p_print service: inspect, smoke, cohort and OOF training.
 Same existing S3 bucket; frozen V8.9 remains untouched.
 """
-import hashlib, io, json, uuid
+import io, json, uuid
 from .pprint_gpu_lane import gpu_lane
 from .pprint_streaming_provider import StreamingPageProvider
 from . import pprint_prepare
@@ -18,7 +18,7 @@ DATASETS=cohort.DATASETS
 RUNS=cohort.RUNS
 COHORTS=cohort.COHORTS
 
-def sha(data):return hashlib.sha256(data).hexdigest()
+from app.common import sha256_bytes as sha
 def read(s3,bucket,key,expected=None):return cohort.get(s3,bucket,key,expected)
 def dataset_info(s3,bucket,dataset_id):
     r=cohort.committed(s3,bucket,dataset_id)

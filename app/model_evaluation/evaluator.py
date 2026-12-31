@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import importlib.metadata as metadata
 import json
 import platform
@@ -43,10 +42,7 @@ DETAIL_TAIL_LINES = 120
 # ============================================================================
 
 
-def utc() -> str:
-    return datetime.now(
-        timezone.utc
-    ).isoformat()
+from app.common import sha256_file as sha, utc_now as utc, write_json_atomic as atomic
 
 
 def safe(
@@ -73,32 +69,6 @@ def edir(
     )
 
 
-def atomic(
-    path: Path,
-    value: dict[str, Any],
-) -> None:
-    path.parent.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
-
-    temporary = path.with_suffix(
-        ".tmp"
-    )
-
-    temporary.write_text(
-        json.dumps(
-            value,
-            indent=2,
-            sort_keys=True,
-            default=str,
-        ),
-        encoding="utf-8",
-    )
-
-    temporary.replace(path)
-
-
 def read(
     evaluation_id: str,
 ) -> dict[str, Any]:
@@ -117,21 +87,6 @@ def read(
             encoding="utf-8"
         )
     )
-
-
-def sha(
-    path: Path,
-) -> str:
-    digest = hashlib.sha256()
-
-    with path.open("rb") as handle:
-        for block in iter(
-            lambda: handle.read(8192),
-            b"",
-        ):
-            digest.update(block)
-
-    return digest.hexdigest()
 
 
 def device(

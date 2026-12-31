@@ -1,5 +1,4 @@
 """Reference-only S3 cohorts of committed p_remove datasets; no data is copied."""
-import hashlib
 import io
 import json
 import re
@@ -20,12 +19,7 @@ OOF_GROUPS = 10
 MAX_OBJECT = 250_000_000
 
 
-def canonical(o):
-    return json.dumps(o, sort_keys=True, separators=(',', ':')).encode()
-
-
-def sha(b):
-    return hashlib.sha256(b).hexdigest()
+from app.common import canonical_json as canonical, sha256_bytes as sha
 
 
 def get(s3, bucket, key, expected=None):
