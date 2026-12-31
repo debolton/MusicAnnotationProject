@@ -33,7 +33,20 @@ COMMENTARY_TAIL_LINES = 80
 TRAINING_TAIL_LINES = 160
 
 
-from app.common import sha256_file as digest, utc_now as utc, write_json_atomic as atomic
+from app.common import (
+    ensure_private_directory,
+    sha256_file as _sha256_file,
+    utc_now as utc,
+    write_json_atomic as _write_json_atomic,
+)
+
+
+def digest(path: Path, *, root: Path | None = None) -> str:
+    return _sha256_file(path, root=root)
+
+
+def atomic(path: Path, value: dict[str, Any]) -> None:
+    _write_json_atomic(path, value, root=ROOT)
 
 
 def safe(value: Any, name: str) -> str:
@@ -511,7 +524,7 @@ def _upload(
         and downloaded.is_file()
     ):
         initialisation["sha256"] = (
-            digest(downloaded)
+            digest(downloaded, root=ROOT)
         )
 
     best_metrics = _best_training_metrics(
@@ -569,7 +582,7 @@ def _upload(
 
         "output": {
             "best_pt_sha256":
-                digest(best),
+                digest(best, root=ROOT),
             "model_repo":
                 settings.model_repo,
             "path": (
@@ -1076,6 +1089,7 @@ def launch(
     run = rdir(run_id)
 
     try:
+        ensure_private_directory(ROOT)
         run.mkdir(
             parents=True,
             exist_ok=False,

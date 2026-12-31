@@ -42,7 +42,20 @@ DETAIL_TAIL_LINES = 120
 # ============================================================================
 
 
-from app.common import sha256_file as sha, utc_now as utc, write_json_atomic as atomic
+from app.common import (
+    ensure_private_directory,
+    sha256_file as _sha256_file,
+    utc_now as utc,
+    write_json_atomic as _write_json_atomic,
+)
+
+
+def sha(path: Path, *, root: Path | None = None) -> str:
+    return _sha256_file(path, root=root)
+
+
+def atomic(path: Path, value: dict[str, Any]) -> None:
+    _write_json_atomic(path, value, root=ROOT)
 
 
 def safe(
@@ -1400,7 +1413,8 @@ def _worker(
         )
 
         challenger_sha = sha(
-            challenger
+            challenger,
+            root=ROOT,
         )
 
         _append_commentary(
@@ -1769,6 +1783,7 @@ def launch(
         evaluation_id
     )
 
+    ensure_private_directory(ROOT)
     root.mkdir(
         parents=True,
         exist_ok=False,

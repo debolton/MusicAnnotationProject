@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import stat
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-
-from app.model_evaluation.config import settings
 
 _CHUNK = 1024 * 1024
 
@@ -16,15 +17,35 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def sha256_file(path: str | Path) -> str:
-    root = Path(settings.work_root).resolve(strict=False)
+def ensure_private_directory(path: Path) -> None:
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = path.lstat()
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != os.geteuid()
+        or info.st_mode & 0o022
+    ):
+        raise PermissionError(
+            f"Directory must be owned by the service and not group/world writable: {path}"
+        )
+
+
+def _path_under_root(path: str | Path, root: Path) -> Path:
+    resolved_root = root.resolve(strict=False)
     target = Path(path).resolve(strict=False)
+    try:
+        target.relative_to(resolved_root)
+    except ValueError as error:
+        raise ValueError("Refusing to access a path outside the configured root.") from error
+    return target
 
-    root_abs = os.path.abspath(str(root))
-    target_abs = os.path.abspath(str(target))
 
-    if os.path.commonpath([root_abs, target_abs]) != root_abs:
-        raise ValueError("Refusing to hash file outside configured work root.")
+def sha256_file(path: str | Path, *, root: Path | None = None) -> str:
+    if root is not None:
+        ensure_private_directory(root)
+        target = _path_under_root(path, root)
+    else:
+        target = Path(path)
 
     digest = hashlib.sha256()
     with target.open("rb") as handle:
@@ -41,25 +62,20 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def write_json_atomic(path: Path, value: dict[str, Any]) -> None:
-    root = Path(settings.work_root).resolve(strict=False)
-    target = Path(path).resolve(strict=False)
-
-    try:
-        target.relative_to(root)
-    except ValueError as error:
-        raise ValueError("Refusing to write outside configured work root.") from error
-
-    parent = target.parent.resolve(strict=False)
-    try:
-        parent.relative_to(root)
-    except ValueError as error:
-        raise ValueError("Refusing to create directories outside configured work root.") from error
-
+def write_json_atomic(path: Path, value: dict[str, Any], *, root: Path) -> None:
+    ensure_private_directory(root)
+    target = _path_under_root(path, root)
     target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_suffix(".tmp")
-    temporary.write_text(
-        json.dumps(value, indent=2, sort_keys=True, default=str),
-        encoding="utf-8",
+
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{target.name}.",
+        suffix=".tmp",
+        dir=target.parent,
     )
-    temporary.replace(target)
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump(value, handle, indent=2, sort_keys=True, default=str)
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
