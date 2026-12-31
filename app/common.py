@@ -17,12 +17,14 @@ def sha256_bytes(data: bytes) -> str:
 
 
 def sha256_file(path: str | Path) -> str:
-    root = Path(settings.work_root).resolve()
-    target = Path(path).resolve()
-    try:
-        target.relative_to(root)
-    except ValueError as error:
-        raise ValueError("Refusing to hash file outside configured work root.") from error
+    root = Path(settings.work_root).resolve(strict=False)
+    target = Path(path).resolve(strict=False)
+
+    root_abs = os.path.abspath(str(root))
+    target_abs = os.path.abspath(str(target))
+
+    if os.path.commonpath([root_abs, target_abs]) != root_abs:
+        raise ValueError("Refusing to hash file outside configured work root.")
 
     digest = hashlib.sha256()
     with target.open("rb") as handle:
