@@ -499,6 +499,48 @@ def _model_bytes(model):
     return buf.getvalue()
 
 
+def _saved_fold(s3, bucket, prefix, fold, size):
+    """Return (model_sha, oof_scores) for a fully saved fold, else None."""
+    try:
+        marker = json.loads(_get(s3, bucket, f'{prefix}folds/fold_{fold}.json'))
+        _get(s3, bucket, f'{prefix}models/fold_{fold}.pt', marker['model_sha256'])
+        raw = _get(s3, bucket, f'{prefix}folds/fold_{fold}_oof.npy', marker['oof_sha256'])
+        scores = np.load(io.BytesIO(raw), allow_pickle=False)
+    except Exception:
+        return None
+    if scores.shape != (size,) or not np.isfinite(scores).all():
+        return None
+    return marker['model_sha256'], scores
+
+
+def _save_fold_scores(s3, bucket, prefix, fold, model_sha, scores):
+    buf = io.BytesIO()
+    np.save(buf, scores, allow_pickle=False)
+    data = buf.getvalue()
+    s3.put_object(Bucket=bucket, Key=f'{prefix}folds/fold_{fold}_oof.npy', Body=data)
+    # Written last: a fold counts as saved for resume only once this marker exists.
+    s3.put_object(Bucket=bucket, Key=f'{prefix}folds/fold_{fold}.json',
+                  Body=json.dumps({'fold': fold, 'model_sha256': model_sha,
+                                   'oof_sha256': sha(data)}).encode())
+
+
+def _rescore_saved_model(s3, bucket, prefix, fold, frame, pages, test_idx, cancelled, report):
+    """Recover scores for a fold whose model was saved before scores were persisted."""
+    import torch
+    from ..a5_n88_operator import Notebook88CNN
+    try:
+        raw = _get(s3, bucket, f'{prefix}models/fold_{fold}.pt')
+    except Exception:
+        return None
+    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    model = Notebook88CNN(input_channels=len(builder.CHANNELS)).to(device)
+    model.load_state_dict(torch.load(io.BytesIO(raw), map_location=device))
+    scores = _predict(model, frame, pages, test_idx, cancelled, report, f'fold_{fold}')
+    del model
+    torch.cuda.empty_cache()
+    return sha(raw), scores
+
+
 def _job(s3, bucket, run_id, initial):
     key = RUNS_PREFIX + run_id + '/status.json'
     s3.put_object(Bucket=bucket, Key=key,
@@ -600,6 +642,20 @@ def train(s3, bucket, cohort_id, run_id, cancelled, report):
         f'{cohort["pages"]} pages, {len(folds)} held-out folds'))
     for fold, (train_idx, test_idx) in enumerate(folds, 1):
         fold_started = time.perf_counter()
+        resumed = _saved_fold(s3, bucket, artifact_prefix, fold, len(test_idx))
+        if not resumed:
+            resumed = _rescore_saved_model(s3, bucket, artifact_prefix, fold, frame, pages,
+                                           test_idx, cancelled, report)
+            if resumed:
+                _save_fold_scores(s3, bucket, artifact_prefix, fold, *resumed)
+        if resumed:
+            raw_oof[test_idx] = resumed[1]
+            inventory_models.append({'fold': fold, 'path': f'models/fold_{fold}.pt',
+                                     'sha256': resumed[0]})
+            report(stage='fold_complete', fold=fold, folds=len(folds),
+                   progress=int(80 * fold / len(folds)),
+                   event=f'Fold {fold}/{len(folds)}: resumed from saved model and scores')
+            continue
         report(stage='training', fold=fold, folds=len(folds), epoch=0, batch=0,
                progress=int(80 * (fold - 1) / len(folds)),
                event=f'Fold {fold}/{len(folds)}: training on {len(train_idx):,} samples, '
@@ -624,6 +680,7 @@ def train(s3, bucket, cohort_id, run_id, cancelled, report):
         model_data = _model_bytes(model)
         key = artifact_prefix + 'models/' + model_name
         s3.put_object(Bucket=bucket, Key=key, Body=model_data)
+        _save_fold_scores(s3, bucket, artifact_prefix, fold, sha(model_data), raw_oof[test_idx])
         inventory_models.append({'fold': fold, 'path': 'models/' + model_name,
                                  'sha256': sha(model_data)})
         del model
