@@ -89,8 +89,17 @@ class QueueStore:
             exist_ok=True,
         )
 
+        self._enable_wal()
         self._init_schema()
         self._migrate_schema()
+
+    def _enable_wal(self):
+        # WAL is persisted in the database file, so it only needs setting once.
+        db = sqlite3.connect(self.path, timeout=30)
+        try:
+            db.execute("PRAGMA journal_mode=WAL")
+        finally:
+            db.close()
 
     @contextmanager
     def connect(self):
@@ -102,9 +111,6 @@ class QueueStore:
 
         db.row_factory = sqlite3.Row
 
-        db.execute(
-            "PRAGMA journal_mode=WAL"
-        )
         db.execute(
             "PRAGMA foreign_keys=ON"
         )
