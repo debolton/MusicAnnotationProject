@@ -1,7 +1,6 @@
 """Development-only source-grouped trainer for committed N88 evidence."""
 from __future__ import annotations
 
-import hashlib
 import io
 import json
 import os
@@ -39,8 +38,7 @@ _jobs: dict[str, dict] = {}
 _stops: dict[str, threading.Event] = {}
 
 
-def sha(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+from app.common import sha256_bytes as sha
 
 
 def _get(s3, bucket, key, expected=None):

@@ -3,7 +3,6 @@ One worker per Space process; S3 conditional lease prevents duplicate active job
 """
 from __future__ import annotations
 import json, threading, uuid, time, os, re
-from datetime import datetime,timezone
 from botocore.exceptions import ClientError
 from . import pprint_cohorts as cohort
 
@@ -12,7 +11,7 @@ TERMINAL={'COMPLETED','FAILED','CANCELLED','INTERRUPTED'}
 _LOCK=threading.Lock()
 _ACTIVE={}
 
-def utc():return datetime.now(timezone.utc).isoformat()
+from app.common import utc_now as utc
 def key(jid,name):return PREFIX+jid+'/'+name
 def put(s3,bucket,jid,state):
     state={**state,'updated_utc':utc()}

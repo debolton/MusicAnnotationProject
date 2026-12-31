@@ -3,6 +3,12 @@ const fs = require('node:fs');
 const test = require('node:test');
 const vm = require('node:vm');
 
+function runWithCommon(source, sandbox) {
+  const context = vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync('app/static/common.js', 'utf8'), context);
+  vm.runInContext(source, context);
+}
+
 class Element {
   constructor(tagName = '') {
     this.tagName = tagName;
@@ -49,7 +55,7 @@ test('trainer shows batch and page names and preserves dataset IDs in checkbox v
     }
   };
 
-  vm.runInNewContext(
+  runWithCommon(
     fs.readFileSync('app/static/pprint-training/pprint_training.js', 'utf8'),
     {
       document,
@@ -97,7 +103,7 @@ test('p_remove trainer sorts displayed dataset names and keeps IDs', async () =>
     return elements.get(id);
   };
   const ids = ['a'.repeat(64), 'b'.repeat(64), 'c'.repeat(64), 'd'.repeat(64)];
-  vm.runInNewContext(fs.readFileSync('app/static/premove-training/premove_training.js', 'utf8'), {
+  runWithCommon(fs.readFileSync('app/static/premove-training/premove_training.js', 'utf8'), {
     document: {
       getElementById: getElement,
       createElement: tagName => new Element(tagName),

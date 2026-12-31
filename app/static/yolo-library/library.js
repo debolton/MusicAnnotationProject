@@ -32,34 +32,7 @@ let searchTimer = null;
    General helpers
    ============================================================ */
 
-async function read(response) {
-  const data = await response.json().catch(() => ({
-    detail: 'Invalid server response'
-  }));
-
-  if (!response.ok) {
-    throw new Error(
-      typeof data.detail === 'string'
-        ? data.detail
-        : JSON.stringify(data.detail)
-    );
-  }
-
-  return data;
-}
-
-function esc(value) {
-  return String(value ?? '').replace(
-    /[&<>"']/g,
-    character => ({
-      '&': '&amp;',
-      '<': '&lt;',
-      '>': '&gt;',
-      '"': '&quot;',
-      "'": '&#39;'
-    }[character])
-  );
-}
+const {read, esc} = AppCommon;
 
 function displayFilename(path) {
   const clean = String(path || '')

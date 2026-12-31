@@ -104,11 +104,7 @@ def paired_truth_labels(clean, observed, returned_original, homography, ambiguou
 
 def require(ok, msg):
     if not ok: raise RuntimeError(msg)
-def sha(path):
-    h=hashlib.sha256()
-    with open(path,'rb') as f:
-        for block in iter(lambda:f.read(1048576),b''):h.update(block)
-    return h.hexdigest()
+from app.common import sha256_file as sha
 def array_digest(a):
     a=np.ascontiguousarray(a)
     h=hashlib.sha256()

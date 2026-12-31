@@ -4,12 +4,10 @@ YOLO drafts are provisional. Only human-approved masks become authoritative.
 """
 from __future__ import annotations
 import base64
-import hashlib
 import json
 import os
 import re
 import threading
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated
 from uuid import uuid4
@@ -214,12 +212,7 @@ def model_identity():
         raise RuntimeError(f'Frozen YOLO checkpoint not found: {YOLO_MODEL_PATH}')
     return digest(YOLO_MODEL_PATH.read_bytes())
 
-def utc():
-    return datetime.now(timezone.utc).isoformat()
-
-
-def digest(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+from app.common import sha256_bytes as digest, utc_now as utc
 
 
 def canonical(value) -> bytes:

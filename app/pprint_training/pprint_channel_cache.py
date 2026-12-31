@@ -6,7 +6,7 @@ REPO=os.getenv('PPRINT_CACHE_REPO','debolton/MusicAnnotationProject-p_print')
 ROOT=Path(os.getenv('PPRINT_CACHE_DIR','/tmp/pprint_channel_cache_v3'))
 CHANNELS=('obs','norm','mask','depth','horizontal','vertical','compact','preserve','remove','ambiguous','edge')
 VERSION='page_channels/v3'
-def digest(data):return hashlib.sha256(data).hexdigest()
+from app.common import sha256_bytes as digest
 def identity(arrays):
  h=hashlib.sha256(VERSION.encode())
  for k in CHANNELS:

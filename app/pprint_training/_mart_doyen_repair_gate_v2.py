@@ -1,5 +1,5 @@
 """Read-only C.2 repair gate, CPU only. No model or evidence mutations."""
-import io, json, hashlib, csv, zipfile, tempfile
+import io, json, csv, zipfile, tempfile
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -18,7 +18,7 @@ DATASETS='music_annotation_evidence/v89_p_print/datasets/'
 
 def read(s3,bucket,key): return s3.get_object(Bucket=bucket,Key=key)['Body'].read()
 def js(s3,bucket,key): return json.loads(read(s3,bucket,key))
-def sha(data): return hashlib.sha256(data).hexdigest()
+from app.common import sha256_bytes as sha
 def verified(s3,bucket,key,expected):
     if not isinstance(expected,str) or len(expected)!=64: raise ValueError('Missing SHA256: '+key)
     data=read(s3,bucket,key)

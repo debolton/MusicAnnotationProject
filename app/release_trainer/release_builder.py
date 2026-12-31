@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import json
 import random
-from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 from huggingface_hub import CommitOperationAdd, HfApi, hf_hub_download
@@ -22,12 +21,7 @@ IMAGE_EXTS = {
 }
 
 
-def utc() -> str:
-    return datetime.now(timezone.utc).isoformat()
-
-
-def sha(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+from app.common import sha256_bytes as sha, utc_now as utc
 
 
 def iid(path: str) -> str:

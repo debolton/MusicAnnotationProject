@@ -13,7 +13,7 @@ VERSION='pprint-page-shard-v2'
 CHANNELS=('obs','norm','mask','depth','horizontal','vertical','compact','preserve','remove','ambiguous','edge')
 SHARD=1024
 
-def sha(data):return hashlib.sha256(data).hexdigest()
+from app.common import sha256_bytes as sha
 def source_hash(arrays):
  h=hashlib.sha256(VERSION.encode())
  for k in CHANNELS:

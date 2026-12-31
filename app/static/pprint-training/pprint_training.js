@@ -1,5 +1,5 @@
 (()=>{if(window.__pprintTrainerInitialised)return;window.__pprintTrainerInitialised=true;'use strict';const $=id=>document.getElementById(id);let busy=false;
-async function api(path,options={}){const r=await fetch('/api/pprint-training/'+path,{cache:'no-store',...options});if(!r.ok){let d;try{d=await r.json()}catch{}throw Error(d?.detail||'HTTP '+r.status)}return r.json()}
+const api=AppCommon.apiClient('/api/pprint-training/');
 function chosen(){return [...document.querySelectorAll('#dataset-list input:checked')].map(x=>x.value)}
 function update(){const count=document.querySelectorAll('#dataset-list input[type=checkbox]').length;$('select-all').disabled=busy||!count;$('clear-selection').disabled=busy||!count;const n=chosen().length;$('inspect').disabled=busy||n!==1;$('smoke').disabled=busy||n!==1;$('create-cohort').disabled=busy||n<2;$('combined-preflight').disabled=busy;$('combined-train').disabled=busy}
 async function execute(button,status,report,fn){busy=true;update();$(status).textContent='Working...';if(report)$(report).textContent='';try{const d=await fn();$(status).textContent='Completed. Development-only.';if(report)$(report).textContent=JSON.stringify(d,null,2);return d}catch(e){$(status).textContent='Blocked: '+e.message;return null}finally{busy=false;update()}}

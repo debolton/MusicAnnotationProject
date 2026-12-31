@@ -2,12 +2,7 @@ const API = '/api/release-trainer';
 const $ = id => document.getElementById(id);
 let lastPreflight = null;
 
-async function read(response) {
-  const data = await response.json().catch(() => ({detail: 'Invalid server response'}));
-  if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail));
-  return data;
-}
-function esc(value) { return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+const {read, esc} = AppCommon;
 function setBadge(state, text) { $('release-badge').dataset.state = state; $('release-badge').textContent = text; }
 function rows(value) {
   if (Array.isArray(value)) return value;

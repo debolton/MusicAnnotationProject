@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import csv
-import hashlib
 import json
 import os
 import re
@@ -34,36 +33,32 @@ COMMENTARY_TAIL_LINES = 80
 TRAINING_TAIL_LINES = 160
 
 
-def utc() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from app.common import (
+    ensure_private_directory,
+    find_child_directory,
+    sha256_file as _sha256_file,
+    utc_now as utc,
+    write_json_atomic as _write_json_atomic,
+)
 
 
-def safe(value: Any, name: str) -> str:
-    if not ID.fullmatch(str(value or "")):
-        raise ValueError(f"Invalid {name}.")
-    return str(value)
-
-
-def rdir(run_id: str) -> Path:
-    return ROOT / safe(run_id, "run ID")
+def digest(path: Path, *, root: Path | None = None) -> str:
+    return _sha256_file(path, root=root)
 
 
 def atomic(path: Path, value: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    _write_json_atomic(path, value, root=ROOT)
 
-    temporary = path.with_suffix(".tmp")
 
-    temporary.write_text(
-        json.dumps(
-            value,
-            indent=2,
-            sort_keys=True,
-            default=str,
-        ),
-        encoding="utf-8",
-    )
+def safe(value: Any, name: str) -> str:
+    component = os.path.basename(str(value or ""))
+    if component != str(value or "") or not ID.fullmatch(component):
+        raise ValueError(f"Invalid {name}.")
+    return component
 
-    temporary.replace(path)
+
+def rdir(run_id: str) -> Path:
+    return find_child_directory(ROOT, safe(run_id, "run ID"))
 
 
 def status_file(run_id: str) -> dict[str, Any]:
@@ -75,19 +70,6 @@ def status_file(run_id: str) -> dict[str, Any]:
     return json.loads(
         path.read_text(encoding="utf-8")
     )
-
-
-def digest(path: str | Path) -> str:
-    hasher = hashlib.sha256()
-
-    with Path(path).open("rb") as handle:
-        for block in iter(
-            lambda: handle.read(1024 * 1024),
-            b"",
-        ):
-            hasher.update(block)
-
-    return hasher.hexdigest()
 
 
 def choose_device(value: str) -> str:
@@ -544,7 +526,7 @@ def _upload(
         and downloaded.is_file()
     ):
         initialisation["sha256"] = (
-            digest(downloaded)
+            digest(downloaded, root=ROOT)
         )
 
     best_metrics = _best_training_metrics(
@@ -602,7 +584,7 @@ def _upload(
 
         "output": {
             "best_pt_sha256":
-                digest(best),
+                digest(best, root=ROOT),
             "model_repo":
                 settings.model_repo,
             "path": (
@@ -1106,9 +1088,10 @@ def launch(
             "before starting another."
         )
 
-    run = rdir(run_id)
+    run = ROOT / run_id
 
     try:
+        ensure_private_directory(ROOT)
         run.mkdir(
             parents=True,
             exist_ok=False,

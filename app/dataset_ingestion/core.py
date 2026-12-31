@@ -12,16 +12,7 @@ from .config import settings
 from .storage import delete_keys, get_bytes, list_keys
 
 
-def sha(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def canonical(value) -> bytes:
-    return json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode()
+from app.common import canonical_json as canonical, sha256_bytes as sha
 
 
 def text(value) -> str:

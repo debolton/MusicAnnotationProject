@@ -1,5 +1,4 @@
 """S3-backed A5 build-only workflow. N88 stores losslessly compressed page caches."""
-import hashlib
 import json
 import os
 import re
@@ -35,8 +34,7 @@ class Release(BaseModel):
     release_id: str
 
 
-def sha(data):
-    return hashlib.sha256(data).hexdigest()
+from app.common import sha256_bytes as sha
 
 
 def publish(s3, bucket, prefix, folder):

@@ -8,6 +8,7 @@ import io, os, json
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel
+from app.common import find_child_directory
 from . import n87_n88_integrated
 
 router = APIRouter(prefix='/api/a5-native', tags=['A5 N88 dataset'])
@@ -31,8 +32,9 @@ def n88_runs():
 def build_n88(req: N88Request):
     if not req.run_id or '/' in req.run_id or '\\' in req.run_id or req.run_id in ('.','..'):
         raise HTTPException(422, 'Invalid run ID')
-    run=(RUNS/req.run_id).resolve()
-    if run.parent != RUNS.resolve() or not run.is_dir():
+    try:
+        run = find_child_directory(RUNS, req.run_id)
+    except FileNotFoundError:
         raise HTTPException(404, 'Authoritative N87 run not found')
     try:
         n87_n88_integrated.validate_n87(ROOT, run)

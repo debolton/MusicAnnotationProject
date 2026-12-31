@@ -1,11 +1,7 @@
 from pathlib import Path
-import json, hashlib, joblib, numpy as np, pandas as pd
+import json, joblib, numpy as np, pandas as pd
 
-def sha(p):
-    h=hashlib.sha256()
-    with open(p,'rb') as f:
-        for b in iter(lambda:f.read(1048576),b''):h.update(b)
-    return h.hexdigest()
+from app.common import sha256_file as sha
 
 def verify_and_load(root):
     p=Path(root)

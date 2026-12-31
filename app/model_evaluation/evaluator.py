@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import hashlib
 import importlib.metadata as metadata
 import json
+import os
 import platform
 import re
 import sys
@@ -43,60 +43,43 @@ DETAIL_TAIL_LINES = 120
 # ============================================================================
 
 
-def utc() -> str:
-    return datetime.now(
-        timezone.utc
-    ).isoformat()
+from app.common import (
+    ensure_private_directory,
+    find_child_directory,
+    sha256_file as _sha256_file,
+    utc_now as utc,
+    write_json_atomic as _write_json_atomic,
+)
+
+
+def sha(path: Path, *, root: Path | None = None) -> str:
+    return _sha256_file(path, root=root)
+
+
+def atomic(path: Path, value: dict[str, Any]) -> None:
+    _write_json_atomic(path, value, root=ROOT)
 
 
 def safe(
     value: Any,
     name: str,
 ) -> str:
-    if not ID.fullmatch(str(value or "")):
+    component = os.path.basename(str(value or ""))
+    if component != str(value or "") or not ID.fullmatch(component):
         raise ValueError(
             f"Invalid {name}."
         )
 
-    return str(value)
+    return component
 
 
 def edir(
     evaluation_id: str,
 ) -> Path:
-    return (
-        ROOT
-        / safe(
-            evaluation_id,
-            "evaluation ID",
-        )
+    return find_child_directory(
+        ROOT,
+        safe(evaluation_id, "evaluation ID"),
     )
-
-
-def atomic(
-    path: Path,
-    value: dict[str, Any],
-) -> None:
-    path.parent.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
-
-    temporary = path.with_suffix(
-        ".tmp"
-    )
-
-    temporary.write_text(
-        json.dumps(
-            value,
-            indent=2,
-            sort_keys=True,
-            default=str,
-        ),
-        encoding="utf-8",
-    )
-
-    temporary.replace(path)
 
 
 def read(
@@ -117,21 +100,6 @@ def read(
             encoding="utf-8"
         )
     )
-
-
-def sha(
-    path: Path,
-) -> str:
-    digest = hashlib.sha256()
-
-    with path.open("rb") as handle:
-        for block in iter(
-            lambda: handle.read(8192),
-            b"",
-        ):
-            digest.update(block)
-
-    return digest.hexdigest()
 
 
 def device(
@@ -1166,9 +1134,7 @@ def _upload(
         token=settings.hf_token
     )
 
-    root = edir(
-        evaluation_id
-    )
+    root = edir(evaluation_id)
 
     destination = (
         f"{settings.evaluations_prefix}/"
@@ -1445,7 +1411,8 @@ def _worker(
         )
 
         challenger_sha = sha(
-            challenger
+            challenger,
+            root=ROOT,
         )
 
         _append_commentary(
@@ -1810,10 +1777,9 @@ def launch(
         f"{uuid.uuid4().hex[:8]}"
     )
 
-    root = edir(
-        evaluation_id
-    )
+    root = ROOT / evaluation_id
 
+    ensure_private_directory(ROOT)
     root.mkdir(
         parents=True,
         exist_ok=False,

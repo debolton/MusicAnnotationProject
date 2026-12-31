@@ -1,15 +1,7 @@
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
-  async function api(path, options = {}) {
-    const r = await fetch('/api/premove-training/' + path, { cache: 'no-store', ...options });
-    if (!r.ok) {
-      let d;
-      try { d = await r.json(); } catch { /* non-JSON error body */ }
-      throw Error(d?.detail || 'HTTP ' + r.status);
-    }
-    return r.json();
-  }
+  const api = AppCommon.apiClient('/api/premove-training/');
 
   async function loadStages() {
     const items = await api('stages');

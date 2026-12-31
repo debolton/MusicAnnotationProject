@@ -3,12 +3,7 @@ const $ = id => document.getElementById(id);
 let runId = null;
 let pollBusy = false;
 
-async function read(response) {
-  const data = await response.json().catch(() => ({detail:'Invalid server response'}));
-  if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail));
-  return data;
-}
-function number(value, places=4) { return Number.isFinite(Number(value)) ? Number(value).toFixed(places) : '—'; }
+const {read, number} = AppCommon;
 function running(state) { return ['queued','preparing','staging','training','validating','uploading','cancelling'].includes(state); }
 function stateLabel(state) { return ({queued:'Queued',preparing:'Preparing training',staging:'Staging dataset',training:'Training challenger',validating:'Validating best checkpoint',uploading:'Preserving challenger',completed:'Training complete',cancelled:'Training cancelled',failed:'Training failed'})[state] || state || 'Idle'; }
 function releases(value) { return Array.isArray(value) ? value : value.releases || value.items || []; }

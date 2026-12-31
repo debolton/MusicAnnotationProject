@@ -1,12 +1,11 @@
 """Reference-only S3 cohorts, no duplication of page arrays."""
-import hashlib,io,json,re
+import io,json,re
 import pandas as pd
 DATASETS='music_annotation_evidence/v89_p_print/datasets/'
 RUNS='music_annotation_evidence/v89_p_print/training_runs/'
 COHORTS='music_annotation_evidence/v89_p_print/cohorts/'
 HEX=re.compile('^[a-f0-9]{64}$')
-def canonical(o):return json.dumps(o,sort_keys=True,separators=(',',':')).encode()
-def sha(b):return hashlib.sha256(b).hexdigest()
+from app.common import canonical_json as canonical, sha256_bytes as sha
 def get(s3,bucket,key,expected=None):
     obj=s3.get_object(Bucket=bucket,Key=key)
     if obj.get('ContentLength',0)>250_000_000:raise ValueError('Oversized S3 object')
