@@ -50,9 +50,10 @@ def atomic(path: Path, value: dict[str, Any]) -> None:
 
 
 def safe(value: Any, name: str) -> str:
-    if not ID.fullmatch(str(value or "")):
+    component = os.path.basename(str(value or ""))
+    if component != str(value or "") or not ID.fullmatch(component):
         raise ValueError(f"Invalid {name}.")
-    return str(value)
+    return component
 
 
 def rdir(run_id: str) -> Path:

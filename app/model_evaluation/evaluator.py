@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.metadata as metadata
 import json
+import os
 import platform
 import re
 import sys
@@ -62,12 +63,13 @@ def safe(
     value: Any,
     name: str,
 ) -> str:
-    if not ID.fullmatch(str(value or "")):
+    component = os.path.basename(str(value or ""))
+    if component != str(value or "") or not ID.fullmatch(component):
         raise ValueError(
             f"Invalid {name}."
         )
 
-    return str(value)
+    return component
 
 
 def edir(
