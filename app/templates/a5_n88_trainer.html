@@ -22,11 +22,6 @@
     </header>
 
     <section>
-      <h2>Important label caveat</h2>
-      <p>Current labels are provisional Notebook 87-style labels derived from paired scans and exact registration replay. Mask approval is verified during label creation; cohort creation also requires recorded registration acceptance to match the immutable source lock. UNCERTAIN pixels are excluded from supervised training. Review label audits and visible page comparisons before treating any result as meaningful; in-sample whole-model results are not generalisation evidence.</p>
-    </section>
-
-    <section>
       <h2>1. Create post-lock labels from paired-scan evidence</h2>
       <p>Choose a committed N87 observable-only release. The builder verifies the published batch lock, mask approval, original scans and exact homography replay before reading clean truth, and records the registration-approval status. Pages with no supervised candidates are skipped and reported. A separate development-only label and channel-cache release is created only when at least one page has supervised candidates.</p>
       <label for="n87-source">Committed N87 release</label>
