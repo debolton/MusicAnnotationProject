@@ -30,6 +30,13 @@ def ensure_private_directory(path: Path) -> None:
         )
 
 
+def find_child_directory(root: Path, name: str) -> Path:
+    for child in root.iterdir():
+        if child.name == name and not child.is_symlink() and child.is_dir():
+            return child
+    raise FileNotFoundError(name)
+
+
 def _path_under_root(path: str | Path, root: Path) -> Path:
     resolved_root = root.resolve(strict=False)
     target = Path(path).resolve(strict=False)

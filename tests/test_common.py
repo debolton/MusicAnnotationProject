@@ -3,7 +3,17 @@ import json
 
 import pytest
 
-from app.common import sha256_file, write_json_atomic
+from app.common import find_child_directory, sha256_file, write_json_atomic
+
+
+def test_child_directory_lookup_does_not_construct_a_path_from_name(tmp_path):
+    root = tmp_path / "work"
+    child = root / "eval-1"
+    child.mkdir(parents=True)
+
+    assert find_child_directory(root, "eval-1") == child
+    with pytest.raises(FileNotFoundError):
+        find_child_directory(root, "../outside")
 
 
 def test_atomic_json_write_does_not_follow_predictable_tmp_symlink(tmp_path):

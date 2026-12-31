@@ -45,6 +45,7 @@ DETAIL_TAIL_LINES = 120
 
 from app.common import (
     ensure_private_directory,
+    find_child_directory,
     sha256_file as _sha256_file,
     utc_now as utc,
     write_json_atomic as _write_json_atomic,
@@ -75,12 +76,9 @@ def safe(
 def edir(
     evaluation_id: str,
 ) -> Path:
-    return (
-        ROOT
-        / safe(
-            evaluation_id,
-            "evaluation ID",
-        )
+    return find_child_directory(
+        ROOT,
+        safe(evaluation_id, "evaluation ID"),
     )
 
 
@@ -1136,9 +1134,7 @@ def _upload(
         token=settings.hf_token
     )
 
-    root = edir(
-        evaluation_id
-    )
+    root = edir(evaluation_id)
 
     destination = (
         f"{settings.evaluations_prefix}/"
@@ -1781,9 +1777,7 @@ def launch(
         f"{uuid.uuid4().hex[:8]}"
     )
 
-    root = edir(
-        evaluation_id
-    )
+    root = ROOT / evaluation_id
 
     ensure_private_directory(ROOT)
     root.mkdir(

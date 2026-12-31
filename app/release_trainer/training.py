@@ -35,6 +35,7 @@ TRAINING_TAIL_LINES = 160
 
 from app.common import (
     ensure_private_directory,
+    find_child_directory,
     sha256_file as _sha256_file,
     utc_now as utc,
     write_json_atomic as _write_json_atomic,
@@ -57,7 +58,7 @@ def safe(value: Any, name: str) -> str:
 
 
 def rdir(run_id: str) -> Path:
-    return ROOT / safe(run_id, "run ID")
+    return find_child_directory(ROOT, safe(run_id, "run ID"))
 
 
 def status_file(run_id: str) -> dict[str, Any]:
@@ -1087,7 +1088,7 @@ def launch(
             "before starting another."
         )
 
-    run = rdir(run_id)
+    run = ROOT / run_id
 
     try:
         ensure_private_directory(ROOT)
