@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from app.model_evaluation.config import settings
+
 _CHUNK = 1024 * 1024
 
 
@@ -31,10 +33,18 @@ def utc_now() -> str:
 
 
 def write_json_atomic(path: Path, value: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".tmp")
+    root = Path(settings.work_root).resolve()
+    target = Path(path).resolve()
+
+    try:
+        target.relative_to(root)
+    except ValueError as error:
+        raise ValueError("Refusing to write outside configured work root.") from error
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_suffix(".tmp")
     temporary.write_text(
         json.dumps(value, indent=2, sort_keys=True, default=str),
         encoding="utf-8",
     )
-    temporary.replace(path)
+    temporary.replace(target)
