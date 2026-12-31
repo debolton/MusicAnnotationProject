@@ -3,6 +3,12 @@ const fs = require('node:fs');
 const test = require('node:test');
 const vm = require('node:vm');
 
+function runWithCommon(source, sandbox) {
+  const context = vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync('app/static/common.js', 'utf8'), context);
+  vm.runInContext(source, context);
+}
+
 class Element {
   constructor() {
     this.children = [];
@@ -31,7 +37,7 @@ test('stage selectors show batch and page names but keep hash IDs as option valu
   const pages = ['Page Alpha'];
   const requests = [];
 
-  vm.runInNewContext(
+  runWithCommon(
     fs.readFileSync('app/static/a5-native-ui/a5-native.js', 'utf8'),
     {
       document: {

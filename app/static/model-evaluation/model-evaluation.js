@@ -4,15 +4,7 @@ let evaluationId = null;
 let pollTimer = null;
 let pollBusy = false;
 
-async function read(response) {
-  const data = await response.json().catch(() => ({detail: 'Invalid server response'}));
-  if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail));
-  return data;
-}
-
-function number(value, places = 4) {
-  return Number.isFinite(Number(value)) ? Number(value).toFixed(places) : '—';
-}
+const {read, number} = AppCommon;
 
 function signed(value, places = 4) {
   if (!Number.isFinite(Number(value))) return 'Pending';

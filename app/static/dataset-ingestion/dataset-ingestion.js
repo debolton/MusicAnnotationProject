@@ -10,11 +10,7 @@ const validId = (id) => /^[0-9a-f]{64}$/.test(id);
 const pageWord = (n) => n === 1 ? 'page' : 'pages';
 const selected = () => [...document.querySelectorAll('.di-check:checked')].map(box => box.value);
 
-async function read(response) {
-  const data = await response.json().catch(() => ({detail: `Unexpected HTTP ${response.status} response` }));
-  if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail));
-  return data;
-}
+const {read} = AppCommon;
 async function post(endpoint, payload) {
   return read(await fetch(`${api}/${endpoint}`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)}));
 }

@@ -16,31 +16,7 @@
     $(id).textContent = text;
   }
 
-  async function api(path, options = {}) {
-    const response = await fetch(BASE + path, {
-      cache: 'no-store',
-      ...options
-    });
-
-    if (!response.ok) {
-      let detail;
-
-      try {
-        const data = await response.json();
-        detail = data.detail || JSON.stringify(data);
-      } catch {
-        detail = `HTTP ${response.status}`;
-      }
-
-      throw new Error(
-        typeof detail === 'string'
-          ? detail
-          : JSON.stringify(detail)
-      );
-    }
-
-    return response.json();
-  }
+  const api = AppCommon.apiClient(BASE);
 
   function post(body) {
     return {
@@ -277,7 +253,6 @@ $('build-all').addEventListener('click', buildAll);
 
   const root=document.getElementById('v82-equivalence');if(!root||root.dataset.init)return;root.dataset.init='1';
   const el=id=>root.querySelector('#'+id),ds=el('v82-dataset'),sr=el('v82-source'),pg=el('v82-page'),run=el('v82-run'),status=el('v82-status');
-  async function api(path,opt={}){const r=await fetch('/api/a5-native/'+path,{cache:'no-store',...opt});if(!r.ok){let d;try{d=await r.json()}catch{}throw Error(d?.detail||'HTTP '+r.status)}return r.json()}
   function fill(sel,values,placeholder,mapper){sel.replaceChildren(new Option(placeholder,''));for(const v of values){const [name,id]=mapper(v);sel.add(new Option(name,id))}}
   function enable(){run.disabled=!(ds.value&&sr.value&&pg.value)}
   async function pages(){fill(pg,[],'Loading pages...',x=>[x,x]);if(!sr.value)return;try{const d=await api('inspect?lock_id='+encodeURIComponent(sr.value));fill(pg,d.pages||[],'Select page',p=>[p.page,p.page]);enable()}catch(e){status.textContent='Page lookup: '+e.message}}
