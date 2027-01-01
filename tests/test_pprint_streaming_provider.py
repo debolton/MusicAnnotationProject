@@ -102,3 +102,23 @@ def test_streaming_rejects_corrupt_s3_archive_and_cleans_partial():
         assert not list(provider.folder.iterdir())
     finally:
         provider.close()
+
+
+def test_gpu_patch_gather_matches_cpu_extraction():
+    torch = pytest.importorskip('torch')
+    from app.pprint_training import pprint_trainer as t
+    rng = np.random.default_rng(0)
+    page = t.padded({k: rng.random((60, 70)).astype(np.float32) * 255 for k in t.CHANNELS})
+    ys, xs = rng.integers(0, 60, 40), rng.integers(0, 70, 40)
+    provider = StreamingPageProvider(None, 'b', 'p', {}, t.CHANNELS, t.padded, t.patches)
+    try:
+        stack = provider.gpu_stack(('d', 'a'), page, 'cpu', t.CHANNELS)
+        assert provider.gpu_stack(('d', 'a'), page, 'cpu', t.CHANNELS) is stack
+        assert torch.equal(t.gpu_patches(stack, ys, xs), t.patches(page, ys, xs))
+        request = t.PatchRequest(provider, [(np.arange(0, 40, 2), ('d', 'a'), page, ys[::2], xs[::2]),
+                                            (np.arange(1, 40, 2), ('d', 'a'), page, ys[1::2], xs[1::2])], 40)
+        assert torch.equal(request.to('cpu'), t.patches(page, ys, xs))
+        with pytest.raises(ValueError, match='outside padded page'):
+            t.gpu_patches(stack, [100], [0])
+    finally:
+        provider.close()
