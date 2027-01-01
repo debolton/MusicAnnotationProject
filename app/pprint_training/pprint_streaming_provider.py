@@ -19,7 +19,7 @@ class StreamingPageProvider:
         self.gpu_limit=int(os.getenv('PPRINT_GPU_PAGE_CACHE_MB','1024'))*1024*1024
         self.gpu_pages=OrderedDict();self.gpu_bytes=0
         self._lock=threading.RLock();self._inflight={}
-        self.prefetch_pages=max(0,int(os.getenv('PPRINT_PAGE_PREFETCH','3')))
+        self.prefetch_pages=max(0,int(os.getenv('PPRINT_PAGE_PREFETCH','6')))
         self._pf_cond=threading.Condition();self._pf_stop=threading.Event();self._pf_thread=None
         self._pf_pos={};self._pf_consumed=0
         self.folder=Path(tempfile.mkdtemp(prefix='pprint-pages-'))
