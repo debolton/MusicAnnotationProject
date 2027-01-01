@@ -9,10 +9,13 @@
         B4: 'B4: residual removal oracle proxy', B5: 'B5: print detection oracle proxy',
         C0_INCUMBENTS: 'C0: incumbent pipeline (exact B0)',
         C1_PPRINT: 'C1: print detection challenger', C2_PREMOVE: 'C2: residual removal challenger',
-        C3_N88: 'C3: contextual cleanup challenger', C4_COMBINED: 'C4: all selected challengers combined',
+        C3_N88: 'C3: contextual cleanup challenger', C3_N88_BASELINE: 'C3: contextual cleanup without p_remove',
+        C4_COMBINED: 'C4: all selected challengers combined', C4_NO_PREMOVE: 'C4: combined without p_remove',
         C1_PPRINT_DELTA: 'C1 vs C0: brighter (green) / darker (magenta)',
         C2_PREMOVE_DELTA: 'C2 vs C0: brighter (green) / darker (magenta)',
         C3_N88_DELTA: 'C3 vs C0: brighter (green) / darker (magenta)',
+        C3_N88_BASELINE_DELTA: 'C3 without p_remove vs C0: brighter (green) / darker (magenta)',
+        C4_NO_PREMOVE_DELTA: 'C4 without p_remove vs C0: brighter (green) / darker (magenta)',
         C4_COMBINED_DELTA: 'C4 vs C0: brighter (green) / darker (magenta)'
     };
     let challengerRows = [];
@@ -112,8 +115,12 @@
             request(`${api}/premove-runs`).then(data => populate('premove-run', 'None — B0–B5 only',
                 (data.runs || []).map(row =>
                     [`Residual removal ${row.arm || ''} · ${row.run_id.slice(-8)}`, row.run_id]))),
-            request(`${api}/n88-runs`).then(data => populate('n88-run', 'None — B0–B5 only',
-                (data.runs || []).map(row => [`${row.model || 'Contextual cleanup'} · ${row.run_id.slice(-8)}`, row.run_id]))),
+            request(`${api}/n88-runs`).then(data => {
+                populate('n88-run', 'None — B0–B5 only', (data.runs || []).map(row =>
+                    [`${row.premove_run_id ? 'With p_remove' : 'Without p_remove'} · ${row.run_id.slice(-8)}`, row.run_id]));
+                populate('n88-baseline-run', 'None', (data.runs || []).filter(row => !row.premove_run_id).map(row =>
+                    [`Without p_remove · ${row.run_id.slice(-8)}`, row.run_id]));
+            }),
             refreshJobs()
         ];
         const results = await Promise.allSettled(tasks);
@@ -136,16 +143,22 @@
         }
     }
 
-    function selectImages(models) {
-        const selected = [models?.pprint_run_id, models?.premove_run_id, models?.n88_run_id];
+    function selectImages(models, advanced) {
+        const selected = [models?.pprint_run_id, models?.premove_run_id, models?.n88_run_id, models?.n88_baseline_run_id];
         const enabled = {
-            C0_INCUMBENTS: selected.some(Boolean), C1_PPRINT: !!selected[0],
-            C2_PREMOVE: !!selected[1], C3_N88: !!selected[2],
-            C4_COMBINED: selected.filter(Boolean).length > 1
+            B1: advanced, B2: advanced, B3: advanced, B4: advanced, B5: advanced,
+            C0_INCUMBENTS: selected.some(Boolean),
+            C1_PPRINT: challengerRows.some(row => row.mode === 'C1_PPRINT'),
+            C2_PREMOVE: challengerRows.some(row => row.mode === 'C2_PREMOVE'),
+            C3_N88: challengerRows.some(row => row.mode === 'C3_N88'),
+            C3_N88_BASELINE: challengerRows.some(row => row.mode === 'C3_N88_BASELINE'),
+            C4_NO_PREMOVE: challengerRows.some(row => row.mode === 'C4_NO_PREMOVE'),
+            C4_COMBINED: challengerRows.some(row => row.mode === 'C4_COMBINED')
         };
         const deltaModes = {
             C1_PPRINT_DELTA: 'C1_PPRINT', C2_PREMOVE_DELTA: 'C2_PREMOVE',
-            C3_N88_DELTA: 'C3_N88', C4_COMBINED_DELTA: 'C4_COMBINED'
+            C3_N88_DELTA: 'C3_N88', C3_N88_BASELINE_DELTA: 'C3_N88_BASELINE',
+            C4_COMBINED_DELTA: 'C4_COMBINED', C4_NO_PREMOVE_DELTA: 'C4_NO_PREMOVE'
         };
         for (const [delta, mode] of Object.entries(deltaModes)) {
             enabled[delta] = challengerRows.some(row => row.mode === mode);
@@ -252,7 +265,7 @@
         $('page-select').replaceChildren();
         for (const row of roster.pages) $('page-select').add(new Option(`${row.source} — ${row.page}`, row.id));
         challengerRows = (await request(`${api}/jobs/${id}/challengers`)).rows;
-        selectImages(models);
+        selectImages(models, summary.advanced !== false);
         refreshImages();
         renderMetrics();
     }
@@ -269,7 +282,9 @@
                     pages: [{lock_id: $('lock').value, page: page.page, source: page.source_group}],
                     pprint_run_id: $('pprint-run').value.trim() || null,
                     premove_run_id: $('premove-run').value.trim() || null,
-                    n88_run_id: $('n88-run').value.trim() || null
+                    n88_run_id: $('n88-run').value.trim() || null,
+                    n88_baseline_run_id: $('advanced').checked ? $('n88-baseline-run').value.trim() || null : null,
+                    advanced: $('advanced').checked
                 })
             });
             await refreshJobs(job.job_id);

@@ -104,7 +104,7 @@ def patch_operator(v89, mode, observed, clean, seed):
         v89._safe_remove = MethodType(safe, v89)
 
 
-def run_page(page, base, output):
+def run_page(page, base, output, advanced=True):
     from app.a1_operator import A1Operator
     from app.a5_n88_operator import A5N88Config, A5N88Runner
     obs = load_asset(page['observed'], base)
@@ -119,7 +119,8 @@ def run_page(page, base, output):
     rows = []
     baseline = None
     baseline_provenance = None
-    for mode in ('B0', 'B0_REPLAY', 'B1', 'B2', 'B3', 'B4', 'B5'):
+    modes = ('B0', 'B0_REPLAY', 'B1', 'B2', 'B3', 'B4', 'B5') if advanced else ('B0', 'B0_REPLAY')
+    for mode in modes:
         a1 = A1Operator(device='cpu')
         patch_operator(a1.v89, 'B0' if mode == 'B0_REPLAY' else mode, obs, clean, seed)
         captured = {}
@@ -233,7 +234,7 @@ def load_challengers(descriptor_path, bundle_root):
     descriptor = json.loads(Path(descriptor_path).read_text())
     bundle_root = Path(bundle_root)
     bundle_root.mkdir(parents=True, exist_ok=True)
-    pprint_model = pprint_cal = premove_model = premove_cal = n88_runner = None
+    pprint_model = pprint_cal = premove_model = premove_cal = n88_runner = baseline_n88_runner = None
     if descriptor.get('pprint_run_id'):
         pprint_model = TopologyCNN()
         pprint_model.load_state_dict(torch.load(
@@ -252,16 +253,21 @@ def load_challengers(descriptor_path, bundle_root):
                 premove_model = model
             premove_model.eval()
         premove_cal = joblib.load(descriptor['premove_calibrator'])
+    def load_n88(n88_dir, name):
+        target = bundle_root / name
+        (target / 'models').mkdir(parents=True)
+        (target / 'calibrators').mkdir()
+        n88_dir = Path(n88_dir)
+        shutil.copyfile(n88_dir / 'whole.pt', target / 'models' / 'fold_1.pt')
+        shutil.copyfile(n88_dir / 'whole.joblib', target / 'calibrators' / 'fold_1.joblib')
+        shutil.copyfile(n88_dir / 'channel_schema.json', target / 'channel_schema.json')
+        (target / 'model_inventory.csv').write_text('fold,path\n1,fold_1.pt\n')
+        (target / 'calibrator_inventory.csv').write_text('fold,path\n1,fold_1.joblib\n')
+        return A5N88Runner(A5N88Config(bundle_dir=target, device='cpu'))
     if descriptor.get('n88_run_id'):
-        (bundle_root / 'models').mkdir()
-        (bundle_root / 'calibrators').mkdir()
-        n88_dir = Path(descriptor['n88_dir'])
-        shutil.copyfile(n88_dir / 'whole.pt', bundle_root / 'models' / 'fold_1.pt')
-        shutil.copyfile(n88_dir / 'whole.joblib', bundle_root / 'calibrators' / 'fold_1.joblib')
-        shutil.copyfile(n88_dir / 'channel_schema.json', bundle_root / 'channel_schema.json')
-        (bundle_root / 'model_inventory.csv').write_text('fold,path\n1,fold_1.pt\n')
-        (bundle_root / 'calibrator_inventory.csv').write_text('fold,path\n1,fold_1.joblib\n')
-        n88_runner = A5N88Runner(A5N88Config(bundle_dir=bundle_root, device='cpu'))
+        n88_runner = load_n88(descriptor['n88_dir'], 'n88')
+    if descriptor.get('n88_baseline_run_id'):
+        baseline_n88_runner = load_n88(descriptor['n88_baseline_dir'], 'n88_baseline')
     source = Path(V89_OPERATOR_PATH).read_text()
     needle = 'provisional = calibrated_print >= 0.995'
     if source.count(needle) != 1:
@@ -282,19 +288,27 @@ def load_challengers(descriptor_path, bundle_root):
         'premove_model': premove_model,
         'premove_calibrator': premove_cal,
         'n88_runner': n88_runner,
+        'baseline_n88_runner': baseline_n88_runner,
         'operator_path': operator_path,
     }
 
 
-def challenger_variants(descriptor):
+def challenger_variants(descriptor, advanced=True):
     selected = (bool(descriptor.get('pprint_run_id')),
                 bool(descriptor.get('premove_run_id')),
                 bool(descriptor.get('n88_run_id')))
+    if not advanced:
+        return [('C4_COMBINED', *selected)] if any(selected) else []
+    aware = bool(descriptor.get('n88_premove_run_id'))
     variants = [(name, *flags) for name, flags in (
         ('C1_PPRINT', (True, False, False)),
         ('C2_PREMOVE', (False, True, False)),
-        ('C3_N88', (False, False, True)),
+        ('C3_N88', (False, aware, True)),
     ) if all(not flag or chosen for flag, chosen in zip(flags, selected))]
+    if descriptor.get('n88_baseline_run_id'):
+        variants.append(('C3_N88_BASELINE', False, False, 'baseline'))
+        if descriptor.get('pprint_run_id'):
+            variants.append(('C4_NO_PREMOVE', True, False, 'baseline'))
     if sum(selected) > 1:
         variants.append(('C4_COMBINED', *selected))
     return variants
@@ -312,7 +326,7 @@ def configure_premove(v89, challengers, observed):
     v89.r_cal = challengers['premove_calibrator']
 
 
-def run_challenger_page(page, base, output, incumb_n88, challengers):
+def run_challenger_page(page, base, output, incumb_n88, challengers, advanced=True):
     from app.a1_operator import A1Operator
 
     obs = load_asset(page['observed'], base)
@@ -345,7 +359,7 @@ def run_challenger_page(page, base, output, incumb_n88, challengers):
         **difference_metrics(baseline_image, baseline_image),
         **metrics(obs, clean, baseline_image, seed),
     }]
-    for name, use_pprint, use_premove, use_n88 in challenger_variants(challengers['descriptor']):
+    for name, use_pprint, use_premove, use_n88 in challenger_variants(challengers['descriptor'], advanced):
         a1 = A1Operator(device='cpu', v89_operator_path=challengers['operator_path'])
         if use_pprint:
             a1.v89.p_model = challengers['pprint_model']
@@ -364,7 +378,14 @@ def run_challenger_page(page, base, output, incumb_n88, challengers):
         a1.v89.run_page = capture
         a1_result = a1.run_page(obs, seed, page=page['page'])
         v89 = captured['result']
-        n88 = (challengers['n88_runner'] if use_n88 else incumb_n88).run(
+        runner = (challengers['baseline_n88_runner'] if use_n88 == 'baseline'
+                  else challengers['n88_runner'] if use_n88 else incumb_n88)
+        remove_args = {}
+        if use_n88 is True and challengers['descriptor'].get('n88_premove_run_id'):
+            available = np.isfinite(v89.p_remove)
+            remove_args = {'p_remove_value': np.where(available, v89.p_remove, 0).astype(np.float32),
+                           'p_remove_available': available}
+        n88 = runner.run(
             observed=obs,
             a1_output=a1_result.a1,
             authoritative_mask=v89.authoritative_mask,
@@ -382,6 +403,7 @@ def run_challenger_page(page, base, output, incumb_n88, challengers):
                 if use_n88 else np.zeros(obs.shape, np.float32)),
             eligible_mask=v89.authoritative_mask & v89.baseline_routes['ambiguous'],
             reviewed_mask=seed if use_n88 else None,
+            **remove_args,
         )
         final = np.asarray(field(n88, 'output'), dtype=np.uint8)
         if final.shape != obs.shape:
@@ -403,12 +425,13 @@ def run_challenger_page(page, base, output, incumb_n88, challengers):
             'p_remove_probability_threshold': float(a1.v89.r_policy['remove_probability_threshold']),
             'p_remove_minimum_run': int(a1.v89.r_policy['minimum_remove_run']),
             'n88_cleanup_threshold': float(
-                (challengers['n88_runner'] if use_n88 else incumb_n88).config.clean_threshold),
+                runner.config.clean_threshold),
             'n88_minimum_clean_run': int(
-                (challengers['n88_runner'] if use_n88 else incumb_n88).config.minimum_clean_run),
+                runner.config.minimum_clean_run),
             'pprint_run_id': challengers['descriptor']['pprint_run_id'] if use_pprint else None,
             'premove_run_id': challengers['descriptor']['premove_run_id'] if use_premove else None,
-            'n88_run_id': challengers['descriptor']['n88_run_id'] if use_n88 else None,
+            'n88_run_id': (challengers['descriptor']['n88_baseline_run_id'] if use_n88 == 'baseline'
+                           else challengers['descriptor']['n88_run_id'] if use_n88 else None),
             'image_sha256': sha(target),
             **difference_metrics(baseline_image, final),
             **metrics(obs, clean, final, seed),
@@ -421,6 +444,7 @@ def main():
     p.add_argument('--manifest', required=True)
     p.add_argument('--output', required=True)
     p.add_argument('--challengers')
+    p.add_argument('--quick', action='store_true', help='Run only the incumbent and combined challenger')
     args = p.parse_args()
     manifest_path = Path(args.manifest).resolve()
     manifest = json.loads(manifest_path.read_text())
@@ -447,7 +471,7 @@ def main():
         for page in manifest['pages']:
             try:
                 page_rows, baseline_provenance = run_page(
-                    page, manifest_path.parent, output)
+                    page, manifest_path.parent, output, advanced=not args.quick)
                 rows.extend(page_rows)
             except Exception as exc:
                 failures.append(dict(source=page.get('source'), page=page.get('page'), error=repr(exc)))
@@ -457,7 +481,7 @@ def main():
                     challenger_descriptors['baseline_provenance'] = baseline_provenance
                     result_rows, baseline_matches = run_challenger_page(
                         page, manifest_path.parent, output, incumbent_runner,
-                        challenger_descriptors)
+                        challenger_descriptors, advanced=not args.quick)
                     challenger_rows.extend(result_rows)
                     challenger_baseline_matches.append(baseline_matches)
                 except Exception as exc:
@@ -473,7 +497,7 @@ def main():
             writer.writerows(challenger_rows)
     challenger_complete = (bool(challenger_descriptors) and not challenger_failures
                            and len(challenger_rows) == len(manifest['pages']) * (
-                               1 + len(challenger_variants(challenger_descriptors['descriptor'])))
+                               1 + len(challenger_variants(challenger_descriptors['descriptor'], not args.quick)))
                            and all(challenger_baseline_matches))
     challenger_provenance = None
     if challenger_descriptors:
@@ -481,22 +505,24 @@ def main():
         challenger_provenance = {
             key: selected[key] for key in (
                 'pprint_run_id', 'premove_run_id', 'premove_arm', 'n88_run_id',
+                'n88_baseline_run_id', 'n88_premove_run_id',
                 'pprint_threshold', 'challenger_operator_sha256',
             ) if key in selected
         }
-    report = dict(schema='mart-b05-results-v1', status='B0_REPLAY_VALIDATED' if valid else 'NOT_VALIDATED',
+    report = dict(schema='mart-b05-results-v1', advanced=not args.quick,
+                  status='B0_REPLAY_VALIDATED' if valid else 'NOT_VALIDATED',
                   attribution_allowed=valid, rows=len(rows), failures=failures,
                   challenger_replays_complete=challenger_complete,
                   challenger_rows=len(challenger_rows), challenger_failures=challenger_failures,
                   challenger_models=challenger_provenance,
-                  challenger_baseline='C0 is a byte-exact copy of B0. C1/C2 replace p_print/p_remove while retaining B0 N88 inputs. C3 uses the trained N88 seed-mask/p_print channel contract with incumbent p_print; C4 combines the selected challengers. C1 uses the selected p_print threshold; p_remove region rules and N88 cleanup thresholds remain at incumbent settings.',
+                  challenger_baseline='C0 is a byte-exact copy of B0. Quick mode runs only C0 and the combined selected challengers. Advanced C3 and C4 comparisons can use an N88 trained without p_remove; differences include retraining effects. p_remove region rules and N88 cleanup thresholds remain at incumbent settings.',
                   challenger_c0_matches_b0=challenger_baseline_matches,
-                  warning='Fresh B0 deterministic replay only, NOT historical operational equivalence. Proxy pixel metrics; B4/B5 use truth at inference and are not deployable models. C0-C4 are whole-development challenger replays; their scores are in-sample and not generalisation evidence.')
+                  warning='Fresh B0 deterministic replay only, NOT historical operational equivalence. Proxy pixel metrics; B4/B5 use truth at inference and are not deployable models. C0-C4 use whole-development models and source independence is not verified; results do not authorize promotion. If a p_print challenger is selected alongside p_remove, its outputs differ from the frozen p_print inputs used for p_remove training; this combination is diagnostic only.')
     if challenger_descriptors and not challenger_complete:
         report['status'] = 'CHALLENGER_NOT_VALIDATED'
         report['attribution_allowed'] = False
     elif challenger_descriptors and valid:
-        report['status'] = 'CHALLENGERS_COMPLETE_IN_SAMPLE'
+        report['status'] = 'CHALLENGERS_COMPLETE_DIAGNOSTIC'
     (output / 'summary.json').write_text(json.dumps(report, indent=2))
     print(json.dumps(report, indent=2))
     if not valid:

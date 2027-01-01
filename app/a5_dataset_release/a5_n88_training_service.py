@@ -199,6 +199,10 @@ def assemble(s3, bucket, release_ids):
             seen_observed[digest] = f'{release["release_id"]}/{page}'
             page_refs[(release['release_id'], page)] = {
                 'base': release['base'],
+                'source_lock': manifest['source_lock'],
+                'source_group': record['source_group'],
+                'observed_sha256': digest,
+                'v89_operator_sha256': model_identity['v89_operator_sha256'],
                 'archive': f'observable_channel_cache/{page}/observable_channels.npz',
                 'archive_hash': release['files'].get(
                     f'observable_channel_cache/{page}/observable_channels.npz'),
@@ -317,6 +321,8 @@ def _fold_indices(frame):
 class _PageCache:
     def __init__(self, s3, bucket, refs):
         self.s3, self.bucket, self.refs = s3, bucket, refs
+        self.channels = builder.CHANNELS
+        self.extra_channels = {}
         self.data = OrderedDict()
         self.views = {}
         self.fetches = 0
@@ -366,13 +372,17 @@ class _PageCache:
             folder = self._materialise(self.refs[key])
             self.data[key] = {name: np.load(folder / f'{name}.npy', mmap_mode='r')
                               for name in builder.CHANNELS}
+            self.data[key].update({
+                name: np.load(value, mmap_mode='r') if isinstance(value, Path) else value
+                for name, value in self.extra_channels.get(key, {}).items()
+            })
             if len(self.data) > MEMMAPPED_PAGES:
                 evicted, _ = self.data.popitem(last=False)
                 self.views.pop(evicted, None)
         return self.data[key]
 
     def patches(self, rows):
-        out = np.empty((len(rows), len(builder.CHANNELS), 33, 33), dtype=np.float32)
+        out = np.empty((len(rows), len(self.channels), 33, 33), dtype=np.float32)
         for (dataset_id, page), indices in rows.groupby(['dataset_id', 'page'], sort=False).indices.items():
             arrays = self.get(dataset_id, page)
             ys = rows.iloc[indices].y.to_numpy(int)
@@ -385,11 +395,11 @@ class _PageCache:
                 key = (dataset_id, page)
                 if key not in self.views:
                     self.views[key] = {name: np.lib.stride_tricks.sliding_window_view(arrays[name], (33, 33))
-                                       for name in builder.CHANNELS}
+                                       for name in self.channels}
             if len(edges):
                 yi = builder.reflected_indices(ys[edges], h)
                 xi = builder.reflected_indices(xs[edges], w)
-            for channel, name in enumerate(builder.CHANNELS):
+            for channel, name in enumerate(self.channels):
                 groups = []
                 if len(interior):
                     groups.append((interior, self.views[key][name][ys[interior] - 16, xs[interior] - 16]))
@@ -448,7 +458,7 @@ def _train_model_locked(frame, pages, train_idx, epochs, cancelled, report, tag,
         raise RuntimeError('A CUDA GPU is required for N88 CNN training')
     torch.manual_seed(42)
     np.random.seed(42)
-    model = Notebook88CNN(input_channels=len(builder.CHANNELS)).to(device)
+    model = Notebook88CNN(input_channels=len(pages.channels)).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-4)
     y = frame.label.to_numpy(np.int64)
     counts = np.bincount(y[train_idx], minlength=2)
@@ -622,7 +632,7 @@ def _rescore_saved_model(s3, bucket, prefix, fold, frame, pages, test_idx, cance
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     with gpu_lane(cancelled=cancelled):
         try:
-            model = Notebook88CNN(input_channels=len(builder.CHANNELS)).to(device)
+            model = Notebook88CNN(input_channels=len(pages.channels)).to(device)
             model.load_state_dict(torch.load(io.BytesIO(raw), map_location=device))
         finally:
             if torch.cuda.is_available():
@@ -661,11 +671,14 @@ def _completed(s3, bucket, run_id):
     return json.loads(result_raw)
 
 
-def start(s3, bucket, cohort_id):
+def start(s3, bucket, cohort_id, premove_run_id=None):
     import torch
     if not torch.cuda.is_available():
         raise RuntimeError('N88 training requires a CUDA GPU; switch the Space to T4 first')
-    run_id = sha(f'{cohort_id}|{MODEL_ID}|epochs={EPOCHS}'.encode())
+    if premove_run_id is not None and not native.HEX.fullmatch(premove_run_id):
+        raise ValueError('Invalid p_remove run ID')
+    suffix = f'|premove={premove_run_id}' if premove_run_id else ''
+    run_id = sha(f'{cohort_id}|{MODEL_ID}|epochs={EPOCHS}{suffix}'.encode())
     saved = _completed(s3, bucket, run_id)
     if saved is not None:
         return {'run_id': run_id, 'state': 'completed', 'result': saved}
@@ -709,7 +722,10 @@ def start(s3, bucket, cohort_id):
 
     def work():
         try:
-            result = train(s3, bucket, cohort_id, run_id, stop.is_set, report)
+            if premove_run_id:
+                result = train(s3, bucket, cohort_id, run_id, stop.is_set, report, premove_run_id)
+            else:
+                result = train(s3, bucket, cohort_id, run_id, stop.is_set, report)
             state = {'run_id': run_id, 'state': 'completed', 'stage': 'completed',
                      'result': result}
         except Exception as exc:
@@ -726,7 +742,7 @@ def start(s3, bucket, cohort_id):
     return dict(_jobs[run_id])
 
 
-def train(s3, bucket, cohort_id, run_id, cancelled, report):
+def train(s3, bucket, cohort_id, run_id, cancelled, report, premove_run_id=None):
     from sklearn.metrics import roc_auc_score
     from app import training_timing
     attempt_id = uuid.uuid4().hex
@@ -746,6 +762,15 @@ def train(s3, bucket, cohort_id, run_id, cancelled, report):
     report(stage='caching_pages', pages_total=len(refs), pages_cached=0, progress=1,
            event=f'Downloading and decompressing {len(refs)} page archives once into the local cache')
     pages.prepare(report, cancelled)
+    if premove_run_id:
+        from .n88_premove_inputs import load_scores
+        report(stage='loading_premove', event='Verifying p_remove source-group scores and page identities')
+        pages.premove_cache = tempfile.TemporaryDirectory(prefix='n88_premove_', dir=PAGE_CACHE_DIR)
+        pages.extra_channels, _ = load_scores(
+            s3, bucket, premove_run_id, refs, pages, pages.premove_cache.name)
+        pages.data.clear()
+        pages.views.clear()
+        pages.channels = (*builder.CHANNELS, 'p_remove_value', 'p_remove_available')
     y = frame.label.to_numpy(np.int64)
     folds = _fold_indices(frame)
     raw_oof = np.full(len(frame), np.nan, dtype=np.float64)
@@ -845,11 +870,12 @@ def train(s3, bucket, cohort_id, run_id, cancelled, report):
                   Body=whole_calibration_data)
     schema = {
         'schema': 'a5-n88-training-bundle-v1',
-        'channels': list(builder.CHANNELS), 'patch': 33,
+        'channels': list(pages.channels), 'patch': 33,
         'normalisation': {'observed': 'divide_255', 'local_normalised': 'divide_255',
                           'mask_depth': 'clip(distanceTransform(reviewed_seed)/16,0,1)'},
         'label_mapping': {'PRINT': 0, 'ANNOTATION': 1},
         'model_architecture': 'a5_n88_operator.Notebook88CNN',
+        'premove_run_id': premove_run_id,
     }
     model_inventory = ['fold,path,sha256'] + [
         f"{row['fold']},{row['path']},{row['sha256']}" for row in inventory_models]
@@ -888,6 +914,12 @@ def train(s3, bucket, cohort_id, run_id, cancelled, report):
         'whole_model_role': 'in-sample development visualization only',
         'fold_models': inventory_models, 'fold_calibrators': inventory_calibrators,
     }
+    if premove_run_id:
+        result['premove_run_id'] = premove_run_id
+        result['fold_evidence'] = (
+            'EXPLORATORY: p_remove was not nested within the N88 folds; '
+            'independent final review is required.'
+        )
     result_data = json.dumps(result, sort_keys=True, indent=2).encode()
     s3.put_object(Bucket=bucket, Key=artifact_prefix + 'result.json', Body=result_data)
     commit_files = {

@@ -150,6 +150,17 @@ def _as_probability(
     return array
 
 
+def _premove_channels(value: Array, available: Array, shape: Tuple[int, int]) -> Tuple[Array, Array]:
+    values = _as_probability("p_remove_value", value, shape)
+    availability = np.asarray(available)
+    if availability.shape != shape or not np.isin(availability, (0, 1)).all():
+        raise ValueError("p_remove_available must be a binary array matching the page.")
+    availability = availability.astype(bool)
+    if np.any(values[~availability] != 0):
+        raise ValueError("p_remove_value must be zero where it is unavailable.")
+    return values, availability
+
+
 def _read_channel_schema(
     bundle: Path,
     fallback: Sequence[str],
@@ -307,6 +318,8 @@ def _build_channels(
     p_print_available: Array,
     channel_names: Sequence[str],
     depth_divisor: Optional[float] = None,
+    p_remove_value: Optional[Array] = None,
+    p_remove_available: Optional[Array] = None,
 ) -> Dict[str, Array]:
     shape = observed.shape
     mask = authoritative_mask.astype(bool)
@@ -364,6 +377,13 @@ def _build_channels(
         "compact": compact.astype(np.float32),
         "compact_support": compact.astype(np.float32),
     }
+
+    if "p_remove_value" in channel_names or "p_remove_available" in channel_names:
+        if p_remove_value is None or p_remove_available is None:
+            raise ValueError("p_remove-aware N88 requires probability and availability channels.")
+        values, available = _premove_channels(p_remove_value, p_remove_available, shape)
+        all_channels["p_remove_value"] = values
+        all_channels["p_remove_available"] = available.astype(np.float32)
 
     missing = [
         name
@@ -547,10 +567,13 @@ class A5N88Runner:
             self.config.channel_names,
         )
 
-        if len(self.channel_names) != 12:
+        remove_channels = {"p_remove_value", "p_remove_available"}
+        valid_legacy = len(self.channel_names) == 12 and not remove_channels.intersection(self.channel_names)
+        valid_remove = len(self.channel_names) == 14 and remove_channels.issubset(self.channel_names)
+        if len(set(self.channel_names)) != len(self.channel_names) or not (valid_legacy or valid_remove):
             raise RuntimeError(
-                "Notebook 88 requires 12 channels; "
-                f"schema contains {len(self.channel_names)}"
+                "Notebook 88 requires 12 legacy channels or 14 channels including "
+                "p_remove_value and p_remove_available."
             )
 
         model_paths = _inventory_paths(
@@ -639,6 +662,8 @@ class A5N88Runner:
         p_print_available: Optional[Array] = None,
         eligible_mask: Optional[Array] = None,
         reviewed_mask: Optional[Array] = None,
+        p_remove_value: Optional[Array] = None,
+        p_remove_available: Optional[Array] = None,
     ) -> A5N88Result:
         observed = _as_gray_u8("observed", observed)
         shape = observed.shape
@@ -688,6 +713,12 @@ class A5N88Runner:
             p_annotation,
             shape,
         )
+
+        if "p_remove_value" in self.channel_names:
+            if p_remove_value is None or p_remove_available is None:
+                raise ValueError("p_remove-aware N88 requires probability and availability channels.")
+            p_remove_value, p_remove_available = _premove_channels(
+                p_remove_value, p_remove_available, shape)
 
         if p_print_value is None:
             p_print = np.zeros(shape, dtype=np.float32)
@@ -777,6 +808,9 @@ class A5N88Runner:
                 },
             )
 
+        remove_args = {}
+        if "p_remove_value" in self.channel_names:
+            remove_args = {"p_remove_value": p_remove_value, "p_remove_available": p_remove_available}
         channels = _build_channels(
             observed,
             channel_mask,
@@ -788,6 +822,7 @@ class A5N88Runner:
             p_print_available_value,
             self.channel_names,
             16.0 if reviewed_mask is not None else None,
+            **remove_args,
         )
 
         fold_probabilities = []
@@ -959,6 +994,8 @@ def run_a5_n88(
     eligible_mask: Optional[Array] = None,
     reviewed_mask: Optional[Array] = None,
     config: Optional[A5N88Config] = None,
+    p_remove_value: Optional[Array] = None,
+    p_remove_available: Optional[Array] = None,
 ) -> A5N88Result:
     """Compatibility wrapper that creates a runner for one page."""
     return A5N88Runner(config).run(
@@ -975,6 +1012,8 @@ def run_a5_n88(
         p_print_available=p_print_available,
         eligible_mask=eligible_mask,
         reviewed_mask=reviewed_mask,
+        p_remove_value=p_remove_value,
+        p_remove_available=p_remove_available,
     )
 
 

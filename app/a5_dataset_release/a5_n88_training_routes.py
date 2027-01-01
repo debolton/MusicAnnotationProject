@@ -20,6 +20,7 @@ class CohortRequest(BaseModel):
 
 class TrainRequest(BaseModel):
     cohort_id: str
+    premove_run_id: str | None = None
 
 
 class LabelRequest(BaseModel):
@@ -49,6 +50,13 @@ def invoke(fn, *args):
 @router.get('/datasets')
 def datasets():
     return invoke(service.list_datasets)
+
+
+@router.get('/premove-runs')
+def premove_runs():
+    from app.premove_training import premove_training_service
+    runs = invoke(premove_training_service.list_runs)['runs']
+    return {'runs': [run for run in runs if run.get('state') == 'completed']}
 
 
 @router.get('/sources')
@@ -103,6 +111,8 @@ def train(request: TrainRequest):
     if not native.HEX.fullmatch(request.cohort_id):
         raise HTTPException(422, 'Invalid N88 cohort ID')
     try:
+        if request.premove_run_id:
+            return service.start(*connection(), request.cohort_id, request.premove_run_id)
         return service.start(*connection(), request.cohort_id)
     except Exception as exc:
         raise HTTPException(409, f'Training launch blocked: {type(exc).__name__}: {exc}') from exc

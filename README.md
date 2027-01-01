@@ -77,7 +77,7 @@ reflected extraction at page edges; its memory-mapped page cache remains bounded
 
 # MART page comparison
 
-The menu's **6. MART page comparison** opens the CPU B0–B5 diagnostic runner
+The menu's **6. MART page comparison** opens the CPU diagnostic runner
 and displays whole-page outputs with a before/after slider, zoom and proxy
 metrics. It requires `MART_B05_DIAGNOSTICS_ENABLED=1`, the frozen runtime
 assets and a published paired-scan lock, page and source group. Job state is
@@ -85,21 +85,21 @@ process-local and is lost on restart. B0 is a fresh replay, not verified
 historical production output; it supplies N88 with p_print unavailable. B4 and
 B5 use truth at inference and cannot be deployed.
 
-Select a published batch and approved page; its source group is filled from
-the published evidence. Use **Refresh selections** to reload available batches,
-models and process-local jobs. To add challenger outputs, select any committed
-development models: p_print final, p_remove B1 or T1 whole-model, and A5_N88
-whole-model. Leave all three unselected for B0–B5 only. The viewer creates C0
-and the applicable C1–C4 comparisons: exact incumbent pipeline, p_print challenger,
-p_remove challenger, N88 challenger, and the selected challengers combined. C0 is a byte-exact copy
-of B0; C1 and C2 replace p_print and p_remove while preserving B0's N88 inputs.
-C3 uses the N88 trainer's reviewed-seed and p_print channel contract with the
-incumbent p_print model, and C4 combines all three challengers. Challenger
-images and proxy metrics are in-sample whole-development diagnostics; they are
-not independent validation, promotion evidence or proof of historical
-operational equivalence. The report includes model run IDs and the challenger
-operator hash. The page is diagnostic only; it does not promote models or alter
-the operational correction path.
+Select a published batch, approved page and challenger models. Quick review
+runs the incumbent replay and the combined selected challengers only. Enable
+advanced diagnostics for B1–B5 and individual C1–C3 comparisons; C0 is an
+exact copy of B0. A p_remove-aware N88 must be paired with the p_remove run
+used to train it. An optional separately trained N88 without p_remove provides
+advanced comparisons, but those differences also include retraining effects.
+A p_print challenger changes inputs from those used to train p_remove, so that
+combination is diagnostic only.
+
+The N88 trainer can add p_remove OOF probability and availability channels.
+Source locks, page identities and folds are verified; N88 development-fold
+metrics are exploratory because upstream training is not nested inside those
+folds and OOF calibration can indirectly use held-out group information.
+The page does not verify review-source independence or authorize
+promotion. Use separately reserved sources for independent final review.
 
 For an already committed N87 release, `POST /api/a5-native/build-n88-provisional-labels`
 with JSON `{"release_id":"..."}`

@@ -23,9 +23,10 @@ _ARTIFACT_ID = re.compile(r'^page_[0-9]{3}$')
 _RUN_ID = re.compile(r'^[0-9a-f]{64}$')
 _VARIANTS = frozenset(('B0', 'B1', 'B2', 'B3', 'B4', 'B5',
                        'C0_INCUMBENTS', 'C1_PPRINT', 'C2_PREMOVE',
-                       'C3_N88', 'C4_COMBINED',
+                       'C3_N88', 'C3_N88_BASELINE', 'C4_COMBINED', 'C4_NO_PREMOVE',
                        'C1_PPRINT_DELTA', 'C2_PREMOVE_DELTA',
-                       'C3_N88_DELTA', 'C4_COMBINED_DELTA'))
+                       'C3_N88_DELTA', 'C3_N88_BASELINE_DELTA',
+                       'C4_COMBINED_DELTA', 'C4_NO_PREMOVE_DELTA'))
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent / 'templates'))
 class Page(BaseModel):
     lock_id:str
@@ -34,9 +35,11 @@ class Page(BaseModel):
     supplement:dict=Field(default_factory=dict)
 class RequestBody(BaseModel):
     pages:list[Page]=Field(min_length=1,max_length=12)
+    advanced:bool=False
     pprint_run_id:str|None=None
     premove_run_id:str|None=None
     n88_run_id:str|None=None
+    n88_baseline_run_id:str|None=None
 
 
 def _get_verified(s3, bucket, key, expected, max_bytes=250_000_000):
@@ -122,7 +125,7 @@ def _stage_premove(s3, bucket, base, premove_id, descriptor):
                       premove_calibrator=str(premove_dir / 'calibrator.joblib'))
 
 
-def _stage_n88(s3, bucket, base, n88_id, descriptor):
+def _stage_n88(s3, bucket, base, n88_id, descriptor, baseline=False):
     from .a5_dataset_release.a5_n88_training_service import RUNS_PREFIX as N88_RUNS
 
     n88_prefix = N88_RUNS + n88_id + '/'
@@ -138,7 +141,7 @@ def _stage_n88(s3, bucket, base, n88_id, descriptor):
             or n88_result.get('training_ready_for_promotion') is not False
             or n88_result.get('labels_are_provisional') is not True):
         raise ValueError('Selected N88 run is not a development-only challenger')
-    n88_dir = base / 'n88'
+    n88_dir = base / ('n88_baseline' if baseline else 'n88')
     n88_dir.mkdir()
     n88_model = _get_verified(s3, bucket, n88_prefix + 'models/whole.pt',
                               n88_files['models/whole.pt'])
@@ -149,7 +152,21 @@ def _stage_n88(s3, bucket, base, n88_id, descriptor):
     (n88_dir / 'whole.pt').write_bytes(n88_model)
     (n88_dir / 'whole.joblib').write_bytes(n88_cal)
     (n88_dir / 'channel_schema.json').write_bytes(n88_schema)
-    descriptor.update(n88_run_id=n88_id, n88_dir=str(n88_dir))
+    schema = json.loads(n88_schema)
+    premove_run_id = n88_result.get('premove_run_id')
+    channels = schema.get('channels') or []
+    uses_premove = {'p_remove_value', 'p_remove_available'}.issubset(channels)
+    if (schema.get('premove_run_id') != premove_run_id
+            or uses_premove != bool(premove_run_id)
+            or (premove_run_id and not _RUN_ID.fullmatch(premove_run_id))):
+        raise ValueError('N88 p_remove training identity mismatch')
+    if baseline:
+        if premove_run_id:
+            raise ValueError('N88 baseline must be trained without p_remove')
+        descriptor.update(n88_baseline_run_id=n88_id, n88_baseline_dir=str(n88_dir))
+    else:
+        descriptor.update(n88_run_id=n88_id, n88_dir=str(n88_dir),
+                          n88_premove_run_id=premove_run_id)
 
 
 def _stage_challengers(s3, bucket, job_path, selections):
@@ -161,13 +178,18 @@ def _stage_challengers(s3, bucket, job_path, selections):
                               ('n88_run_id', _stage_n88)):
         if selections.get(name):
             stage_model(s3, bucket, base, selections[name], descriptor)
+    if selections.get('n88_baseline_run_id'):
+        _stage_n88(s3, bucket, base, selections['n88_baseline_run_id'], descriptor, baseline=True)
+    if descriptor.get('n88_premove_run_id') and (
+            descriptor.get('n88_premove_run_id') != descriptor.get('premove_run_id')):
+        raise ValueError('Select the p_remove run used to train the selected N88 model')
 
     descriptor_path = base / 'manifest.json'
     descriptor_path.write_text(json.dumps(descriptor, indent=2))
     return descriptor_path
 
 
-def _run(job_id, items, selections=None):
+def _run(job_id, items, selections=None, advanced=False):
     path=ROOT/job_id
     try:
         with _LOCK:_JOBS[job_id]['state']='STAGING'
@@ -176,6 +198,8 @@ def _run(job_id, items, selections=None):
         manifest=add_yolo_confidence(manifest)
         command=[sys.executable,'-m','app.mart_b05_benchmark','--manifest',str(manifest),
                  '--output',str(path/'results')]
+        if not advanced:
+            command.append('--quick')
         if selections:
             with _LOCK:_JOBS[job_id]['state']='STAGING_CHALLENGERS'
             descriptor = _stage_challengers(get_s3_client(), HF_EVIDENCE_BUCKET,
@@ -225,7 +249,8 @@ def n88_runs():
         if (result.get('run_id') == run_id and result.get('role') == 'DEVELOPMENT_ONLY'
                 and result.get('training_ready_for_promotion') is False
                 and result.get('labels_are_provisional') is True):
-            runs.append({'run_id': run_id, 'model': result.get('model'), 'pages': result.get('pages')})
+            runs.append({'run_id': run_id, 'model': result.get('model'), 'pages': result.get('pages'),
+                         'premove_run_id': result.get('premove_run_id')})
     return {'runs': runs}
 
 
@@ -297,8 +322,10 @@ def list_jobs():
 def create_job(body:RequestBody):
     if not os.getenv('MART_B05_DIAGNOSTICS_ENABLED')=='1':
         raise HTTPException(403,'B0-B5 diagnostics disabled')
+    if body.n88_baseline_run_id and not body.advanced:
+        raise HTTPException(422, 'The N88 comparison model requires advanced diagnostics')
     selections = {name: getattr(body, name) for name in
-                  ('pprint_run_id', 'premove_run_id', 'n88_run_id')}
+                  ('pprint_run_id', 'premove_run_id', 'n88_run_id', 'n88_baseline_run_id')}
     if any(value and not _RUN_ID.fullmatch(value) for value in selections.values()):
         raise HTTPException(422, 'Invalid challenger run ID')
     if not any(selections.values()):
@@ -311,7 +338,7 @@ def create_job(body:RequestBody):
         _JOBS[job_id]={'job_id':job_id,'state':'QUEUED','challenger_comparison':bool(selections),
                        'page': body.pages[0].page, 'source': body.pages[0].source}
     ROOT.mkdir(parents=True,exist_ok=True);(ROOT/job_id).mkdir(exist_ok=False)
-    _POOL.submit(_run,job_id,[p.model_dump() for p in body.pages],selections)
+    _POOL.submit(_run,job_id,[p.model_dump() for p in body.pages],selections,body.advanced)
     return _JOBS[job_id]
 
 @router.get('/jobs/{job_id}')
