@@ -107,6 +107,11 @@
     text-transform: uppercase;
 }
 
+.hero-note .dr-badge {
+    margin-top: 8px;
+    align-self: flex-start;
+}
+
 .dr-badge[data-state="idle"] {
     background: #edf1f4;
     color: #596875;

@@ -7,29 +7,33 @@
         <link href="/static/icons/favicon.ico" rel="icon" type="image/x-icon"/>
         <link href="/static/style.css" rel="stylesheet"/>
         <link href="/static/control-centre/suite-nav.css" rel="stylesheet"/>
-        <link href="/static/paired-scan-ingestion/paired-scan-ingestion.css" rel="stylesheet"/>
+        <link href="/static/control-centre/workflow-page.css" rel="stylesheet"/>
         <link rel="stylesheet" href="/static/pprint-training/pprint_training.css">
     </head>
 
-    <body>
+    <body class="workflow-page">
         {% include 'partials/header.html' %}
 
         <main>
             {% include 'partials/control_centre_nav.html' %}
 
-            <header>
-                <h1>Residual Removal Challenger Trainer · Page 4C</h1>
-                <p>Existing Hugging Face Space and S3 bucket. Development only, no automatic promotion. This is a new V8.9-derived residual population, not the historical Notebook 45 M3 population.</p>
-            </header>
-
-            <section>
-                <h2>Workflow status</h2>
-                <p>The training workflow runs grouped OOF evaluation first, then fits and saves one whole-cohort model. The incumbent remains frozen; all results are development-only.</p>
-                <ol id="stage-list"></ol>
+            <section class="hero-panel">
+                <div><p class="eyebrow">STAGE 04 · TRAIN</p><h1>Residual Removal Challenger Trainer · Page 4C</h1>
+                <p class="intro">Train on the V8.9-derived residual population using the existing Hugging Face Space and S3 bucket, not the historical Notebook 45 M3 population.</p></div>
+                <div class="hero-note"><span class="hero-note__icon" aria-hidden="true">♪</span><div><strong>Development only</strong><span>The incumbent remains frozen; no model is promoted automatically.</span></div></div>
             </section>
 
-            <section>
-                <h2>1. Dataset releases</h2>
+            <section class="panel">
+                <div class="panel-heading"><div><h2>Workflow status</h2></div></div>
+                <div class="workflow-panel-body">
+                <p>The training workflow runs grouped OOF evaluation first, then fits and saves one whole-cohort model. The incumbent remains frozen; all results are development-only.</p>
+                <ol id="stage-list"></ol>
+                </div>
+            </section>
+
+            <section class="panel">
+                <div class="panel-heading"><div class="panel-number">01</div><div><h2>Dataset releases</h2></div></div>
+                <div class="workflow-panel-body">
                 <button id="refresh" type="button">Refresh datasets</button>
                 <button id="select-all" type="button" disabled>Select all</button>
                 <button id="clear-selection" type="button" disabled>Clear selection</button>
@@ -38,10 +42,12 @@
                 <p id="dataset-status" role="status"></p>
                 <button id="inspect" type="button" disabled>Inspect selected dataset</button>
                 <pre id="dataset-report"></pre>
+                </div>
             </section>
 
-            <section>
-                <h2>2. Create a multi-release cohort</h2>
+            <section class="panel">
+                <div class="panel-heading"><div class="panel-number">02</div><div><h2>Create a multi-release cohort</h2></div></div>
+                <div class="workflow-panel-body">
                 <p>Uses S3 references, without copying data. Requires at least three source groups, REMOVE plus at least one other label, a single frozen operator and bundle identity, and no duplicate observed pages. Ten source groups are needed for grouped OOF.</p>
                 <button id="create-cohort" type="button" disabled>Create cohort from selected releases</button>
                 <p id="cohort-status" role="status"></p>
@@ -49,10 +55,12 @@
                 <input id="cohort-id" type="text" spellcheck="false" placeholder="64-character cohort ID">
                 <button id="inspect-cohort" type="button">Inspect cohort</button>
                 <pre id="cohort-report"></pre>
+                </div>
             </section>
 
-            <section>
-                <h2>3. Train OOF and whole model; compare with incumbent</h2>
+            <section class="panel">
+                <div class="panel-heading"><div class="panel-number">03</div><div><h2>Train OOF and whole model; compare with incumbent</h2></div></div>
+                <div class="workflow-panel-body">
                 <p>One launch runs source-group OOF B1 (gradient boosting) or T1 (compact 33-pixel patch CNN on observed pixels, mask and print detection scores), scores both against the frozen incumbent, then trains a whole-cohort model. T1 needs datasets built with observed pages and a CUDA GPU. Thresholds remain sensitivity evidence, not frozen policy.</p>
                 <button id="train-oof" type="button">Train B1 OOF + whole model</button>
                 <label><input id="t1-mixed-precision" type="checkbox"> Use experimental CUDA mixed precision for T1 (compare accuracy and speed)</label>
@@ -63,32 +71,37 @@
                 <pre id="training-timing">No timing recorded yet.</pre>
                 <a id="training-timing-log" download="premove-training-timings.json" hidden>Download this run's timing log (JSON)</a>
                 <button id="cancel-run" type="button">Cancel running job</button>
-                <table id="comparison-table" aria-label="Incumbent and challenger comparison"><thead><tr><th>Model</th><th>Status</th><th>Removed</th><th>Correct REMOVE</th><th>False REMOVE</th><th>Uncertain</th></tr></thead><tbody></tbody></table>
-                <table id="gate-table" aria-label="Proposed gate results"><thead><tr><th>Gate</th><th>Value</th><th>Limit</th><th>Status</th></tr></thead><tbody></tbody></table>
+                <div class="workflow-table-scroll"><table id="comparison-table" aria-label="Incumbent and challenger comparison"><thead><tr><th>Model</th><th>Status</th><th>Removed</th><th>Correct REMOVE</th><th>False REMOVE</th><th>Uncertain</th></tr></thead><tbody></tbody></table></div>
+                <div class="workflow-table-scroll"><table id="gate-table" aria-label="Proposed gate results"><thead><tr><th>Gate</th><th>Value</th><th>Limit</th><th>Status</th></tr></thead><tbody></tbody></table></div>
                 <p id="gate-note"></p>
                 <h3>Previous runs</h3>
                 <button id="refresh-runs" type="button">Refresh runs</button>
                 <div id="run-list" role="group" aria-label="Saved runs"></div>
                 <pre id="train-report"></pre>
+                </div>
             </section>
 
-            <section>
-                <h2>4. Candidate-population specification (P1)</h2>
+            <section class="panel">
+                <div class="panel-heading"><div class="panel-number">04</div><div><h2>Candidate-population specification (P1)</h2></div></div>
+                <div class="workflow-panel-body">
                 <p>The specification is content-hashed and must be locked before clean truth is read. Candidates are not restricted to incumbent residual removal positives.</p>
                 <button id="load-spec" type="button">Load specification</button>
                 <p id="spec-status" role="status"></p>
                 <label for="lock-id">Specification lock ID</label>
                 <input id="lock-id" type="text" readonly>
                 <pre id="spec-report"></pre>
+                </div>
             </section>
 
-            <section>
-                <h2>5. Check a predictor list</h2>
+            <section class="panel">
+                <div class="panel-heading"><div class="panel-number">05</div><div><h2>Check a predictor list</h2></div></div>
+                <div class="workflow-panel-body">
                 <p>Predictors must come from the allowlist. Clean-truth, oracle, location and page-identity fields are rejected.</p>
                 <label for="predictor-columns">Predictor columns (one per line)</label>
                 <textarea id="predictor-columns" rows="6"></textarea>
                 <button id="check-predictors" type="button">Check predictors</button>
                 <p id="predictor-status" role="status"></p>
+                </div>
             </section>
         </main>
 

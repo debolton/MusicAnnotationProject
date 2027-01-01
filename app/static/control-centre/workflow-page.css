@@ -1,0 +1,8 @@
+.workflow-page .workflow-panel-body{padding:24px 26px}
+.workflow-page .workflow-panel-body p{line-height:1.5}
+.workflow-page .workflow-panel-body label{display:block;margin:12px 0 6px;font-weight:650}
+.workflow-page .workflow-panel-body input[type=text],.workflow-page .workflow-panel-body select,.workflow-page .workflow-panel-body textarea{display:block;box-sizing:border-box;width:min(100%,700px);padding:10px;border:1px solid var(--line-dark);border-radius:7px;background:white;color:var(--ink)}
+.workflow-page .workflow-panel-body button{margin:7px 8px 7px 0}
+.workflow-page .workflow-panel-body pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f7fb;padding:12px;max-height:380px;overflow:auto}
+.workflow-table-scroll{overflow-x:auto}
+@media(max-width:480px){.workflow-page .workflow-panel-body{padding:16px}}

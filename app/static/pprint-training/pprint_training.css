@@ -1,27 +1,5 @@
-body:not(.pprint-page){font-family:system-ui,sans-serif;color:#16334d;background:#eef3f8;margin:0}
-body:not(.pprint-page) main{max-width:980px;margin:0 auto;padding:24px}
-body:not(.pprint-page) main section{background:#fff;border:1px solid #c9d7e5;border-radius:12px;padding:20px;margin:18px 0}
-body:not(.pprint-page) h1{margin-bottom:4px}
-body:not(.pprint-page) p{line-height:1.5}
-body:not(.pprint-page) main button{border:0;background:#16599d;color:white;padding:10px 14px;border-radius:7px;margin:7px 8px 7px 0;cursor:pointer}
-body:not(.pprint-page) main button:hover:not(:disabled){background:#124784}
-body:not(.pprint-page) main button:disabled{opacity:.45;cursor:not-allowed}
-body:not(.pprint-page) input[type=text]{padding:10px;width:min(100%,560px);box-sizing:border-box;display:block}
-body:not(.pprint-page) label{display:block;margin:8px 0}
-body:not(.pprint-page) pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f7fb;padding:12px;max-height:380px;overflow:auto}
-body:not(.pprint-page) button:focus-visible,body:not(.pprint-page) input:focus-visible{outline:3px solid #e5a122}
-body:not(.pprint-page) a{color:#16599d}
-@media(max-width:480px){body:not(.pprint-page) main{padding:10px}body:not(.pprint-page) main section{padding:14px}}
-
-.pprint-page .pprint-panel-body{padding:24px 26px}
-.pprint-page .pprint-panel-body p{line-height:1.5}
-.pprint-page .pprint-panel-body label{display:block;margin:12px 0 6px;font-weight:650}
-.pprint-page .pprint-panel-body input[type=text],.pprint-page .pprint-panel-body select,.pprint-page .pprint-panel-body textarea{display:block;box-sizing:border-box;width:min(100%,700px);padding:10px;border:1px solid var(--line-dark);border-radius:7px;background:white;color:var(--ink)}
-.pprint-page .pprint-panel-body button{margin:7px 8px 7px 0}
-.pprint-page .pprint-panel-body pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f7fb;padding:12px;max-height:380px;overflow:auto}
 #dataset-list{max-height:280px;overflow:auto;border:1px solid #dae3ec;border-radius:7px;padding:8px}
 #dataset-list label{overflow-wrap:anywhere;display:flex;gap:9px;align-items:flex-start}
-@media(max-width:480px){.pprint-page .pprint-panel-body{padding:16px}}
 
 /* Prepared cohort selector */
 .training-cohort-panel{max-width:900px;margin:20px 0;padding:20px;border:1px solid #c8d6e6;border-radius:12px;background:#f7fafd;box-sizing:border-box}
