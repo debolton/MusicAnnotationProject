@@ -261,9 +261,14 @@ def source_page_preview(page_id: str) -> Response:
                     mask = mask.resize((width, height), Image.Resampling.NEAREST)
             elif tile.get('label_path'):
                 raw_label = storage.file_bytes(_safe_repo_path(tile['label_path']))
-                mask_bytes = _yolo_label_mask(image_bytes, raw_label)
-                with Image.open(io.BytesIO(mask_bytes)) as source_mask:
-                    mask = source_mask.convert('L')
+                try:
+                    mask_bytes = _yolo_label_mask(image_bytes, raw_label)
+                    with Image.open(io.BytesIO(mask_bytes)) as source_mask:
+                        mask = source_mask.convert('L')
+                except ValueError as error:
+                    if str(error) != 'The YOLO label contains no segmentation polygons.':
+                        raise
+                    mask = Image.new('L', (width, height), 0)
             else:
                 mask = Image.new('L', (width, height), 0)
             mask = mask.point(lambda value: 255 if value > 0 else 0)

@@ -48,11 +48,12 @@
 .training-card__imagewrap::after{content:none!important;display:none!important}
 .source-page-panel{margin-bottom:24px}
 .source-page-card img{height:280px}
-.source-page-dialog{width:min(1500px,96vw);height:min(94vh,1100px);padding:22px;border:1px solid var(--line-dark);background:var(--paper)}
+.source-page-dialog{box-sizing:border-box;width:min(1500px,96vw);height:min(94vh,1100px);padding:22px;border:1px solid var(--line-dark);background:var(--paper)}
+.source-page-dialog[open]{display:flex;flex-direction:column;gap:10px}
 .source-page-dialog::backdrop{background:rgba(13,25,39,.72)}
 .source-page-dialog>header,.source-page-dialog>footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .source-page-dialog h2{margin:.2rem 0}
-.source-page-dialog__preview{height:min(68vh,780px);overflow:auto;background:#e8e9e7;border:1px solid var(--line-dark);text-align:center}
+.source-page-dialog__preview{min-height:120px;flex:1;overflow:auto;background:#e8e9e7;border:1px solid var(--line-dark);text-align:center}
 .source-page-dialog__preview img{display:block;width:auto;height:auto;max-width:100%;max-height:none;margin:0 auto}
 .source-page-dialog>footer{justify-content:flex-end}
 .source-page-dialog #source-page-details{color:var(--muted)}

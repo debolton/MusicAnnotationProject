@@ -272,12 +272,22 @@ class HFTrainingStore:
                 'tile': item_provenance.get('tile') or {},
             }
 
+        expected_page_tiles: dict[str, set[str]] = {}
+        for image_path, item_provenance in provenance.items():
+            sample_id = _text(item_provenance.get('sample_id'))
+            if sample_id:
+                expected_page_tiles.setdefault(sample_id, set()).add(image_path)
+
         return {
             'revision': revision,
             'images': images,
             'pairs': pairs,
             'ingestion_manifests': len(manifests),
             'manifest_failures': manifest_failures,
+            'expected_page_tiles': {
+                sample_id: len(paths)
+                for sample_id, paths in expected_page_tiles.items()
+            },
         }
 
     def inventory(self, force: bool = False) -> dict[str, Any]:
@@ -398,7 +408,12 @@ class HFTrainingStore:
                 record = {}
             inferred = inventory['pairs'].get(image_path, {})
             sample_id = _text(record.get('sample_id')) or _text(inferred.get('sample_id'))
+            # A sample_id identifies one source page; source_group may span pages for dataset splitting.
             page_id = sample_id or f'image:{iid}'
+            provenance_missing = (
+                not sample_id
+                and '/dataset/images/' in f'/{image_path.strip("/")}/'
+            )
             role = record.get('role', 'train')
             protected = role in {'regression', 'independent'}
             group = groups.setdefault(page_id, {
@@ -409,7 +424,9 @@ class HFTrainingStore:
                 'status': 'needs_review',
                 'items': [],
                 'protected': False,
+                'provenance_missing': False,
             })
+            group['provenance_missing'] = group['provenance_missing'] or provenance_missing
             group['protected'] = group['protected'] or protected
             group['items'].append({
                 'id': iid,
@@ -437,12 +454,24 @@ class HFTrainingStore:
                 item['image_path'],
             ))
             group['tile_count'] = len(group['items'])
+            group['expected_tile_count'] = (
+                inventory.get('expected_page_tiles', {}).get(group['sample_id'])
+                if group['sample_id']
+                else None
+            )
             group['preview_ready'] = all(
                 all(key in item['tile'] for key in ('x', 'y'))
                 and position(item, 'x') >= 0
                 and position(item, 'y') >= 0
                 for item in group['items']
             ) or len(group['items']) == 1
+            if group['provenance_missing']:
+                group['preview_ready'] = False
+            if (
+                group['expected_tile_count'] is not None
+                and group['expected_tile_count'] != group['tile_count']
+            ):
+                group['preview_ready'] = False
             group['item_paths'] = [item['image_path'] for item in group['items']]
         return groups
 
@@ -798,6 +827,23 @@ class HFTrainingStore:
             raise AtomicBatchValidation('Stored records.json pages value is invalid.')
 
         page_groups = self._source_page_groups()
+        correction_ids = [str(item.get('item_id') or '') for item in corrected_masks]
+        if len(correction_ids) != len(set(correction_ids)):
+            raise AtomicBatchValidation('Each corrected mask must have a unique item_id.')
+        requested_tile_ids = (
+            set(approve_ids)
+            | set(quarantine_ids)
+            | set(correction_ids)
+        )
+        protected_tile_ids = {
+            iid for iid in requested_tile_ids
+            if isinstance(items.get(iid), dict)
+            and items[iid].get('role') in {'regression', 'independent'}
+        }
+        if protected_tile_ids:
+            raise AtomicBatchValidation(
+                'Protected regression/independent evidence cannot be batch-disposed or corrected.'
+            )
         selected_pages = set(approve_pages) | set(quarantine_pages)
         if selected_pages & set(approve_ids + quarantine_ids):
             raise AtomicBatchValidation('A page cannot be combined with tile decisions in the same Save.')
@@ -889,12 +935,10 @@ class HFTrainingStore:
                 changed += 1
             changed_pages += 1
 
-        corrected_ids: set[str] = set()
         for correction in corrected_masks:
             iid = str(correction.get('item_id') or '')
-            if not iid or iid in corrected_ids:
+            if not iid:
                 raise AtomicBatchValidation('Each corrected mask must have a unique item_id.')
-            corrected_ids.add(iid)
             if iid in quarantine_ids:
                 raise AtomicBatchValidation('Corrected masks cannot be quarantined in the same Save.')
 

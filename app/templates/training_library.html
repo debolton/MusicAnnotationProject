@@ -185,7 +185,7 @@
             <div class="panel-heading">
 
                 <div class="panel-number">
-                    01
+                    02
                 </div>
 
                 <div>
@@ -640,8 +640,8 @@
             individual tile decisions when the staged batch is saved.
         </p>
         <footer>
-            <button type="button" onclick="stagePageDisposition('quarantined')">Quarantine page</button>
-            <button type="button" class="button button--primary" onclick="stagePageDisposition('approved')">Approve whole page</button>
+            <button id="quarantine-source-page" type="button" disabled onclick="stagePageDisposition('quarantined')">Quarantine page</button>
+            <button id="approve-source-page" type="button" class="button button--primary" disabled onclick="stagePageDisposition('approved')">Approve whole page</button>
         </footer>
     </dialog>
 
@@ -654,7 +654,7 @@
          ====================================================== -->
 
     <script src="/static/common.js"></script>
-    <script src="/static/yolo-library/library.js?v=20261206-9"></script>
+    <script src="/static/yolo-library/library.js?v=20270101-1"></script>
 
     <script
         src="/static/control-centre/suite-nav.js"

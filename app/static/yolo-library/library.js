@@ -16,6 +16,7 @@ let state = {
 
 let active = null;
 let activePage = null;
+let activePagePreviewReady = false;
 
 const staged = new Map();
 const stagedPages = new Map();
@@ -263,7 +264,7 @@ function sourcePageMarkup(page) {
           </button>
         </div>
         ${page.protected ? '<p class="protected-warning">Protected evidence cannot be re-approved.</p>' : ''}
-        ${!page.preview_ready ? '<p class="training-card__issue">Tile coordinates are incomplete; page preview is unavailable.</p>' : ''}
+        ${!page.preview_ready ? `<p class="training-card__issue">Whole page cannot be safely composed; page provenance, tile coordinates or expected tile coverage is incomplete${page.expected_tile_count ? ` (${page.tile_count} of ${page.expected_tile_count} tiles found)` : ''}.</p>` : ''}
       </div>
     </article>
   `;
@@ -291,13 +292,20 @@ function openSourcePage(page) {
     msg('Whole-page review dialog is missing from the page.');
     return;
   }
+  activePagePreviewReady = false;
+  $('approve-source-page').disabled = true;
+  $('quarantine-source-page').disabled = true;
   $('source-page-title').textContent = page.sample_id || page.id;
   image.alt = `Whole-page image and mask for ${page.sample_id || page.id}`;
   image.src = sourcePagePreviewUrl(page);
   image.onload = () => {
+    activePagePreviewReady = true;
     details.textContent = `${image.naturalWidth} × ${image.naturalHeight} pixels · ${page.tile_count} training tiles`;
+    $('approve-source-page').disabled = page.protected;
+    $('quarantine-source-page').disabled = page.protected;
   };
   image.onerror = () => {
+    activePagePreviewReady = false;
     details.textContent = 'Whole-page preview could not be composed.';
   };
   dialog.showModal();
@@ -305,6 +313,10 @@ function openSourcePage(page) {
 
 function stagePageDisposition(status) {
   if (!activePage || activePage.protected || saveBusy) return;
+  if (!activePagePreviewReady) {
+    msg('Page review is disabled until the complete image and mask preview has loaded.');
+    return;
+  }
   if (!stagedRevisionMatches()) {
     msg('The staged revision does not match the current library. Resolve the conflict before changing decisions.');
     return;

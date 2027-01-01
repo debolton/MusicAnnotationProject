@@ -129,6 +129,30 @@ def test_whole_page_preview_composes_tile_images_and_masks(monkeypatch):
     assert response.headers["X-Page-Tiles"] == "2"
 
 
+def test_incomplete_manifest_tile_set_cannot_be_reviewed():
+    store, _, _ = page_store()
+    store.inventory_data["expected_page_tiles"] = {"page-123": 3}
+
+    page = store.source_pages(limit=50, status_filter="all")["pages"][0]
+
+    assert page["tile_count"] == 2
+    assert page["expected_tile_count"] == 3
+    assert page["preview_ready"] is False
+
+
+def test_tile_under_manifest_layout_without_page_provenance_is_not_reviewable():
+    store = MemoryTrainingStore(
+        ["page_objects/page-123/dataset/images/candidates/tile.jpg"],
+        {},
+        {"items": {}, "pages": {}},
+    )
+
+    page = store.source_pages(limit=50, status_filter="all")["pages"][0]
+
+    assert page["provenance_missing"] is True
+    assert page["preview_ready"] is False
+
+
 def test_page_approval_reapproves_all_child_tiles_in_one_commit():
     store, sample_id, paths = page_store()
     store.records_data = {
@@ -175,3 +199,48 @@ def test_page_review_refuses_protected_holdouts():
             note="Whole page reviewed",
             request_id="request-123",
         )
+
+
+def test_tile_batch_api_cannot_change_protected_holdouts():
+    store, _, paths = page_store(protected=True)
+
+    with pytest.raises(AtomicBatchValidation, match="Protected"):
+        store.save_review_batch_atomic(
+            approve_ids=[item_id(paths[0])],
+            quarantine_ids=[],
+            approve_pages=[],
+            quarantine_pages=[],
+            corrected_masks=[],
+            expected_revision="revision-123",
+            note="Protected tile",
+            request_id="request-789",
+        )
+
+
+def test_later_tile_decision_invalidates_the_page_review():
+    store, sample_id, paths = page_store()
+    store.records_data = {
+        "items": {
+            item_id(paths[0]): {"status": "approved"},
+            item_id(paths[1]): {"status": "approved"},
+        },
+        "pages": {sample_id: {"status": "approved"}},
+    }
+
+    store.save_review_batch_atomic(
+        approve_ids=[item_id(paths[0])],
+        quarantine_ids=[],
+        approve_pages=[],
+        quarantine_pages=[],
+        corrected_masks=[],
+        expected_revision="revision-123",
+        note="Tile was changed",
+        request_id="request-456",
+    )
+
+    saved = next(
+        json.loads(operation.path_or_fileobj)
+        for operation in store.operations
+        if operation.path_in_repo == "records.json"
+    )
+    assert saved["pages"][sample_id]["status"] == "needs_review"
