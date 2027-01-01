@@ -173,7 +173,8 @@ def train_fold(
  bytes_required=int(len(dataset))*11*33*33*4
  if on_diagnostics:on_diagnostics({"phase":"memory_assessment","samples":len(dataset),"tensor_bytes_float32":bytes_required,"tensor_gib_float32":round(bytes_required/1073741824,3),"cache_implemented":False})
  loader=DataLoader(dataset,batch_sampler=sampler,num_workers=0,
-                   collate_fn=batch_collator(dataset,provider,cache_enabled,cache_upload,cache_event,diag),pin_memory=False)
+                   collate_fn=batch_collator(dataset,provider,cache_enabled,cache_upload,cache_event,diag),
+                   pin_memory=str(device).startswith('cuda'))
  import time
  history=[]
  is_cuda=str(device).startswith('cuda')

@@ -26,7 +26,10 @@ completed batches out of the epoch total for both OOF folds and the whole
 model. Held-out scoring remains serial.
 
 All three trainers use the shared GPU lock and show live loss while an epoch
-is running. They keep detached batch losses on the GPU and read their weighted
+is running. Their CPU prefetch workers pin training inputs and labels for
+non-blocking CUDA transfers; the existing bounded prefetch and GPU lock remain
+in place. CPU-only training does not pin memory. They keep detached batch
+losses on the GPU and read their weighted
 mean only for live updates and at epoch end. p_print retains a synchronization
 before releasing its per-batch GPU lock; N88 holds the lock for each model's
 training and held-out scoring. Status snapshots are uploaded by a background

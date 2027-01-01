@@ -269,10 +269,15 @@ def test_t1_cuda_training_reads_weighted_loss_once_per_epoch(monkeypatch, with_t
     class Tensor:
         def __init__(self, value):
             self.value = np.asarray(value)
-        def to(self, device=None, dtype=None):
+        def to(self, device=None, dtype=None, non_blocking=False):
             if dtype is not None:
                 return Tensor(self.value.astype(dtype))
             assert device == 'cuda'
+            if getattr(self, 'pinned', False):
+                assert non_blocking
+            return self
+        def pin_memory(self):
+            self.pinned = True
             return self
         def detach(self):
             return Tensor(self.value)
@@ -543,6 +548,29 @@ def test_t1_prefetch_prepares_next_batch_during_consumer_work(monkeypatch):
         x, y, _ = next(iterator)
         assert x.tolist() == y.tolist() == [512]
         assert list(iterator) == []
+
+
+def test_t1_pins_inputs_and_labels_in_prefetch_thread(monkeypatch):
+    import sys
+    import threading
+    from types import SimpleNamespace
+
+    pinned = []
+    class Tensor:
+        def __init__(self, value):
+            self.value = value
+        def pin_memory(self):
+            pinned.append(threading.get_ident())
+            return self
+    monkeypatch.setitem(sys.modules, 'torch', SimpleNamespace(from_numpy=Tensor))
+    monkeypatch.setattr(service, 'gather', lambda frame, views, batch: batch.copy())
+    with service.prefetch_cpu_batches(
+            service.t1_batches(None, None, np.arange(2), np.array([0., 1.]), pin_memory=True),
+            max_prefetch=1) as batches:
+        x, labels, _ = next(iter(batches))
+        np.testing.assert_array_equal(x.value, [0, 1])
+        np.testing.assert_array_equal(labels.value, [0., 1.])
+    assert len(pinned) == 2 and all(thread != threading.get_ident() for thread in pinned)
 
 
 def test_t1_prefetch_propagates_preparation_errors(monkeypatch):

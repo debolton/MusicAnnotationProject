@@ -407,11 +407,16 @@ class _PageCache:
 
 
 def _prefetched(pages, frame, order):
-    """Yield (start, patches) while the next batch is built on a worker thread."""
+    """Yield pinned inputs and labels while the next batch is built on a worker."""
+    import torch
     starts = list(range(0, len(order), BATCH_SIZE))
+    labels = frame.label.to_numpy(np.int64)
 
     def build(index):
-        return pages.patches(frame.iloc[order[starts[index]:starts[index] + BATCH_SIZE]])
+        batch = order[starts[index]:starts[index] + BATCH_SIZE]
+        inputs = torch.from_numpy(pages.patches(frame.iloc[batch])).pin_memory()
+        targets = torch.from_numpy(labels[batch]).pin_memory()
+        return inputs, targets
 
     with ThreadPoolExecutor(max_workers=1) as loader:
         pending = loader.submit(build, 0)
@@ -466,7 +471,7 @@ def _train_model_locked(frame, pages, train_idx, epochs, cancelled, report, tag,
         wait_seconds = transfer_seconds = compute_seconds = loss_seconds = callback_seconds = 0.0
         forward_seconds = backward_seconds = optimizer_seconds = readback_seconds = 0.0
         finished = epoch_started
-        for number, (start, patches) in enumerate(_prefetched(pages, frame, order), 1):
+        for number, (start, (patches, targets)) in enumerate(_prefetched(pages, frame, order), 1):
             if cancelled():
                 raise RuntimeError('Cancelled')
             batch = order[start:start + BATCH_SIZE]
@@ -474,8 +479,8 @@ def _train_model_locked(frame, pages, train_idx, epochs, cancelled, report, tag,
             wait_seconds += loaded - finished
             if profile:
                 profile.start(number)
-            inputs = torch.from_numpy(patches).to(device)
-            labels = torch.from_numpy(y[batch]).to(device)
+            inputs = patches.to(device, non_blocking=True)
+            labels = targets.to(device, non_blocking=True)
             if profile:
                 profile.transfer_complete()
             computing = time.perf_counter()

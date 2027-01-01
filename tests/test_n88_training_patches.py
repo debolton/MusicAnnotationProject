@@ -77,6 +77,30 @@ def test_n88_window_views_follow_page_cache_eviction(pages, monkeypatch):
     assert ('dataset', 'large') in cache.views
 
 
+def test_n88_prefetch_pins_inputs_and_labels_on_worker(monkeypatch):
+    import sys
+    import threading
+    from types import SimpleNamespace
+
+    pinned = []
+    class Tensor:
+        def __init__(self, value):
+            self.value = value
+        def pin_memory(self):
+            pinned.append(threading.get_ident())
+            return self
+    monkeypatch.setitem(sys.modules, 'torch', SimpleNamespace(from_numpy=Tensor))
+    monkeypatch.setattr(training, 'BATCH_SIZE', 2)
+    frame = pd.DataFrame({'label': [0, 1, 0]})
+    pages = SimpleNamespace(patches=lambda rows: rows.index.to_numpy())
+    batches = list(training._prefetched(pages, frame, np.array([2, 1, 0])))
+    assert [start for start, _ in batches] == [0, 2]
+    np.testing.assert_array_equal(batches[0][1][0].value, [2, 1])
+    np.testing.assert_array_equal(batches[0][1][1].value, [0, 1])
+    np.testing.assert_array_equal(batches[1][1][1].value, [0])
+    assert len(pinned) == 4 and all(thread != threading.get_ident() for thread in pinned)
+
+
 @pytest.mark.parametrize('y,x', [(20, 20), (0, 0)])
 def test_n88_window_patches_reject_nonfinite_values(pages, y, x):
     cache, _ = pages
@@ -108,8 +132,9 @@ def test_n88_live_loss_and_gpu_lock(monkeypatch, live_interval, expected_reads):
     class Tensor:
         def __init__(self, value):
             self.value = np.asarray(value)
-        def to(self, device):
+        def to(self, device, non_blocking=False):
             assert calls['locked']
+            assert non_blocking
             return self
         def backward(self):
             assert calls['locked']
@@ -175,7 +200,9 @@ def test_n88_live_loss_and_gpu_lock(monkeypatch, live_interval, expected_reads):
     monkeypatch.setattr(training, 'BATCH_SIZE', 2)
     monkeypatch.setattr(training, 'LIVE_INTERVAL', live_interval)
     monkeypatch.setattr(training, '_prefetched', lambda pages, frame, order: (
-        (start, np.zeros(min(2, len(order) - start))) for start in range(0, len(order), 2)))
+        (start, (Tensor(np.zeros(min(2, len(order) - start))),
+                 Tensor(frame.label.to_numpy()[order[start:start + 2]])))
+        for start in range(0, len(order), 2)))
     frame = pd.DataFrame({'label': [0, 1, 0, 1, 0]})
     pages = types.SimpleNamespace(fetches=0, fetch_seconds=0)
     updates, timings = [], []
