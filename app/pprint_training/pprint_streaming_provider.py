@@ -11,12 +11,9 @@ class StreamingPageProvider:
         self.cancel=should_cancel;self.progress=progress
         self.memory_limit=int(os.getenv('PPRINT_PAGE_MEMORY_LIMIT_MB','2048'))*1024*1024
         self.max_pages=max(1,int(os.getenv('PPRINT_MAX_RESIDENT_PAGES','64')))
-        self.disk_limit=int(os.getenv('PPRINT_PADDED_DISK_LIMIT_MB','4096'))*1024*1024
-        if self.disk_limit<=0:raise ValueError('PPRINT_PADDED_DISK_LIMIT_MB must be positive')
-        self.disk_pages=OrderedDict();self.disk_bytes=0
-        self.pages=OrderedDict();self.cache_bytes=0;self.downloads=0;self._verified_paths=set()
+        self.pages=OrderedDict();self.patch_cache={};self._tensor=False;self.cache_bytes=0;self.downloads=0;self._verified_paths=set()
         self._stats={'page_cache_hits':0,'page_cache_misses':0,'page_cache_evictions':0,
-                     'padded_disk_hits':0,'padded_disk_builds':0,'padded_disk_evictions':0,
+                     'patch_cache_hits':0,'patch_cache_misses':0,
                      'page_load_seconds':0.,'patch_extract_seconds':0.}
         self.folder=Path(tempfile.mkdtemp(prefix='pprint-pages-'))
     def cache_stats(self):
@@ -62,13 +59,7 @@ class StreamingPageProvider:
             if self.progress:self.progress(archive_downloads=self.downloads,last_archive_seconds=round(time.monotonic()-started,2))
         finally:tmp.unlink(missing_ok=True)
         return path
-    def _mapped_page(self,ds,page):
-        ident=(ds,page)
-        if ident in self.disk_pages:
-            self._stats['padded_disk_hits']+=1
-            self.disk_pages.move_to_end(ident)
-            paths,_=self.disk_pages[ident]
-            return {k:np.load(path,mmap_mode='r',allow_pickle=False) for k,path in paths.items()}
+    def _padded_page(self,ds,page):
         path=self._disk(ds,page)
         with np.load(path,allow_pickle=False) as z:
             if set(z.files)!=set(self.channels):raise RuntimeError('Channel schema mismatch')
@@ -78,30 +69,7 @@ class StreamingPageProvider:
         size=sum(a.nbytes for a in result.values())
         if size>self.memory_limit:
             raise MemoryError(f'Page needs {size} bytes, exceeding {self.memory_limit} byte memory cap')
-        directory=self.folder/(path.stem+'-padded')
-        directory.mkdir()
-        paths={}
-        try:
-            for index,k in enumerate(self.channels):
-                self._check()
-                target=directory/f'{index}.npy'
-                np.save(target,result[k],allow_pickle=False)
-                paths[k]=target
-            disk_size=sum(p.stat().st_size for p in paths.values())
-            if disk_size>self.disk_limit:
-                raise MemoryError(f'Padded page needs {disk_size} bytes, exceeding {self.disk_limit} byte disk cap')
-            while self.disk_pages and self.disk_bytes+disk_size>self.disk_limit:
-                _,(old_paths,old_size)=self.disk_pages.popitem(last=False)
-                shutil.rmtree(next(iter(old_paths.values())).parent)
-                self.disk_bytes-=old_size
-                self._stats['padded_disk_evictions']+=1
-            mapped={k:np.load(p,mmap_mode='r',allow_pickle=False) for k,p in paths.items()}
-        except BaseException:
-            shutil.rmtree(directory)
-            raise
-        self.disk_pages[ident]=(paths,disk_size);self.disk_bytes+=disk_size
-        self._stats['padded_disk_builds']+=1
-        return mapped
+        return result
     def _page(self,ds,page):
         ident=(str(ds),str(page))
         if ident in self.pages:
@@ -110,22 +78,47 @@ class StreamingPageProvider:
         self._stats['page_cache_misses']+=1
         started=time.perf_counter()
         self._check()
-        result=self._mapped_page(*ident)
+        result=self._padded_page(*ident)
         size=sum(a.nbytes for a in result.values())
         while self.pages and (len(self.pages)>=self.max_pages or self.cache_bytes+size>self.memory_limit):
-            _,(_,old)=self.pages.popitem(last=False);self.cache_bytes-=old
+            old_ident,(_,old)=self.pages.popitem(last=False);self.cache_bytes-=old
+            self._drop_patches(old_ident)
             self._stats['page_cache_evictions']+=1
         self.pages[ident]=(result,size);self.cache_bytes+=size
         self._stats['page_load_seconds']+=time.perf_counter()-started
         return result
+    def _drop_patches(self,ident):
+        entry=self.patch_cache.pop(ident,None)
+        if entry:self.cache_bytes-=entry[1]
     def __call__(self,ds,page):return self._page(ds,page)
     def get_patches(self,ds,page,ys,xs):
-        page=self._page(ds,page)
+        ident=(str(ds),str(page))
+        page=self._page(*ident)
         started=time.perf_counter()
-        result=self.patches(page,ys,xs)
+        ys=np.asarray(ys,dtype=np.intp);xs=np.asarray(xs,dtype=np.intp)
+        store=self.patch_cache.setdefault(ident,[{},0])
+        windows=store[0]
+        keys=list(zip(ys.tolist(),xs.tolist()))
+        missing=[i for i,k in enumerate(keys) if k not in windows]
+        self._stats['patch_cache_hits']+=len(keys)-len(missing)
+        self._stats['patch_cache_misses']+=len(missing)
+        if missing:
+            fresh=self.patches(page,ys[missing],xs[missing])
+            self._tensor=hasattr(fresh,'numpy');fresh=fresh.numpy() if self._tensor else np.asarray(fresh)
+            for j,i in enumerate(missing):
+                if keys[i] in windows:continue
+                if self.cache_bytes+fresh[j].nbytes>self.memory_limit:break
+                windows[keys[i]]=fresh[j].copy();store[1]+=fresh[j].nbytes;self.cache_bytes+=fresh[j].nbytes
+            fresh_pos={i:j for j,i in enumerate(missing)}
+        else:fresh_pos={}
+        out=np.empty((len(keys),)+(next(iter(windows.values())).shape if windows else fresh.shape[1:]),np.float32) if keys else np.empty((0,11,33,33),np.float32)
+        for i,k in enumerate(keys):
+            out[i]=fresh[fresh_pos[i]] if i in fresh_pos else windows[k]
         self._stats['patch_extract_seconds']+=time.perf_counter()-started
-        return result
+        if self._tensor:
+            import torch
+            return torch.from_numpy(out)
+        return out
     def close(self):
-        self.pages.clear();self.cache_bytes=0
-        self.disk_pages.clear();self.disk_bytes=0
+        self.pages.clear();self.patch_cache.clear();self.cache_bytes=0
         shutil.rmtree(self.folder,ignore_errors=True)
