@@ -1,0 +1,49 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const test = require('node:test');
+const vm = require('node:vm');
+
+test('T1 batch progress is shown only during the current training epoch', async () => {
+  const elements = {};
+  const element = id => elements[id] ||= {
+    textContent: '', handlers: {}, children: [],
+    addEventListener(name, handler) { this.handlers[name] = handler; },
+    replaceChildren(...children) { this.children = children; },
+    append(...children) { this.children.push(...children); },
+  };
+  let tick;
+  let status = {
+    state: 'running', stage: 'training_batch', training_phase: 'oof',
+    fold: 2, folds_total: 10, epoch: 3, epochs_total: 10,
+    batch: 7, batches: 20, training_timing_last_epoch: {},
+  };
+  const api = async path => {
+    if (path === 'datasets') return {datasets: []};
+    if (path === 'runs') return {runs: [], active: [{run_id: 'run'}]};
+    if (path === 'stages') return [];
+    if (path === 'runs/run') return status;
+    throw new Error('Unexpected request: ' + path);
+  };
+  vm.runInNewContext(fs.readFileSync('app/static/premove-training/premove_training.js', 'utf8'), {
+    document: {
+      getElementById: element, querySelectorAll: () => [],
+      createElement: () => element('created'),
+      createTextNode: text => text,
+    },
+    AppCommon: {apiClient: () => api},
+    setInterval: callback => { tick = callback; return 1; },
+    clearInterval: () => {},
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  await tick();
+  assert.match(element('train-status').textContent, /fold 2\/10 · epoch 3\/10 · batch 7\/20/);
+
+  status = {...status, training_phase: 'whole_model', fold: null, epoch: 1, batch: 0};
+  await tick();
+  assert.match(element('train-status').textContent, /Training whole-cohort model · epoch 1\/10 · batch 0\/20/);
+  assert.doesNotMatch(element('train-status').textContent, /fold/);
+
+  status = {...status, stage: 'scoring_heldout', batch: 20};
+  await tick();
+  assert.doesNotMatch(element('train-status').textContent, /epoch|batch/);
+});

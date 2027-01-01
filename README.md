@@ -15,6 +15,15 @@ The interface calls the YOLO annotation detector **annotation detection**,
 **contextual cleanup**. Existing API routes, dataset identifiers, and model
 artifacts retain their technical names.
 
+The residual removal T1 trainer prepares the next batch of CPU patches while
+the current batch trains on CUDA. Its epoch timing records report
+`patch_cpu_seconds` as total preparation time and `batch_wait_seconds` as
+consumer time waiting for batches; preparation can overlap transfer and GPU
+compute, so these durations must not be added together. The bounded prefetch
+holds at most one prepared batch ahead. During training, the status shows
+completed batches out of the epoch total for both OOF folds and the whole
+model. Held-out scoring remains serial.
+
 # MART page comparison
 
 The menu's **6. MART page comparison** opens the CPU B0–B5 diagnostic runner

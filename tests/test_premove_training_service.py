@@ -106,6 +106,9 @@ def test_b1_training_persists_fold_and_whole_model_timing(monkeypatch):
     assert records[-1]['training_phase'] == 'whole_model'
     assert len({record['attempt_id'] for record in records}) == 1
     assert len([update for update in updates if 'training_timing_last_epoch' in update]) == 11
+    whole = next(update for update in updates if update.get('stage') == 'training_whole_model')
+    assert whole['training_phase'] == 'whole_model' and whole['fold'] is None
+    assert whole['batch'] == whole['batches'] == 0
 
 
 def test_singleton_candidates_are_not_removed():
@@ -127,13 +130,102 @@ def test_patches_are_centred_and_padded_with_paper():
     assert patches[0, 0, 0, 0] == 1 and patches[0, 0, c, c] == 0
 
 
-def test_t1_runs_end_to_end():
+def test_t1_runs_end_to_end(monkeypatch):
     import pytest
-    pytest.importorskip('torch')
+    torch = pytest.importorskip('torch')
+    monkeypatch.setattr(torch.cuda, 'is_available', lambda: False)
     frame = synthetic(groups=4, per_group=40).assign(dataset_id='d')
     pages = {('d', f'p{g}'): np.full((20, 20), 255, np.uint8) for g in range(4)}
-    scores = service.t1_fit_predict(frame, pages, epochs=1)(np.arange(80), np.arange(80, 160))
+    timings, updates = [], []
+    scores = service.t1_fit_predict(frame, pages, epochs=1, timing=timings.append,
+                                    report=lambda **fields: updates.append(fields))(
+        np.arange(80), np.arange(80, 160))
     assert scores.shape == (80,) and ((scores >= 0) & (scores <= 1)).all()
+    assert timings[0]['timings_overlap'] is False
+    assert 'batch_wait_seconds' not in timings[0]
+    assert [(u['batch'], u['batches']) for u in updates if 'batch' in u] == [(0, 1), (1, 1)]
+
+
+def test_t1_batch_progress_is_throttled_and_resets_each_epoch(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(service.time, 'monotonic', lambda: now[0])
+    updates = []
+    progress = service.t1_batch_progress(lambda **fields: updates.append(fields), 1, 3)
+    now[0] = 1.0
+    progress(1)
+    now[0] = 2.0
+    progress(2)
+    now[0] = 4.0
+    progress(3)
+    service.t1_batch_progress(lambda **fields: updates.append(fields), 2, 3)
+    assert [(u['epoch'], u['batch'], u['batches']) for u in updates] == [
+        (1, 0, 3), (1, 2, 3), (2, 0, 3)]
+
+
+def test_t1_prefetch_prepares_next_batch_during_consumer_work(monkeypatch):
+    import sys
+    import threading
+    from types import SimpleNamespace
+    monkeypatch.setitem(sys.modules, 'torch', SimpleNamespace(from_numpy=lambda value: value))
+    second_started, release = threading.Event(), threading.Event()
+    order = np.arange(513)
+    labels = order.astype(np.float32)
+
+    def gather(frame, stacks, batch):
+        if batch[0] == 512:
+            second_started.set()
+            if not release.wait(5):
+                raise TimeoutError('Consumer did not release the second batch')
+        return batch.copy()
+
+    monkeypatch.setattr(service, 'gather', gather)
+    with service.prefetch_cpu_batches(service.t1_batches(None, None, order, labels), max_prefetch=1) as batches:
+        iterator = iter(batches)
+        try:
+            x, y, duration = next(iterator)
+            assert second_started.wait(5)
+            assert x.tolist() == y.tolist() == order[:512].tolist()
+            assert duration >= 0
+        finally:
+            release.set()
+        x, y, _ = next(iterator)
+        assert x.tolist() == y.tolist() == [512]
+        assert list(iterator) == []
+
+
+def test_t1_prefetch_propagates_preparation_errors(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    import pytest
+    monkeypatch.setitem(sys.modules, 'torch', SimpleNamespace(from_numpy=lambda value: value))
+    def fail(frame, stacks, batch):
+        raise ValueError('bad patch')
+    monkeypatch.setattr(service, 'gather', fail)
+    with pytest.raises(ValueError, match='bad patch'):
+        with service.prefetch_cpu_batches(
+                service.t1_batches(None, None, np.arange(1), np.zeros(1)), max_prefetch=1) as batches:
+            list(batches)
+
+
+def test_t1_cuda_prefetch_matches_serial_training(monkeypatch):
+    import contextlib
+    import pytest
+    torch = pytest.importorskip('torch')
+    if not torch.cuda.is_available():
+        pytest.skip('CUDA required')
+    frame = synthetic(groups=2, per_group=260).assign(dataset_id='d')
+    pages = {('d', f'p{g}'): np.full((50, 10), 255, np.uint8) for g in range(2)}
+    train, test = np.arange(513), np.arange(513, 520)
+    timings, updates = [], []
+    prefetched = service.t1_fit_predict(frame, pages, epochs=1, timing=timings.append,
+                                        report=lambda **fields: updates.append(fields))(train, test)
+    monkeypatch.setattr(service, 'prefetch_cpu_batches', lambda batches, max_prefetch: contextlib.nullcontext(batches))
+    serial = service.t1_fit_predict(frame, pages, epochs=1)(train, test)
+    np.testing.assert_allclose(prefetched, serial, rtol=1e-5, atol=1e-6)
+    assert timings[0]['timings_overlap'] is True
+    assert timings[0]['batch_wait_seconds'] >= 0
+    assert next(u for u in updates if u.get('stage') == 'training_batch')['batches'] == 2
+    assert next(u for u in updates if u.get('stage') == 'epoch_complete')['batch'] == 2
 
 
 def test_wilson_upper_is_above_the_observed_rate():
