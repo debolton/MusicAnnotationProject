@@ -197,8 +197,7 @@
     if (run.batches) detail.push(`batch ${run.batch || 0}/${run.batches}`);
     if (run.samples_per_second) detail.push(`${Number(run.samples_per_second).toLocaleString()} samples/s`);
     if (run.loss != null) {
-      const label = run.loss_is_live === false && run.batch < run.batches ? 'last epoch loss' : 'loss';
-      detail.push(`${label} ${Number(run.loss).toFixed(4)}`);
+      detail.push(`loss ${Number(run.loss).toFixed(4)}`);
     }
     if (run.model_eta_seconds !== undefined && run.stage === 'training') {
       detail.push(`model ETA ${duration(run.model_eta_seconds)}`);

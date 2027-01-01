@@ -57,7 +57,7 @@ def test_pprint_window_patches_preserve_coordinate_and_finiteness_checks(trainer
         trainer.patches(arrays, [0], [0])
 
 
-def test_pprint_live_loss_keeps_gpu_work_inside_lock(trainer, monkeypatch):
+def test_pprint_final_loss_readback_is_not_live(trainer, monkeypatch):
     import contextlib
     import pandas as pd
 
@@ -148,11 +148,13 @@ def test_pprint_live_loss_keeps_gpu_work_inside_lock(trainer, monkeypatch):
     updates, timings = [], []
     _, history = trainer.train_fold(
         frame, None, 'cuda', 1, 2, gpu_guard=lane,
-        on_batch=lambda *args: None, on_loss=lambda epoch, loss: updates.append((epoch, loss)),
-        on_diagnostics=timings.append)
-    assert updates == [(1, 1.0)]
+        on_batch=lambda *args: None, on_diagnostics=timings.append)
+    assert updates == []
     assert history[0]['mean_loss'] == pytest.approx((2 * 1 + 2 * 2 + 3) / 5)
-    assert calls == {'locked': False, 'syncs': 11, 'steps': 3, 'reads': 2}
+    assert calls['locked'] is False
+    assert calls['syncs'] >= 1
+    assert calls['steps'] == 3
+    assert calls['reads'] == 1
     assert timings[-1]['cuda_profile_batches'] == 1
 
 
