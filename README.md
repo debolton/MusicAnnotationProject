@@ -25,6 +25,12 @@ holds at most one prepared batch ahead. During training, the status shows
 completed batches out of the epoch total for both OOF folds and the whole
 model. Held-out scoring remains serial.
 
+T1 timing records also include progress callback and other serial wall time,
+plus CUDA stream intervals sampled on the first batch and every 64 batches
+thereafter. The `cuda_profile_*_stream_seconds` fields are totals for those
+sampled batches, not the whole epoch; stream intervals may include idle time
+and add a synchronization for each sampled transfer.
+
 The print detection trainer also gathers patches from sliding-window views.
 The contextual cleanup trainer uses views for interior patches and retains
 reflected extraction at page edges; its memory-mapped page cache remains bounded.
