@@ -59,6 +59,8 @@ def start(s3,bucket,cohort_id,runner,epochs=12,batch=32,max_folds=None,resume_ru
         raise ValueError('Final jobs do not support fold testing or resume')
     # Validate cohort before scheduling; Doyen's one group is blocked.
     definition={'source_groups':0} if defer_cohort_check and resume_run_id else cohort.load(s3,bucket,cohort_id)[0]
+    if 'source_group_intended_uses' in definition:
+        cohort.assert_training_purposes(definition)
     if fold_mode not in ('logo','grouped10','c1_grouped10'):raise ValueError('Invalid fold mode')
     if resume_run_id and not cohort.HEX.fullmatch(resume_run_id):raise ValueError('Invalid resume run')
     jid=uuid.uuid4().hex+uuid.uuid4().hex

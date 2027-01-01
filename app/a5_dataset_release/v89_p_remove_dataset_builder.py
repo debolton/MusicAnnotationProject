@@ -89,6 +89,8 @@ def build(source, out, operator_path, print_bundle, remove_bundle, device='cpu')
                 'Unsafe page ID')
         group = str(meta.get('source_group', '')).strip()
         require(group and meta.get('role') == 'development', f'{page}: not an approved development role')
+        require(meta.get('intended_use') == 'model_training',
+                f'{page}: source is not designated for general model training')
         observed = image(p / 'observed.png')
         seed = image(p / 'reviewed_seed.png')
         require(observed.shape == seed.shape, f'{page}: observed/mask mismatch')
@@ -103,7 +105,8 @@ def build(source, out, operator_path, print_bundle, remove_bundle, device='cpu')
         base.insert(1, 'source_group', group)
         predictors.append(base)
         incumbent.append(features[['page', 'y', 'x'] + INCUMBENT_COLUMNS])
-        audit.append({'page': page, 'source_group': group, 'candidates': len(features),
+        audit.append({'page': page, 'source_group': group,
+                      'intended_use': meta['intended_use'], 'candidates': len(features),
                       'observed_sha256': sha(p / 'observed.png'),
                       'observed_pixels_sha256': hashlib.sha256(observed.tobytes()).hexdigest(),
                       'incumbent_safe_remove': int(features.safe_remove.sum()) if len(features) else 0})
@@ -157,6 +160,9 @@ def build(source, out, operator_path, print_bundle, remove_bundle, device='cpu')
                 'label_mapping': LABELS,
                 'registration_boundary_exclusion': 'NOT_APPLIED',
                 'candidate_pages': len(page_inputs), 'candidates': len(frame),
+                'source_group_intended_uses': {
+                    row['source_group']: 'model_training' for row in audit
+                },
                 'source_groups': int(frame.source_group.nunique()) if len(frame) else 0}
     if not parts:
         manifest['status'] = 'NO_CANDIDATES'

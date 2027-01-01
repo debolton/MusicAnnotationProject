@@ -44,11 +44,24 @@ def committed(s3, bucket, dataset_id):
     manifest = json.loads(get(s3, bucket, base + 'dataset_manifest.json', files['dataset_manifest.json']))
     if (manifest.get('schema') != 'v89-premove-dataset-v1' or
             manifest.get('status') != 'BUILD_COMPLETE_TRAINING_BLOCKED' or
-            manifest.get('development_only') is not True):
+            manifest.get('development_only') is not True or
+            not isinstance(manifest.get('source_group_intended_uses'), dict) or
+            not manifest['source_group_intended_uses'] or
+            any(value != 'model_training'
+                for value in manifest['source_group_intended_uses'].values())):
         raise ValueError('Dataset is not a trainable p_remove build')
     lock = json.loads(get(s3, bucket, base + 'observable_lock.json', files['observable_lock.json']))
     if lock.get('truth_read') is not False or manifest.get('observable_lock_sha256') != files['observable_lock.json']:
         raise ValueError('Observable lock is inconsistent')
+    if (not isinstance(lock.get('pages'), list) or not lock['pages']
+            or len({row.get('page') for row in lock['pages'] if isinstance(row, dict)})
+            != len(lock['pages'])
+            or any(not isinstance(row, dict)
+                   or not isinstance(row.get('source_group'), str)
+                   or row.get('intended_use') != 'model_training'
+                   or manifest['source_group_intended_uses'].get(row.get('source_group')) != 'model_training'
+                   for row in lock['pages'])):
+        raise ValueError('Source-purpose provenance is missing or invalid')
     if lock.get('spec_lock_id') != spec.spec_lock_id():
         raise ValueError('Dataset was built under a different p_remove specification')
     predictors = get(s3, bucket, base + 'candidate_predictors.parquet', files['candidate_predictors.parquet'])
@@ -66,6 +79,10 @@ def committed(s3, bucket, dataset_id):
         raise ValueError('Label count differs from candidate manifest')
     if labels.groupby('page').source_group.nunique().gt(1).any():
         raise ValueError('Page belongs to multiple source groups')
+    locked_groups = {row['page']: row['source_group'] for row in lock['pages']}
+    for page, group in labels[['page', 'source_group']].drop_duplicates().itertuples(index=False, name=None):
+        if locked_groups.get(str(page)) != str(group):
+            raise ValueError('Source-purpose provenance does not match candidate labels')
     return {'dataset_id': dataset_id, 'commit_sha256': sha(raw), 'lock_sha256': files['observable_lock.json'],
             'manifest': manifest, 'observable_lock': lock, 'labels': labels}
 

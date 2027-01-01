@@ -80,6 +80,7 @@ def inspect_cohort(s3,bucket,cohort_id):
     trainable=False
     blocked_reason=None
     try:
+        cohort.assert_training_purposes(definition)
         from . import pprint_fold_plan
         mapping,_=pprint_fold_plan.build(stable,mode='c1_grouped10')
         pprint_fold_plan.calibration_groups(stable,mapping)
@@ -91,6 +92,7 @@ def inspect_cohort(s3,bucket,cohort_id):
     return {'cohort_id':cohort_id,'dataset_ids':[r['dataset_id'] for r in releases],
             'pages':definition['pages'],'source_groups':definition['source_groups'],
             'source_group_names':sorted(eligible.source_group.astype(str).unique().tolist()),
+            'source_group_intended_uses':definition['source_group_intended_uses'],
             'stable_samples':len(stable),'eligible_pixels':len(eligible),
             'trainable':trainable,'training_blocked_reason':blocked_reason,
             'training_authorised':False}
@@ -118,6 +120,7 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
     if not torch.cuda.is_available():raise RuntimeError('Full OOF training requires a CUDA GPU')
     if not 1<=epochs<=12 or not 16<=batch<=512:raise ValueError('Unapproved training settings')
     definition,releases,stable,eligible=cohort.load(s3,bucket,cohort_id)
+    cohort.assert_training_purposes(definition)
     stable=stable.sort_values(['source_group','dataset_id','page','y','x']).reset_index(drop=True)
     eligible=eligible.sort_values(['source_group','dataset_id','page','y','x']).reset_index(drop=True)
     if stable.source_group.nunique()<3:raise ValueError('Three independent groups required')

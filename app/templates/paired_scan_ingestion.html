@@ -96,6 +96,18 @@
                         <input maxlength="120" name="source_group" placeholder="Edition / score family / acquisition cohort" required="" type="text"/>
 </label>
 <label>
+                        Intended use
+
+                        <select name="intended_use" required="">
+                            <option disabled="" selected="" value="">Select intended use</option>
+                            <option value="model_training">General model training</option>
+                            <option value="pprint_final_cnn">P-print Final CNN</option>
+                            <option value="pprint_calibration">P-print calibration</option>
+                            <option value="pprint_threshold">P-print threshold selection</option>
+                            <option value="pprint_comparison">P-print incumbent comparison</option>
+                        </select>
+</label>
+<label>
                         Edition or source (optional)
 
                         <input maxlength="200" name="edition" placeholder="Score title and publisher" type="text"/>

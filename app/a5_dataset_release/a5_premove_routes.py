@@ -47,6 +47,7 @@ def build_premove_from_s3(req: Pages):
                 raise HTTPException(422, 'Invalid page ID')
             m = native.metadata(s3, bucket, req.lock_id, page)
             native.approved(m, page)
+            native.require_intended_use(m, {'model_training'})
             role = str(m.get('role') or m.get('data_role') or '').lower()
             if any(x in role for x in ('independent', 'holdout', 'test')):
                 raise HTTPException(409, f'{page}: independent/test data excluded')
@@ -60,6 +61,7 @@ def build_premove_from_s3(req: Pages):
             (dest / 'metadata.json').write_text(json.dumps({
                 'page': page,
                 'source_group': m['source_group'],
+                'intended_use': m['intended_use'],
                 'role': 'development',
                 'source_lock': req.lock_id,
             }))

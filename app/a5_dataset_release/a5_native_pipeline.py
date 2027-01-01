@@ -27,6 +27,13 @@ from app.dataset_ingestion.config import settings
 
 router = APIRouter(prefix="/api/a5-native", tags=["A5 native release"])
 PREFIX = f"{settings.prefix + '/' if settings.prefix else ''}paired_scan_evidence/v1/releases/"
+INTENDED_USES = {
+    "model_training",
+    "pprint_final_cnn",
+    "pprint_calibration",
+    "pprint_threshold",
+    "pprint_comparison",
+}
 HEX = re.compile(r"^[a-f0-9]{64}$")
 REQUIRED = ("clean.png", "returned_aligned.png", "authoritative_mask.png", "homography.json")
 MAX_BYTES = 40_000_000
@@ -94,6 +101,10 @@ def committed(s3, bucket, lock):
     if (doc.get("schema") != "paired-scans-v1" or doc.get("lock_id") != lock
             or type(doc.get("pages")) is not int or doc["pages"] < 1):
         raise HTTPException(422, "Invalid paired-scans-v1 COMMIT")
+    intended_use = doc.get("intended_use")
+    if intended_use is not None and (
+            not isinstance(intended_use, str) or intended_use not in INTENDED_USES):
+        raise HTTPException(409, "Source release has an invalid intended-use designation")
     return doc
 
 
@@ -128,7 +139,20 @@ def metadata(s3, bucket, lock, page):
     m = json_at(s3, bucket, release_prefix(lock) + "pages/" + page + "/metadata.json")
     if m.get("page") != page or not isinstance(m.get("files"), dict):
         raise HTTPException(422, f"{page}: invalid page metadata")
+    release_use = committed(s3, bucket, lock).get("intended_use")
+    if release_use is not None and m.get("intended_use") != release_use:
+        raise HTTPException(409, f"{page}: intended-use metadata does not match the release")
     return m
+
+
+def require_intended_use(metadata, allowed):
+    intended_use = metadata.get("intended_use")
+    if not isinstance(intended_use, str) or intended_use not in allowed:
+        raise HTTPException(
+            409,
+            f"Source intended use {intended_use or 'unspecified'} is not allowed here",
+        )
+    return intended_use
 
 
 def page_gate(m):

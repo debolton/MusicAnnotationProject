@@ -46,6 +46,7 @@ def build_pprint_from_s3(req: Pages):
             # Exactly the N87 evidence-preparation approval checks.
             # Does not require training_eligibility=ELIGIBLE or automatic_gate=PASS.
             native.approved(m, page)
+            intended_use = native.require_intended_use(m, native.INTENDED_USES)
             role = str(m.get('role') or m.get('data_role') or '').lower()
             if any(x in role for x in ('independent', 'holdout', 'test')):
                 raise HTTPException(409, f'{page}: independent/test data excluded')
@@ -59,6 +60,7 @@ def build_pprint_from_s3(req: Pages):
             (dest / 'metadata.json').write_text(json.dumps({
                 'page': page,
                 'source_group': m['source_group'],
+                'intended_use': intended_use,
                 'role': 'development',
                 'source_lock': req.lock_id,
                 'registration_gate': m.get('registration', {}).get('automatic_gate'),
@@ -73,6 +75,10 @@ def build_pprint_from_s3(req: Pages):
                                       result['observable_lock_sha256']).encode())
             (output / 'source_identity.json').write_text(json.dumps({
                 'source_lock': req.lock_id, 'selected_pages': sorted(req.pages),
+                'intended_uses': sorted({
+                    native.metadata(s3, bucket, req.lock_id, page)['intended_use']
+                    for page in req.pages
+                }),
                 'training_authorised': False}, sort_keys=True))
             selfserve.publish(s3, bucket, PREFIX + identity + '/', output)
             selfserve._invalidate_inventory()

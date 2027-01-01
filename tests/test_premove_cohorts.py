@@ -43,8 +43,10 @@ def put_dataset(s3, seed, groups, operator='op', observed=None):
     labels = pd.DataFrame(rows)
     predictors = labels[['page', 'source_group', 'y', 'x']].assign(candidate_id=labels.candidate_id,
                                                                     p_print=0.5, component_id=1)
-    pages = [{'page': f'{seed}-p{i}', 'observed_sha256': (observed or {}).get(i, hashlib.sha256(f'{seed}{i}'.encode()).hexdigest())}
-             for i in range(len(groups))]
+    pages = [{'page': f'{seed}-p{i}', 'source_group': group,
+              'intended_use': 'model_training',
+              'observed_sha256': (observed or {}).get(i, hashlib.sha256(f'{seed}{i}'.encode()).hexdigest())}
+             for i, group in enumerate(groups)]
     lock = {'truth_read': False, 'spec_lock_id': spec.spec_lock_id(), 'operator_bundle_id': 'b',
             'p_print_bundle_id': 'p', 'remove_bundle_id': 'r', 'pages': pages}
     files = {'observable_lock.json': json.dumps(lock).encode(),
@@ -54,6 +56,7 @@ def put_dataset(s3, seed, groups, operator='op', observed=None):
     digest = lambda raw: hashlib.sha256(raw).hexdigest()
     manifest = {'schema': 'v89-premove-dataset-v1', 'status': 'BUILD_COMPLETE_TRAINING_BLOCKED',
                 'development_only': True, 'candidates': len(labels), 'operator_source_sha256': operator,
+                'source_group_intended_uses': {group: 'model_training' for group in groups},
                 'observable_lock_sha256': digest(files['observable_lock.json'])}
     files['dataset_manifest.json'] = json.dumps(manifest).encode()
     dataset_id = hashlib.sha256(seed.encode()).hexdigest()

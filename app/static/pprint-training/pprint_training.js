@@ -1,4 +1,5 @@
 (()=>{if(window.__pprintTrainerInitialised)return;window.__pprintTrainerInitialised=true;'use strict';const $=id=>document.getElementById(id);let busy=false;
+const intendedUseLabels={model_training:'General model training',pprint_final_cnn:'P-print Final CNN',pprint_calibration:'P-print calibration',pprint_threshold:'P-print threshold selection',pprint_comparison:'P-print incumbent comparison'};
 const api=AppCommon.apiClient('/api/pprint-training/');
 function chosen(){return [...document.querySelectorAll('#dataset-list input:checked')].map(x=>x.value)}
 function update(){const count=document.querySelectorAll('#dataset-list input[type=checkbox]').length;$('select-all').disabled=busy||!count;$('clear-selection').disabled=busy||!count;const n=chosen().length;$('inspect').disabled=busy||n!==1;$('smoke').disabled=busy||n!==1;$('create-cohort').disabled=busy||n<2;$('combined-preflight').disabled=busy;$('combined-train').disabled=busy}
@@ -15,7 +16,11 @@ async function refresh(){
         ? pages.slice(0,3).join(', ')+(pages.length>3?` +${pages.length-3} more`:'')
         : `Dataset ${id.slice(0,8)}`;
       const batchName=typeof detail?.batch_name==='string'?detail.batch_name.trim():'';
-      const name=batchName?`${batchName} · ${pageLabel}`:pageLabel;
+      const sourceUses=[...new Set(Object.values(detail?.source_group_intended_uses||{}))];
+      const purposeLabel=sourceUses.length
+        ? sourceUses.map(use=>intendedUseLabels[use]||'Unknown intended use').join(', ')
+        : 'Purpose unspecified';
+      const name=[batchName,purposeLabel,pageLabel].filter(Boolean).join(' · ');
       return [id,name];
     });
     const counts=new Map();
@@ -101,7 +106,7 @@ $('check-prepare').addEventListener('click',checkPrepare);
  const saved=localStorage.getItem('pprint-preparing-cohort');if(saved&&/^[a-f0-9]{64}$/.test(saved)){$('cohort-id').value=saved;checkPrepare().then(()=>{if(!['COMPLETED','FAILED','CANCELLED'].includes(($('prepare-report').textContent&&JSON.parse($('prepare-report').textContent).state)||''))startPreparePoll()}).catch(()=>{})}
  $('prepare').addEventListener('click',()=>{const id=$('cohort-id').value.trim();if(/^[a-f0-9]{64}$/.test(id))localStorage.setItem('pprint-preparing-cohort',id)});
 function finalRequest(){return {cohort_id:$('training-cohort').value.trim(),auxiliary_cohort_id:$('final-auxiliary-cohort').value.trim(),calibration_groups:$('final-calibration-groups').value.split('\n').map(s=>s.trim()).filter(Boolean),threshold_groups:$('final-threshold-groups').value.split('\n').map(s=>s.trim()).filter(Boolean)}}
-$('final-inspect-cohort').addEventListener('click',async()=>{const id=$('final-auxiliary-cohort').value.trim();if(!/^[a-f0-9]{64}$/.test(id)){$('final-status').textContent='Select an auxiliary cohort';return}try{const d=await api('cohorts/'+id);$('final-status').textContent='Assign all listed source groups to calibration or threshold selection.';$('final-report').textContent=JSON.stringify(d.source_group_names,null,2)}catch(e){$('final-status').textContent='Cannot inspect cohort: '+e.message}});
+$('final-inspect-cohort').addEventListener('click',async()=>{const id=$('final-auxiliary-cohort').value.trim();if(!/^[a-f0-9]{64}$/.test(id)){$('final-status').textContent='Select an auxiliary cohort';return}try{const d=await api('cohorts/'+id),uses=d.source_group_intended_uses||{};const calibration=Object.keys(uses).filter(group=>uses[group]==='pprint_calibration').sort(),threshold=Object.keys(uses).filter(group=>uses[group]==='pprint_threshold').sort();$('final-calibration-groups').value=calibration.join('\n');$('final-threshold-groups').value=threshold.join('\n');$('final-status').textContent='Pre-filled role groups from ingestion designations; verify before training.';$('final-report').textContent=JSON.stringify(d.source_group_names.map(group=>({source_group:group,intended_use:uses[group]||'unspecified'})),null,2)}catch(e){$('final-status').textContent='Cannot inspect cohort: '+e.message}});
 $('combined-preflight').addEventListener('click',()=>execute('combined-preflight','final-status','final-report',()=>api('combined/preflight',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(finalRequest())})));
 $('combined-train').addEventListener('click',async()=>{if(!confirm('Start one paid GPU workflow that runs OOF training and then trains the whole model? Gold-standard data must remain separate.'))return;const d=await execute('combined-train','final-status','final-report',()=>api('combined/train',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(finalRequest())}));if(d?.job_id){$('job-id').value=d.job_id;localStorage.setItem('pprint-active-training-job',d.job_id);startPoll()}});
 $('final-inspect-run').addEventListener('click',()=>{const id=$('final-run-id').value.trim();if(!/^[a-f0-9]{64}$/.test(id)){$('final-status').textContent='Enter a valid final run ID';return}execute('final-inspect-run','final-status','final-report',()=>api('final/runs/'+id))});

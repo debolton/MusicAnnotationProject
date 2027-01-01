@@ -16,6 +16,8 @@ import pandas as pd
 import sys
 
 CHANNELS=('obs','norm','mask','depth','horizontal','vertical','compact','preserve','remove','ambiguous','edge')
+INTENDED_USES={'model_training','pprint_final_cnn','pprint_calibration',
+               'pprint_threshold','pprint_comparison'}
 SEED=42
 PATCH=33
 MAX_PER_PAGE_CLASS=25000
@@ -108,6 +110,9 @@ def build(source,out,operator_path):
                 'Unsafe page ID')
         group=str(meta.get('source_group','')).strip()
         require(group and meta.get('role')=='development',f'{page}: not an approved development role')
+        intended_use=meta.get('intended_use')
+        require(isinstance(intended_use,str) and intended_use in INTENDED_USES,
+                f'{page}: missing or invalid intended use')
         arrays,eligible=observable(p,operator)
         dest=cache/p.name;dest.mkdir()
         archive=dest/'observable_channels.npz'
@@ -119,13 +124,19 @@ def build(source,out,operator_path):
         ys,xs=np.where(eligible)
         # Compact, clean-free eligibility is hashed before the truth stage.
         np.savez_compressed(dest/'eligible_centres.npz',y=ys.astype(np.int32),x=xs.astype(np.int32))
-        audit.append({'page':page,'source_group':group,'eligible':len(ys),
+        audit.append({'page':page,'source_group':group,'intended_use':intended_use,'eligible':len(ys),
                       'observable_archive_sha256':sha(archive),
                       'eligible_sha256':sha(dest/'eligible_centres.npz'),
                       'observable_semantic_hashes':{k:array_sha(v) for k,v in arrays.items()}})
-        page_inputs.append({'page':page,'folder':p.name,'source_group':group,'clean_path':str(p/'clean.png'),
+        page_inputs.append({'page':page,'folder':p.name,'source_group':group,
+                            'intended_use':intended_use,'clean_path':str(p/'clean.png'),
                             'observed_sha256':sha(p/'observed.png'),
                             'reviewed_mask_sha256':sha(p/'reviewed_seed.png')})
+    group_uses={}
+    for row in page_inputs:
+        previous=group_uses.setdefault(row['source_group'],row['intended_use'])
+        require(previous==row['intended_use'],
+                f"{row['source_group']}: source group has conflicting intended uses")
     lock={'schema':'v89-pprint-observable-lock-v1','channels':list(CHANNELS),
           'patch':PATCH,'operator_source_sha256':sha(operator_path),
           'pages':audit,'truth_read':False,'model_training':False}
@@ -177,6 +188,7 @@ def build(source,out,operator_path):
             'training_authorised':False,'training_ready':False,
             'folds_complete':False,'candidate_pages':len(page_inputs),
             'source_groups':int(frame.source_group.nunique()),
+            'source_group_intended_uses':group_uses,
             'eligible':len(frame),'stable':len(sample),
             'supervised_classes_present':sorted(sample.label.unique().tolist()),
             'enough_groups_for_future_fold_design':ready,
