@@ -81,6 +81,15 @@ to wall time. The padded-page cache defaults to 10 pages and 1024 MiB; set
 `PPRINT_MAX_RESIDENT_PAGES` and `PPRINT_PAGE_MEMORY_LIMIT_MB` before starting
 the application to adjust both limits. Increase them only if misses and
 evictions indicate pressure and sufficient RAM is available.
+Evicted pages can be reopened from a local read-only memory-mapped cache of
+padded channels, avoiding repeated archive decompression and padding without
+materializing all training patches. This provider-local cache is deleted when
+the provider closes. `PPRINT_PADDED_DISK_LIMIT_MB` bounds its retained files
+(4096 MiB by default); least-recently-used pages are removed when necessary.
+Allow additional disk space for compressed archives and one page being built.
+`padded_disk_hits`, `padded_disk_builds`, and `padded_disk_evictions` in epoch
+timings show whether this cache is effective. Memory mapping does not eliminate
+OS page-cache usage or the RAM needed to prepare the first copy of a page.
 The contextual cleanup trainer uses views for interior patches and retains
 reflected extraction at page edges; its memory-mapped page cache remains bounded.
 
