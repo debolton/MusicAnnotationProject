@@ -73,6 +73,7 @@ def test_resume_metadata_accepts_verified_full_run():
         'epochs': 12,
         'batch': 32,
         'workflow': None,
+        'oof_completed': False,
     }
 
 
@@ -94,7 +95,7 @@ def test_completed_run_cannot_be_deleted():
         jobs.delete_empty_run(s3, BUCKET, RUN_ID, RUN_ID)
 
 
-def test_pprint_status_upload_does_not_block_runner_or_release_lease_early(monkeypatch):
+def test_pprint_status_upload_does_not_block_runner_or_release_worker_early(monkeypatch):
     import threading
     import time
 
@@ -124,10 +125,11 @@ def test_pprint_status_upload_does_not_block_runner_or_release_lease_early(monke
     monkeypatch.setattr(jobs, '_STATUS_ERRORS', {})
     monkeypatch.setattr(cohorts, 'load', lambda *args: ({'source_groups': 3},))
     s3 = BlockingStorage()
+    legacy_lease = jobs.PREFIX + 'leases/' + COHORT_ID + '.json'
+    s3.objects[legacy_lease] = b'{"job_id":"old"}'
     try:
         job = jobs.start(s3, BUCKET, COHORT_ID, runner, epochs=1)
         assert trained.wait(5)
-        assert jobs.PREFIX + 'leases/' + COHORT_ID + '.json' in s3.objects
         with pytest.raises(RuntimeError, match='already active'):
             jobs.start(s3, BUCKET, COHORT_ID, runner, epochs=1)
     finally:
@@ -140,8 +142,143 @@ def test_pprint_status_upload_does_not_block_runner_or_release_lease_early(monke
                 break
         threading.Event().wait(.01)
     assert job['job_id'] not in jobs._ACTIVE
-    assert jobs.PREFIX + 'leases/' + COHORT_ID + '.json' not in s3.objects
+    assert s3.objects[legacy_lease] == b'{"job_id":"old"}'
     assert writes[-1]['state'] == 'COMPLETED' and writes[-1]['batch_completed'] == 2
+
+
+def test_legacy_lease_and_stale_status_do_not_prevent_recovery(monkeypatch):
+    s3 = Storage()
+    base = seed_run(s3)
+    commit = json.loads(s3.objects[base + 'fold_evidence/fold1_COMMIT.json'])
+    commit['fold_plan_sha256'] = 'plan-hash'
+    s3.objects[base + 'fold_evidence/fold1_COMMIT.json'] = json.dumps(commit).encode()
+    s3.objects[jobs.PREFIX + 'leases/' + COHORT_ID + '.json'] = b'{"job_id":"old"}'
+    s3.objects[jobs.key('c' * 64, 'status.json')] = json.dumps({
+        'run_id': RUN_ID, 'state': 'RUNNING',
+    }).encode()
+    monkeypatch.setattr(jobs, '_ACTIVE', {})
+    monkeypatch.setattr(cohorts, 'load', lambda *args: ({'source_groups': 10}, None, None, None))
+    row = jobs.recovery_inventory(s3, BUCKET)[0]
+    assert row['can_request_resume'] and row['completed_folds'] == 1
+    assert jobs.monitored(s3, BUCKET, 'c' * 64)['state'] == 'INTERRUPTED'
+    assert jobs.resume_metadata(s3, BUCKET, RUN_ID)['cohort_id'] == COHORT_ID
+    assert jobs.delete_empty_run(s3, BUCKET, RUN_ID, RUN_ID)['deleted']
+
+
+def test_active_local_worker_blocks_resume_and_deletion(monkeypatch):
+    s3 = Storage()
+    base = seed_run(s3)
+    fold = json.loads(s3.objects[base + 'fold_evidence/fold1_COMMIT.json'])
+    fold['fold_plan_sha256'] = 'plan-hash'
+    s3.objects[base + 'fold_evidence/fold1_COMMIT.json'] = json.dumps(fold).encode()
+    monkeypatch.setattr(jobs, '_ACTIVE', {'job': type('Worker', (), {'is_alive': lambda self: True})()})
+    monkeypatch.setattr(cohorts, 'load', lambda *args: ({'source_groups': 10}, None, None, None))
+    row = jobs.recovery_inventory(s3, BUCKET)[0]
+    assert row['status'] == 'RUNNING' and not row['can_request_resume']
+    with pytest.raises(ValueError, match='active'):
+        jobs.delete_empty_run(s3, BUCKET, RUN_ID, RUN_ID)
+
+
+def test_combined_run_resumes_final_only_until_matching_final_is_committed(monkeypatch):
+    from app.pprint_training import pprint_final_training as final
+
+    s3 = Storage()
+    base = seed_run(s3, completed=True)
+    started = json.loads(s3.objects[base + 'run_started.json'])
+    workflow = {'auxiliary_cohort_id': 'c' * 64,
+                'calibration_groups': ['cal'], 'threshold_groups': ['threshold']}
+    started['workflow'] = workflow
+    s3.objects[base + 'run_started.json'] = json.dumps(started).encode()
+    fold = json.loads(s3.objects[base + 'fold_evidence/fold1_COMMIT.json'])
+    fold['fold_plan_sha256'] = 'plan-hash'
+    s3.objects[base + 'fold_evidence/fold1_COMMIT.json'] = json.dumps(fold).encode()
+    monkeypatch.setattr(jobs, '_ACTIVE', {})
+    monkeypatch.setattr(cohorts, 'load', lambda *args: ({'source_groups': 10}, None, None, None))
+
+    assert jobs.resume_metadata(s3, BUCKET, RUN_ID)['oof_completed']
+    row = jobs.recovery_inventory(s3, BUCKET)[0]
+    assert row['oof_completed'] and row['can_request_resume']
+
+    final_id = 'd' * 64
+    summary = {'run_id': final_id, 'development_run_id': RUN_ID, 'epochs': 12, 'batch': 32,
+               'development_cohort_id': COHORT_ID, **workflow}
+    raw = json.dumps(summary).encode()
+    final_base = final.FINAL_RUNS + final_id + '/'
+    s3.objects[final_base + 'summary.json'] = raw
+    s3.objects[final_base + 'COMMIT.json'] = json.dumps({
+        'schema': 'pprint-final-run-v1', 'run_id': final_id,
+        'files': {'summary.json': hashlib.sha256(raw).hexdigest()},
+    }).encode()
+    assert jobs.recovery_inventory(s3, BUCKET) == []
+    with pytest.raises(ValueError, match='already completed'):
+        jobs.resume_metadata(s3, BUCKET, RUN_ID)
+    summary['batch'] = 128
+    raw = json.dumps(summary).encode()
+    s3.objects[final_base + 'summary.json'] = raw
+    s3.objects[final_base + 'COMMIT.json'] = json.dumps({
+        'schema': 'pprint-final-run-v1', 'run_id': final_id,
+        'files': {'summary.json': hashlib.sha256(raw).hexdigest()},
+    }).encode()
+    assert jobs.resume_metadata(s3, BUCKET, RUN_ID)['oof_completed']
+
+
+@pytest.fixture
+def recovery_routes(monkeypatch):
+    import importlib.util
+    import types
+    import app.pprint_training as package
+
+    service = types.SimpleNamespace(train_oof=lambda *args, **kwargs: pytest.fail('OOF retrained'))
+    preparation = types.SimpleNamespace(ready=lambda *args: {'ready': True})
+    monkeypatch.setattr(package, 'pprint_training_service', service, raising=False)
+    monkeypatch.setattr(package, 'pprint_prepare', preparation, raising=False)
+    spec = importlib.util.spec_from_file_location(
+        'app.pprint_training._test_recovery_routes',
+        'app/pprint_training/pprint_training_routes.py')
+    routes = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(routes)
+    return routes
+
+
+def test_standalone_final_jobs_are_not_available(recovery_routes):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    app.include_router(recovery_routes.router)
+    client = TestClient(app)
+    assert client.post('/api/pprint-training/final/preflight', json={}).status_code == 404
+    assert client.post('/api/pprint-training/final/train', json={}).status_code == 404
+    with pytest.raises(ValueError, match='Invalid job kind'):
+        jobs.start(None, BUCKET, COHORT_ID, None, job_kind='final')
+
+
+def test_combined_resume_skips_completed_oof_and_revalidates_inputs(monkeypatch, recovery_routes):
+    from app.pprint_training import pprint_final_training as final
+
+    routes = recovery_routes
+    workflow = {'auxiliary_cohort_id': 'c' * 64,
+                'calibration_groups': ['cal'], 'threshold_groups': ['threshold']}
+    metadata = {'cohort_id': COHORT_ID, 'fold_mode': 'c1_grouped10',
+                'epochs': 12, 'batch': 32, 'workflow': workflow, 'oof_completed': True}
+    inspected, trained = [], []
+    monkeypatch.setattr(routes, 'connection', lambda: ('s3', BUCKET))
+    monkeypatch.setattr(jobs, 'resume_metadata', lambda *args: metadata)
+    monkeypatch.setattr(routes.preparation, 'ready', lambda *args: {'ready': True})
+    monkeypatch.setattr(final, 'inspect_inputs', lambda *args: inspected.append(args))
+    monkeypatch.setattr(final, 'train_final', lambda *args, **kwargs: trained.append(kwargs) or {
+        'run_id': 'd' * 64, 'status': 'FINAL_DEVELOPMENT_SCORED',
+    })
+    def start(s3, bucket, cohort_id, runner, **kwargs):
+        return runner(s3, bucket, cohort_id, epochs=kwargs['epochs'], batch=kwargs['batch'],
+                      progress=lambda **fields: None, should_cancel=lambda: False,
+                      job_id='e' * 64, max_folds=None,
+                      resume_run_id=kwargs['resume_run_id'], fold_mode=kwargs['fold_mode'])
+    monkeypatch.setattr(jobs, 'start', start)
+    result = routes._resume_oof_run(RUN_ID)
+    assert inspected[0][-1] == RUN_ID
+    assert trained[0]['development_run_id'] == RUN_ID
+    assert result['oof_run_id'] == RUN_ID and result['final_run_id'] == 'd' * 64
 
 
 def test_pprint_failed_final_status_upload_is_exposed(monkeypatch, caplog):

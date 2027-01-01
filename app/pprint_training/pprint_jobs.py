@@ -1,5 +1,5 @@
-"""In-process background jobs with S3 progress, cooperative cancellation and fail-closed recovery.
-One worker per Space process; S3 conditional lease prevents duplicate active jobs.
+"""In-process background jobs with S3 progress and cooperative cancellation.
+Like p_remove, worker exclusion is local to this Space process.
 """
 from __future__ import annotations
 import json, threading, uuid, time, os, re
@@ -54,9 +54,7 @@ def training_profile(batch, epochs):
 
 def start(s3,bucket,cohort_id,runner,epochs=12,batch=32,max_folds=None,resume_run_id=None,fold_mode='c1_grouped10',defer_cohort_check=False,job_kind='oof'):
     if not cohort.HEX.fullmatch(cohort_id):raise ValueError('Invalid cohort ID')
-    if job_kind not in ('oof','final','combined'):raise ValueError('Invalid job kind')
-    if job_kind=='final' and (max_folds is not None or resume_run_id is not None):
-        raise ValueError('Final jobs do not support fold testing or resume')
+    if job_kind not in ('oof','combined'):raise ValueError('Invalid job kind')
     # Validate cohort before scheduling; Doyen's one group is blocked.
     definition={'source_groups':0} if defer_cohort_check and resume_run_id else cohort.load(s3,bucket,cohort_id)[0]
     if fold_mode not in ('logo','grouped10','c1_grouped10'):raise ValueError('Invalid fold mode')
@@ -65,20 +63,14 @@ def start(s3,bucket,cohort_id,runner,epochs=12,batch=32,max_folds=None,resume_ru
     profile_name, fixed_batch = training_profile(batch,epochs)
     if max_folds not in (None,1):raise ValueError("Only one-fold development tests are supported")
     initial={'job_id':jid,'cohort_id':cohort_id,'job_kind':job_kind,'state':'QUEUED','stage':'queued',
-             'progress_percent':0,'fold':0,'folds_total':(1 if job_kind=='final' else 10 if fold_mode in ('grouped10','c1_grouped10') else definition['source_groups']),
+             'progress_percent':0,'fold':0,'folds_total':(10 if fold_mode in ('grouped10','c1_grouped10') else definition['source_groups']),
              'epoch':0,'epochs_total':epochs,'cancel_requested':False,
              'run_id':resume_run_id,'resume_run_id':resume_run_id,'fold_mode':fold_mode,'error':None,'training_profile':profile_name,'fixed_batch':fixed_batch,'requested_batch_size':int(batch),'development_test':max_folds==1,'max_folds':max_folds,'started_utc':utc(),'worker_generation':uuid.uuid4().hex}
     # An in-process job is not durable across Space restarts. State persists to S3.
     with _LOCK:
         active=[x for x,t in _ACTIVE.items() if t.is_alive()]
         if active:raise RuntimeError('A training job is already active in this Space process')
-        # Fail closed: a single cohort lease; stale leases require manual investigation.
-        lease_key=PREFIX+'leases/'+cohort_id+'.json'
-        s3.put_object(Bucket=bucket,Key=lease_key,Body=json.dumps({'job_id':jid,'cohort_id':cohort_id}).encode(),IfNoneMatch='*')
-        try:put(s3,bucket,jid,initial)
-        except BaseException:
-            s3.delete_object(Bucket=bucket,Key=lease_key)
-            raise
+        put(s3,bucket,jid,initial)
         def worker():
             current=dict(initial)
             last_write=0.0
@@ -133,12 +125,8 @@ def start(s3,bucket,cohort_id,runner,epochs=12,batch=32,max_folds=None,resume_ru
             except Exception as exc:
                 report(state='FAILED',stage='failed',error=f'{type(exc).__name__}: {exc}')
             finally:
-                # The lease cannot expire or be taken over. Only its original worker releases it.
                 try:
                     uploader.close(current)
-                    lease=json.loads(cohort.get(s3,bucket,lease_key))
-                    if lease.get('job_id')==jid:
-                        s3.delete_object(Bucket=bucket,Key=lease_key)
                 finally:
                     with _LOCK:_ACTIVE.pop(jid,None)
         t=threading.Thread(target=worker,name='pprint-oof-'+jid[:8],daemon=True)
@@ -165,18 +153,13 @@ def list_jobs(s3,bucket):
 
 def monitored(s3,bucket,jid):
     state=get(s3,bucket,jid)
-    # A different HF replica cannot inspect this process's worker registry.
-    # Never mutate persisted status solely because a local thread is absent.
     if state['state'] in ('RUNNING','QUEUED'):
         with _LOCK:
             local=jid in _ACTIVE
             live=local and _ACTIVE[jid].is_alive()
-        if not local:
-            return {**state,'worker_observed_locally':None,
-                    'monitor_warning':'Worker may run on another replica or may have been interrupted.'}
         if not live:
-            return {**state,'worker_observed_locally':False,
-                    'monitor_warning':'Local worker ended; persisted status may be stale.'}
+            return {**state,'state':'INTERRUPTED','stage':'recoverable',
+                    'worker_observed_locally':False}
     return state
 
 # Release A.1: read-only interrupted run discovery.
@@ -200,11 +183,27 @@ def _keys(s3,bucket,prefix):
         token=page.get('NextContinuationToken')
         if not token:raise RuntimeError('Incomplete S3 listing')
 
+def _workflow_final(s3,bucket,run_id,cohort_id,workflow,epochs,batch):
+    from . import pprint_final_training as final
+    for path in _keys(s3,bucket,final.FINAL_RUNS):
+        if not path.endswith('/COMMIT.json'):continue
+        final_id=path[len(final.FINAL_RUNS):-len('/COMMIT.json')]
+        if not cohort.HEX.fullmatch(final_id):continue
+        summary=final.inspect_run(s3,bucket,final_id)
+        if (summary.get('development_run_id')==run_id
+                and summary.get('development_cohort_id')==cohort_id
+                and summary.get('auxiliary_cohort_id')==workflow.get('auxiliary_cohort_id')
+                and summary.get('epochs')==epochs and summary.get('batch')==batch
+                and sorted(summary.get('calibration_groups',[]))==sorted(workflow.get('calibration_groups',[]))
+                and sorted(summary.get('threshold_groups',[]))==sorted(workflow.get('threshold_groups',[]))):
+            return summary
+    return None
+
 def recovery_inventory(s3,bucket):
-    """Advisory inventory only. Resumption always rechecks the evidence and lease."""
-    from . import pprint_fold_plan
-    from .pprint_resume import _read as verified_read
+    """Discover incomplete runs; resumption rechecks their evidence."""
     out=[]
+    with _LOCK:
+        active=any(t.is_alive() for t in _ACTIVE.values())
     for path in _keys(s3,bucket,cohort.RUNS):
         if not path.endswith('/run_started.json'):continue
         rid=path[len(cohort.RUNS):-len('/run_started.json')]
@@ -213,9 +212,15 @@ def recovery_inventory(s3,bucket):
         try:
             started=_read_json(s3,bucket,path)
             if started.get('status')!='RUNNING_DEVELOPMENT' or started.get('max_folds') is not None:continue
-            if _optional_json(s3,bucket,base+'COMMIT.json') is not None:continue
             cid=started.get('cohort_id')
             if not isinstance(cid,str) or not cohort.HEX.fullmatch(cid):continue
+            completed=_optional_json(s3,bucket,base+'COMMIT.json') is not None
+            workflow=started.get('workflow')
+            if completed:
+                if workflow is None:continue
+                if not isinstance(workflow,dict):raise ValueError('Saved combined workflow metadata is invalid')
+                if _workflow_final(s3,bucket,rid,cid,workflow,started.get('epochs'),
+                                   started.get('requested_batch_size')):continue
             plan_bytes=cohort.get(s3,bucket,base+'fold_plan.json')
             plan=json.loads(plan_bytes)
             if started.get('fold_plan_sha256')!=plan.get('sha256'):raise ValueError('Fold plan identity mismatch')
@@ -230,15 +235,13 @@ def recovery_inventory(s3,bucket):
                 if c.get('run_id')!=rid or c.get('cohort_id')!=cid or c.get('fold')!=fold or c.get('fold_plan_sha256')!=plan['sha256']:
                     raise ValueError('Fold commit identity mismatch')
                 committed.append(fold)
-            # Fail closed for gaps: the resume service itself verifies every committed fold.
-            lease=_optional_json(s3,bucket,PREFIX+'leases/'+cid+'.json')
             out.append({'run_id':rid,'cohort_id':cid,'fold_mode':plan.get('mode','logo'),
                         'epochs':started.get('epochs'),'batch':started.get('requested_batch_size'),
                         'folds_total':total,'committed_folds':committed,'completed_folds':len(committed),
                         'next_fold':next((f for f in range(1,total+1) if f not in committed),total+1),
-                        'lease_present':lease is not None,'lease_job_id':lease.get('job_id') if isinstance(lease,dict) else None,
-                        'can_request_resume':lease is None,
-                        'status':'LOCKED_CHECK_WORKER' if lease else ('RECOVERY_AVAILABLE' if committed else 'NO_COMMITTED_FOLDS')})
+                        'oof_completed':completed,
+                        'can_request_resume':not active,
+                        'status':'RUNNING' if active else ('FINAL_MODEL_INCOMPLETE' if completed else 'INTERRUPTED')})
         except Exception as exc:
             out.append({'run_id':rid,'status':'EVIDENCE_REVIEW_REQUIRED','error':str(exc),'can_request_resume':False})
     return sorted(out,key=lambda x:x['run_id'])
@@ -273,21 +276,14 @@ def delete_empty_run(s3,bucket,run_id,confirmation):
             cid=started.get('cohort_id')
             if not isinstance(cid,str) or not cohort.HEX.fullmatch(cid):
                 raise ValueError('Cannot establish cohort identity; deletion prohibited')
-            if _optional_json(s3,bucket,PREFIX+'leases/'+cid+'.json') is not None:
-                raise ValueError('Cohort has a training lease; deletion prohibited')
         else:
-            # No run_started record: do not delete without knowing the cohort/lease.
             raise ValueError('Run identity missing; deletion prohibited')
-        for jid in list_jobs(s3,bucket):
-            state=get(s3,bucket,jid)
-            if state.get('run_id')==run_id or state.get('resume_run_id')==run_id:
-                if state.get('state') in ('QUEUED','RUNNING'):
-                    raise ValueError('A training job may still own this run')
+        if any(t.is_alive() for t in _ACTIVE.values()):
+            raise ValueError('A training job is active in this process')
         # Audit before mutation; immutable tombstone is outside the run prefix.
         audit=PREFIX+'deletion_audit/'+run_id+'/'+uuid.uuid4().hex+'.json'
         s3.put_object(Bucket=bucket,Key=audit,Body=json.dumps({'run_id':run_id,'keys':keys,'deleted_utc':utc(),'schema':'pprint-partial-run-deletion-v1'},sort_keys=True).encode(),IfNoneMatch='*')
-        # Recheck lease and object listing before deleting.
-        if _optional_json(s3,bucket,PREFIX+'leases/'+cid+'.json') is not None or set(_keys(s3,bucket,base))!=set(keys):
+        if set(_keys(s3,bucket,base))!=set(keys):
             raise ValueError('Run changed during deletion; stopped')
         response=s3.delete_objects(Bucket=bucket,Delete={'Objects':[{'Key':k} for k in keys],'Quiet':False})
         if response.get('Errors'):raise RuntimeError('S3 deletion errors: '+str(response['Errors']))
@@ -297,7 +293,6 @@ def delete_empty_run(s3,bucket,run_id,confirmation):
 def resume_metadata(s3,bucket,run_id):
     if not cohort.HEX.fullmatch(run_id):raise ValueError('Invalid run ID')
     base=cohort.RUNS+run_id+'/'
-    if _optional_json(s3,bucket,base+'COMMIT.json') is not None:raise ValueError('Run already committed')
     started=_read_json(s3,bucket,base+'run_started.json')
     plan=_read_json(s3,bucket,base+'fold_plan.json')
     cid=started.get('cohort_id')
@@ -308,61 +303,10 @@ def resume_metadata(s3,bucket,run_id):
     if mode not in ('logo','grouped10','c1_grouped10'):raise ValueError('Unknown fold mode')
     epochs=int(started['epochs']);batch=int(started['requested_batch_size'])
     training_profile(batch,epochs)
-    if _optional_json(s3,bucket,PREFIX+'leases/'+cid+'.json') is not None:raise ValueError('Training lease still exists')
+    completed=_optional_json(s3,bucket,base+'COMMIT.json') is not None
+    workflow=started.get('workflow')
+    if completed:
+        if not isinstance(workflow,dict):raise ValueError('Run already committed')
+        if _workflow_final(s3,bucket,run_id,cid,workflow,epochs,batch):raise ValueError('Combined run already completed')
     return {'cohort_id':cid,'fold_mode':mode,'epochs':epochs,'batch':batch,
-            'workflow':started.get('workflow')}
-
-
-def inspect_lease(s3,bucket,cohort_id):
-    """Read-only lease assessment. A stale timestamp alone never proves a dead worker."""
-    if not cohort.HEX.fullmatch(cohort_id):raise ValueError('Invalid cohort ID')
-    key=PREFIX+'leases/'+cohort_id+'.json'
-    lease=_optional_json(s3,bucket,key)
-    if lease is None:return {'state':'NO_LEASE','can_clear':False}
-    jid=lease.get('job_id') if isinstance(lease,dict) else None
-    if not isinstance(jid,str) or not cohort.HEX.fullmatch(jid):
-        return {'state':'UNVERIFIABLE_LEASE','can_clear':False,'reason':'Lease has no valid owner identity.'}
-    try:status=get(s3,bucket,jid)
-    except Exception:
-        return {'state':'UNVERIFIABLE_LEASE','can_clear':False,'reason':'Owning job status cannot be verified.'}
-    if status.get('cohort_id')!=cohort_id:
-        return {'state':'UNVERIFIABLE_LEASE','can_clear':False,'reason':'Lease and job cohort disagree.'}
-    with _LOCK:
-        live=any(t.is_alive() for t in _ACTIVE.values())
-    if live:return {'state':'WORKER_ACTIVE_LOCALLY','can_clear':False,'reason':'A training worker is active in this process.'}
-    if status.get('state') not in TERMINAL:
-        return {'state':'WORKER_NOT_PROVEN_STOPPED','can_clear':False,'owner_job_id':jid,
-                'reason':'The owner is not terminal. A Space restart or old timestamp alone cannot establish safety across replicas.'}
-    return {'state':'TERMINAL_OWNER','can_clear':True,'owner_job_id':jid,
-            'reason':'Owner job is terminal; clearance requires a fresh ownership check.'}
-
-
-def clear_terminal_lease(s3,bucket,cohort_id,owner_job_id):
-    """Only clear a lease owned by a verified terminal job. Never take over RUNNING leases."""
-    if not cohort.HEX.fullmatch(owner_job_id):raise ValueError('Invalid owner job ID')
-    lease_key=PREFIX+'leases/'+cohort_id+'.json'
-    with _LOCK:
-        decision=inspect_lease_unlocked(s3,bucket,cohort_id)
-        if not decision.get('can_clear') or decision.get('owner_job_id')!=owner_job_id:
-            raise ValueError('Lease owner not safely verified as terminal')
-        obj=s3.get_object(Bucket=bucket,Key=lease_key)
-        lease=json.loads(obj['Body'].read())
-        if lease.get('job_id')!=owner_job_id:raise ValueError('Lease ownership changed')
-        # Conditional deletion is required; refuse on S3 adapters without IfMatch support.
-        etag=obj.get('ETag')
-        if not etag:raise ValueError('S3 did not provide lease ETag')
-        s3.delete_object(Bucket=bucket,Key=lease_key,IfMatch=etag)
-        return {'cleared':True,'cohort_id':cohort_id,'owner_job_id':owner_job_id}
-
-
-def inspect_lease_unlocked(s3,bucket,cohort_id):
-    if not cohort.HEX.fullmatch(cohort_id):raise ValueError('Invalid cohort ID')
-    lease=_optional_json(s3,bucket,PREFIX+'leases/'+cohort_id+'.json')
-    if not isinstance(lease,dict):return {'can_clear':False}
-    jid=lease.get('job_id')
-    if not isinstance(jid,str) or not cohort.HEX.fullmatch(jid):return {'can_clear':False}
-    try:status=get(s3,bucket,jid)
-    except Exception:return {'can_clear':False}
-    if status.get('cohort_id')!=cohort_id or status.get('state') not in TERMINAL:return {'can_clear':False}
-    if any(t.is_alive() for t in _ACTIVE.values()):return {'can_clear':False}
-    return {'can_clear':True,'owner_job_id':jid}
+            'workflow':workflow,'oof_completed':completed}

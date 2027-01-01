@@ -43,7 +43,7 @@ $('inspect-cohort').addEventListener('click',()=>{const id=$('cohort-id').value.
 let poll=null;
 function stopPoll(){if(poll){clearInterval(poll);poll=null}}
 async function checkJob(){const id=$('job-id').value.trim();if(!/^[0-9a-f]{64}$/.test(id)){$('train-status').textContent='Enter a valid job ID';return}
-try{const d=await api('jobs/'+id);$('progress').value=Math.max(0,Math.min(100,Number(d.progress_percent)||0));const phases={preparing_fold:'Preparing fold',preparing_batches:'Preparing training batches (CPU)',gpu_training:'Training on GPU',epoch_complete:'Epoch completed',scoring_heldout:'Scoring held-out pixels',calibrating:'Calibrating probabilities',staging_page_channels:'Staging page channels from S3',training_final:'Training final model',calibrating_final:'Scoring calibration pixels',selecting_final_threshold:'Scoring threshold-selection pixels',publishing_final:'Publishing final artifacts',completed:'Completed'};const phase=phases[d.phase||d.stage]||d.stage||'Queued';const fold=d.fold&&d.job_kind!=='final'?` · current fold ${d.fold}/${d.folds_total||'?'}`:'';const ep=d.epoch!=null?` · current epoch ${d.epoch}/${d.epochs_total||'?'}`:'';const batches=d.batches_total&&d.job_kind!=='final'?` · current batch ${d.batch_completed||0}/${d.batches_total}`:'';const pages=(d.phase||d.stage)==='staging_page_channels'&&d.staging_pages_total?` · page ${(d.staging_pages_completed||0)+1}/${d.staging_pages_total}: ${d.staging_page}`:'';const rows=d.scoring_rows_total?` · scored pixels ${d.scored_rows||0}/${d.scoring_rows_total}`:'';const tensors=d.tensor_total?` · tensors ${d.tensor_completed||0}/${d.tensor_total} (${Math.round(100*(d.tensor_completed||0)/d.tensor_total)}%)`:'';$('train-status').textContent=`${d.state}: ${phase}${fold}${ep}${batches}${pages}${rows}${tensors}`;$('train-report').textContent=JSON.stringify(d,null,2);if(d.job_kind==='final'&&d.state==='COMPLETED'&&d.run_id)$('final-run-id').value=d.run_id;$('cancel').disabled=!['QUEUED','RUNNING'].includes(d.state);if(['COMPLETED','FAILED','CANCELLED','INTERRUPTED'].includes(d.state))stopPoll()}
+try{const d=await api('jobs/'+id);$('progress').value=Math.max(0,Math.min(100,Number(d.progress_percent)||0));const phases={preparing_fold:'Preparing fold',preparing_batches:'Preparing training batches (CPU)',gpu_training:'Training on GPU',epoch_complete:'Epoch completed',scoring_heldout:'Scoring held-out pixels',calibrating:'Calibrating probabilities',staging_page_channels:'Staging page channels from S3',training_final:'Training final model',calibrating_final:'Scoring calibration pixels',selecting_final_threshold:'Scoring threshold-selection pixels',publishing_final:'Publishing final artifacts',completed:'Completed'};const phase=phases[d.phase||d.stage]||d.stage||'Queued';const fold=d.fold&&d.job_kind!=='final'?` · current fold ${d.fold}/${d.folds_total||'?'}`:'';const ep=d.epoch!=null?` · current epoch ${d.epoch}/${d.epochs_total||'?'}`:'';const batches=d.batches_total&&d.job_kind!=='final'?` · current batch ${d.batch_completed||0}/${d.batches_total}`:'';const pages=(d.phase||d.stage)==='staging_page_channels'&&d.staging_pages_total?` · page ${(d.staging_pages_completed||0)+1}/${d.staging_pages_total}: ${d.staging_page}`:'';const rows=d.scoring_rows_total?` · scored pixels ${d.scored_rows||0}/${d.scoring_rows_total}`:'';const tensors=d.tensor_total?` · tensors ${d.tensor_completed||0}/${d.tensor_total} (${Math.round(100*(d.tensor_completed||0)/d.tensor_total)}%)`:'';$('train-status').textContent=`${d.state}: ${phase}${fold}${ep}${batches}${pages}${rows}${tensors}`;$('train-report').textContent=JSON.stringify(d,null,2);if(d.job_kind==='final'&&d.state==='COMPLETED'&&d.run_id)$('final-run-id').value=d.run_id;$('cancel').disabled=!['QUEUED','RUNNING'].includes(d.state);if(['COMPLETED','FAILED','CANCELLED','INTERRUPTED'].includes(d.state)){stopPoll();refreshRecovery()}}
 catch(e){$('train-status').textContent='Status temporarily unavailable: '+e.message}}
 const checkJobForCombined=checkJob;
 checkJob=async()=>{await checkJobForCombined();const raw=$('train-report').textContent;if(!raw)return;const d=JSON.parse(raw);if(d.job_kind==='final'&&d.batches_total)$('train-status').textContent+=` · current batch ${d.batch_completed||0}/${d.batches_total}`;if(d.latest_loss!=null&&d.stage==='epoch_complete')$('train-status').textContent+=` · loss ${Number(d.latest_loss).toFixed(4)}`;if(d.status_upload_error)$('train-status').textContent+=` · status upload failed: ${d.status_upload_error}`;if(d.job_kind==='combined'&&d.state==='COMPLETED'&&d.final_run_id)$('final-run-id').value=d.final_run_id;const id=$('job-id').value.trim();if(/^[a-f0-9]{64}$/.test(id)){$('training-timing-log').href='/api/pprint-training/jobs/'+id+'/timings';$('training-timing-log').hidden=false}if(d.training_timing_last_epoch)$('training-timing').textContent=JSON.stringify(d.training_timing_last_epoch,null,2)};
@@ -107,43 +107,35 @@ $('combined-train').addEventListener('click',async()=>{if(!confirm('Start one pa
 $('final-inspect-run').addEventListener('click',()=>{const id=$('final-run-id').value.trim();if(!/^[a-f0-9]{64}$/.test(id)){$('final-status').textContent='Enter a valid final run ID';return}execute('final-inspect-run','final-status','final-report',()=>api('final/runs/'+id))});
 $('cancel').addEventListener('click',async()=>{const id=$('job-id').value.trim();if(!/^[0-9a-f]{64}$/.test(id))return;if(!confirm('Request cancellation at the next training checkpoint?'))return;try{await api('jobs/'+id+'/cancel',{method:'POST'});$('train-status').textContent='Cancellation requested. Waiting for worker acknowledgement.';startPoll()}catch(e){$('train-status').textContent='Cancellation failed: '+e.message}});
 
-  // Release A.1 recovery controls; never silently launch paid GPU work.
+  let recoveryTimer=null;
   async function refreshRecovery(){
+    if(recoveryTimer){clearTimeout(recoveryTimer);recoveryTimer=null}
     const list=$('recovery-list');list.replaceChildren();$('recovery-status').textContent='Checking saved runs...';
     try{
       const response=await api('development/recoverable-runs');const rows=response.runs||[];
       $('recovery-status').textContent=rows.length?`${rows.length} interrupted or incomplete run(s) found.`:'No interrupted runs found.';
+      if(!poll&&rows.some(row=>row.status==='RUNNING'))recoveryTimer=setTimeout(refreshRecovery,3000);
       for(const row of rows){
         const card=document.createElement('div');card.className='recovery-card';
         const title=document.createElement('strong');title.textContent=`Cohort ${(row.cohort_id||'?').slice(0,12)} · ${row.completed_folds||0}/${row.folds_total||'?'} folds`;
-        const info=document.createElement('p');info.textContent=`${row.status} · next fold ${row.next_fold||'?'} · run ${row.run_id}`;
+        const info=document.createElement('p');info.textContent=row.error?`${row.status}: ${row.error}`:
+          `${row.status==='RUNNING'?'Training in progress':row.oof_completed?'Final model needs training':'Interrupted'} · run ${row.run_id}`;
         card.append(title,info);
         if(row.can_request_resume){
-          const resume=document.createElement('button');resume.type='button';resume.textContent='Resume verified OOF run';
+          const resume=document.createElement('button');resume.type='button';resume.textContent='Resume';
           resume.onclick=async()=>{
             resume.disabled=true;
             try{
               const job=await api('development/resume-selected',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({run_id:row.run_id})});
               $('job-id').value=job.job_id;localStorage.setItem('pprint-active-training-job',job.job_id);
-              $('train-status').textContent='Resuming verified OOF training...';startPoll(true);
+              $('train-status').textContent='Resuming training...';startPoll(true);await refreshRecovery();
             }catch(e){$('recovery-status').textContent='Resume refused: '+e.message;resume.disabled=false}
           };
           card.append(resume);
-        }else if(row.lease_present){
-          const warning=document.createElement('p');warning.textContent='Training lease present. Check its owner before recovery.';card.append(warning);
-            if(row.cohort_id){const review=document.createElement('button');review.type='button';review.textContent='Check lease';
-              review.onclick=async()=>{review.disabled=true;try{const d=await api('development/inspect-lease',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cohort_id:row.cohort_id})});
-                const msg=document.createElement('p');msg.textContent=d.reason||d.state;card.append(msg);
-                if(d.can_clear&&d.owner_job_id){const clear=document.createElement('button');clear.type='button';clear.textContent='Clear terminal-job lease';clear.onclick=async()=>{
-                  if(!confirm('Clear lease owned by a TERMINAL job? This does not start training.'))return;
-                  try{await api('development/clear-terminal-lease',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cohort_id:row.cohort_id,owner_job_id:d.owner_job_id})});await refreshRecovery()}
-                  catch(e){msg.textContent='Lease clearance refused: '+e.message}
-                };card.append(clear)}
-              }catch(e){const msg=document.createElement('p');msg.textContent='Lease check unavailable: '+e.message;card.append(msg)}finally{review.disabled=false}};card.append(review)}
         }
+        if(!row.oof_completed && row.can_request_resume){
           const del=document.createElement('button');del.type='button';del.className='recovery-delete';del.textContent='Delete partial run';
           del.title='Deletes this incomplete run and its saved training evidence after safety checks';
-          del.disabled=!!row.lease_present;
           del.onclick=async()=>{
             const typed=prompt('Delete this incomplete run and its saved evidence? Type the FULL run ID to confirm:', '');
             if(typed!==row.run_id)return;
@@ -154,12 +146,13 @@ $('cancel').addEventListener('click',async()=>{const id=$('job-id').value.trim()
                 const note=document.createElement('div');note.className='recovery-warning';note.setAttribute('role','alert');
                 const heading=document.createElement('strong');heading.textContent='Cannot delete this run';
                 const explanation=document.createElement('p');
-                explanation.textContent=raw.includes('Completed runs')?'This run is complete and cannot be deleted here.':raw.includes('lease')?'A training lease still exists. Confirm the previous worker has stopped before trying again. No files were deleted.':raw.includes('Unknown run evidence')?'This run contains files MART cannot safely classify. No files were deleted.':'MART could not confirm this run is safe to delete. No files were deleted.';
+                explanation.textContent=raw.includes('Completed runs')?'This run is complete and cannot be deleted here.':raw.includes('Unknown run evidence')?'This run contains files MART cannot safely classify. No files were deleted.':'MART could not confirm this run is safe to delete. No files were deleted.';
                 const details=document.createElement('details');const summary=document.createElement('summary');summary.textContent='Technical details';const technical=document.createElement('pre');technical.textContent=raw;details.append(summary,technical);
                 note.append(heading,explanation,details);card.append(note);$('recovery-status').textContent='Deletion refused. See explanation in the run card.';del.disabled=false
               }
           };
           card.append(del);
+        }
           list.append(card);
       }
     }catch(e){$('recovery-status').textContent='Recovery discovery unavailable: '+e.message}
