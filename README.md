@@ -23,24 +23,37 @@ consumer time waiting for batches; preparation can overlap transfer and GPU
 compute, so these durations must not be added together. The bounded prefetch
 holds at most one prepared batch ahead. During training, the status shows
 completed batches out of the epoch total for both OOF folds and the whole
-model. Status snapshots are uploaded by a background worker; pending updates
-are coalesced and the final status is written after earlier uploads finish.
-Upload failures are logged and exposed in the local job's `status_upload_error`
-until a later status upload succeeds. Held-out scoring remains serial.
+model. Held-out scoring remains serial.
 
-T1 timing records also include progress callback and other serial wall time,
-plus CUDA stream intervals sampled on the first batch and every 64 batches
-thereafter. The `cuda_profile_*_stream_seconds` fields are totals for those
-sampled batches, not the whole epoch; stream intervals may include idle time
-and add a synchronization for each sampled transfer.
-`cuda_profile_transfer_sync_wait_seconds` measures the host wait for those
-sampled transfer synchronizations. The `cuda_host_forward_seconds`,
-`cuda_host_backward_seconds`, and `cuda_host_optimizer_seconds` fields measure
-host elapsed time in those calls for the entire epoch; these can include
-implicit waits, not just CPU execution. `cuda_host_compute_sync_wait_seconds`
-measures the host wait in the explicit per-batch device synchronization.
-These host measurements are components of `gpu_compute_seconds`, not additional
-time to add to it. Transfer calls may also block and are in `transfer_seconds`.
+All three trainers use the shared GPU lock and show live loss while an epoch
+is running. They keep detached batch losses on the GPU and read their weighted
+mean only for live updates and at epoch end. p_print retains a synchronization
+before releasing its per-batch GPU lock; N88 holds the lock for each model's
+training and held-out scoring. Status snapshots are uploaded by a background
+worker, with pending updates coalesced and final status written last. Upload
+failures are logged and exposed in the local job's `status_upload_error` until
+a later status upload succeeds. Epoch timing records are still uploaded
+synchronously.
+
+CUDA timing records include progress callback and other
+serial wall time, plus stream intervals sampled on the first batch and every
+64 batches thereafter. The `cuda_profile_*_stream_seconds` fields are totals
+for those sampled batches, not the whole epoch; stream intervals may include
+idle time. Samples are read after the epoch loss readback rather than
+synchronizing each sampled batch.
+
+`cuda_compute_host_seconds` measures host time submitting compute work and
+replaces the old synchronized `gpu_compute_seconds`. The
+`cuda_host_forward_seconds`, `cuda_host_backward_seconds`, and
+`cuda_host_optimizer_seconds` fields measure host time in those calls and are
+components of `cuda_compute_host_seconds`. These values can include implicit
+waits, not just CPU execution. `cuda_loss_readback_seconds` is part of `loss_reporting_seconds` and includes
+waiting for pending GPU work. For T1 it measures the final epoch readback;
+live-loss readbacks are included in `progress_callback_seconds`. For p_print
+and N88 it includes live and final readbacks. p_print also reports
+`cuda_host_guard_sync_wait_seconds` for the synchronization needed to release
+its GPU lock. Transfers may also wait for earlier GPU work, so neither the
+host compute nor transfer timings are directly comparable with older records.
 
 The print detection trainer also gathers patches from sliding-window views.
 The contextual cleanup trainer uses views for interior patches and retains

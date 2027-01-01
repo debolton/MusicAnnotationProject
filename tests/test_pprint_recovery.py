@@ -94,6 +94,98 @@ def test_completed_run_cannot_be_deleted():
         jobs.delete_empty_run(s3, BUCKET, RUN_ID, RUN_ID)
 
 
+def test_pprint_status_upload_does_not_block_runner_or_release_lease_early(monkeypatch):
+    import threading
+    import time
+
+    entered, release, trained, final_written = (threading.Event() for _ in range(4))
+    writes = []
+    class BlockingStorage(Storage):
+        def put_object(self, *, Bucket, Key, Body, **kwargs):
+            if Key.endswith('/status.json'):
+                state = json.loads(Body)
+                if state['state'] == 'RUNNING' and not entered.is_set():
+                    entered.set()
+                    assert release.wait(5)
+                writes.append(state)
+                if state['state'] == 'COMPLETED':
+                    final_written.set()
+            return super().put_object(Bucket=Bucket, Key=Key, Body=Body, **kwargs)
+        def delete_object(self, *, Bucket, Key):
+            self.objects.pop(Key, None)
+
+    def runner(s3, bucket, cohort_id, *, progress, **kwargs):
+        progress(stage='gpu_training', batch_completed=1)
+        assert entered.wait(5)
+        progress(stage='gpu_training', batch_completed=2)
+        trained.set()
+        return {'run_id': RUN_ID}
+    monkeypatch.setattr(jobs, '_ACTIVE', {})
+    monkeypatch.setattr(jobs, '_STATUS_ERRORS', {})
+    monkeypatch.setattr(cohorts, 'load', lambda *args: ({'source_groups': 3},))
+    s3 = BlockingStorage()
+    try:
+        job = jobs.start(s3, BUCKET, COHORT_ID, runner, epochs=1)
+        assert trained.wait(5)
+        assert jobs.PREFIX + 'leases/' + COHORT_ID + '.json' in s3.objects
+        with pytest.raises(RuntimeError, match='already active'):
+            jobs.start(s3, BUCKET, COHORT_ID, runner, epochs=1)
+    finally:
+        release.set()
+    assert final_written.wait(5)
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        with jobs._LOCK:
+            if job['job_id'] not in jobs._ACTIVE:
+                break
+        threading.Event().wait(.01)
+    assert job['job_id'] not in jobs._ACTIVE
+    assert jobs.PREFIX + 'leases/' + COHORT_ID + '.json' not in s3.objects
+    assert writes[-1]['state'] == 'COMPLETED' and writes[-1]['batch_completed'] == 2
+
+
+def test_pprint_failed_final_status_upload_is_exposed(monkeypatch, caplog):
+    import threading
+    import time
+
+    failed = threading.Event()
+    class FailingStorage(Storage):
+        def put_object(self, *, Bucket, Key, Body, **kwargs):
+            if Key.endswith('/status.json') and json.loads(Body)['state'] == 'COMPLETED':
+                failed.set()
+                raise OSError('status unavailable')
+            return super().put_object(Bucket=Bucket, Key=Key, Body=Body, **kwargs)
+        def delete_object(self, *, Bucket, Key):
+            self.objects.pop(Key, None)
+    monkeypatch.setattr(jobs, '_ACTIVE', {})
+    monkeypatch.setattr(jobs, '_STATUS_ERRORS', {})
+    monkeypatch.setattr(cohorts, 'load', lambda *args: ({'source_groups': 3},))
+    s3 = FailingStorage()
+    job = jobs.start(s3, BUCKET, COHORT_ID, lambda *args, **kwargs: {'run_id': RUN_ID}, epochs=1)
+    assert failed.wait(5)
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        with jobs._LOCK:
+            if job['job_id'] not in jobs._ACTIVE:
+                break
+        threading.Event().wait(.01)
+    assert job['job_id'] not in jobs._ACTIVE
+    assert jobs.get(s3, BUCKET, job['job_id'])['status_upload_error'] == 'OSError: status unavailable'
+    assert 'Failed to upload p_print training status' in caplog.text
+
+
+def test_pprint_status_reads_do_not_reacquire_job_registry_lock(monkeypatch):
+    class ForbiddenLock:
+        def __enter__(self):
+            raise AssertionError('Status reads must not acquire the job registry lock')
+        def __exit__(self, *args):
+            pass
+    s3 = Storage()
+    s3.objects[jobs.key(RUN_ID, 'status.json')] = b'{"state":"COMPLETED"}'
+    monkeypatch.setattr(jobs, '_LOCK', ForbiddenLock())
+    assert jobs.get(s3, BUCKET, RUN_ID)['state'] == 'COMPLETED'
+
+
 def test_committed_fold_replays_hashed_scores_and_requires_exact_population():
     import numpy as np
 

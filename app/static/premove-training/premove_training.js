@@ -195,7 +195,8 @@
     verified_fold_saved: 'Saving verified fold', training_whole_model: 'Training whole-cohort model',
     calibrating: 'Calibrating (cross-fitted)', evaluating: 'Evaluating policy and gates', publishing: 'Saving result' };
   function describe(d) {
-    if (d.state !== 'running') return 'Job ' + d.state + (d.error ? ': ' + d.error : '');
+    if (d.state !== 'running') return 'Job ' + d.state + (d.error ? ': ' + d.error : '') +
+      (d.status_upload_error ? ' · status upload failed: ' + d.status_upload_error : '');
     const parts = [STAGES[d.stage] || 'Working'];
     const trainingEpoch = d.stage === 'training_batch' || d.stage === 'epoch_complete';
     if (trainingEpoch && d.training_phase === 'whole_model') parts[0] = STAGES.training_whole_model;
@@ -204,11 +205,12 @@
     if (d.epochs_total && trainingEpoch) parts.push(`epoch ${d.epoch}/${d.epochs_total}`);
     if (trainingEpoch && d.batches) parts.push(`batch ${d.batch || 0}/${d.batches}`);
     if (trainingEpoch && d.latest_loss != null && d.epoch) {
-      parts.push((d.stage === 'training_batch' ? 'last epoch loss ' : 'loss ') + Number(d.latest_loss).toFixed(4));
+      parts.push((d.stage === 'training_batch' && !d.loss_is_live ? 'last epoch loss ' : 'loss ') + Number(d.latest_loss).toFixed(4));
     }
     if (d.progress_percent !== undefined) parts.push(d.progress_percent + '%');
     if (d.candidates) parts.push(`${d.candidates.toLocaleString()} candidates, ${d.source_groups} groups`);
     if (d.warning) parts.push('WARNING: ' + d.warning);
+    if (d.status_upload_error) parts.push('status upload failed: ' + d.status_upload_error);
     return parts.join(' · ');
   }
   let polling = null;

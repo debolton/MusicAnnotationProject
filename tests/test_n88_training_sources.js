@@ -92,3 +92,37 @@ test('labelled releases are listed alphabetically by source group name', async (
     ['b', 'c', 'd', 'a']
   );
 });
+
+test('N88 displays live loss and host timings with the timing-record link', async () => {
+  const elements = {};
+  const element = id => elements[id] ||= new Element();
+  const runId = 'a'.repeat(64);
+  vm.runInNewContext(
+    fs.readFileSync(path.join(__dirname, '../app/static/a5-n88-training.js'), 'utf8'),
+    {
+      document: {getElementById: element, querySelectorAll: () => []},
+      Option: class {},
+      fetch: async url => ({
+        ok: true,
+        json: async () => {
+          if (url.endsWith('/train')) return {run_id: runId};
+          if (url.endsWith('/runs/' + runId)) return {
+            run_id: runId, state: 'running', stage: 'training', epoch: 1, epochs: 12,
+            batch: 2, batches: 10, loss: .123456, batch_data_seconds: 1,
+            batch_compute_host_seconds: 2, training_timing_last_epoch: {epoch: 1}
+          };
+          if (url.endsWith('/sources')) return {sources: []};
+          return {datasets: [], cohorts: []};
+        }
+      }),
+      setInterval: () => 1,
+      clearInterval: () => {},
+    }
+  );
+  await element('train').handlers.click();
+  assert.match(element('run-detail').textContent, /batch 2\/10/);
+  assert.match(element('run-detail').textContent, /loss 0\.1235/);
+  assert.match(element('run-timing').textContent, /host compute 2s/);
+  assert.match(element('training-timing-log').href, /\/timings$/);
+  assert.match(element('training-timing').textContent, /"epoch": 1/);
+});

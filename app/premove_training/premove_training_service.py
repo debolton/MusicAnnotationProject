@@ -6,7 +6,6 @@ import contextlib
 import hashlib
 import io
 import json
-import logging
 import re
 import threading
 import time
@@ -20,6 +19,8 @@ from sklearn.impute import SimpleImputer
 from sklearn.isotonic import IsotonicRegression
 from sklearn.pipeline import make_pipeline
 
+from app.training_timing import CudaBatchProfile as _T1CudaProfile
+from app.training_status import StatusUploader
 from app.pprint_training.pprint_cpu_prefetch import prefetch_cpu_batches
 from . import premove_cohorts as cohorts
 from . import premove_spec as spec
@@ -42,7 +43,6 @@ INCUMBENT_THRESHOLD = 0.995
 THRESHOLD_GRID = (0.9, 0.95, 0.98, 0.99, 0.995, 0.999)
 MAX_FOLDS = 10
 FALSE_REMOVE = ('PROTECT', 'RECONSTRUCT')
-logger = logging.getLogger(__name__)
 
 
 def load_frame(s3, bucket, cohort_id):
@@ -432,63 +432,18 @@ def t1_batches(frame, views, order, y):
 
 def t1_batch_progress(report, epoch, batches):
     if report:
-        report(stage='training_batch', epoch=epoch, batch=0, batches=batches)
+        report(stage='training_batch', epoch=epoch, batch=0, batches=batches, loss_is_live=False)
     last_report = time.monotonic()
 
-    def update(batch):
+    def update(batch, get_loss=None):
         nonlocal last_report
         if report and batch < batches and time.monotonic() - last_report >= T1_PROGRESS_INTERVAL:
-            report(stage='training_batch', epoch=epoch, batch=batch, batches=batches)
+            fields = {'stage': 'training_batch', 'epoch': epoch, 'batch': batch, 'batches': batches}
+            if get_loss is not None:
+                fields.update(latest_loss=get_loss(), loss_is_live=True)
+            report(**fields)
             last_report = time.monotonic()
     return update
-
-
-class _T1CudaProfile:
-    """Sample CUDA stream intervals without retaining per-batch events."""
-    def __init__(self, cuda):
-        self.cuda = cuda
-        self.events = None
-        self.batches = 0
-        self.transfer = self.forward = self.backward = self.optimizer = 0.0
-        self.transfer_sync_wait = 0.0
-
-    def start(self, batch):
-        if (batch - 1) % T1_CUDA_PROFILE_INTERVAL:
-            self.events = None
-            return
-        self.events = [self.cuda.Event(enable_timing=True) for _ in range(6)]
-        self.events[0].record()
-
-    def mark(self, index):
-        if self.events is not None:
-            self.events[index].record()
-
-    def transfer_complete(self):
-        if self.events is not None:
-            self.events[1].record()
-            started = time.perf_counter()
-            self.events[1].synchronize()
-            self.transfer_sync_wait += time.perf_counter() - started
-
-    def finish(self):
-        if self.events is None:
-            return
-        events = self.events
-        self.transfer += events[0].elapsed_time(events[1]) / 1000
-        self.forward += events[2].elapsed_time(events[3]) / 1000
-        self.backward += events[3].elapsed_time(events[4]) / 1000
-        self.optimizer += events[4].elapsed_time(events[5]) / 1000
-        self.batches += 1
-        self.events = None
-
-    def fields(self):
-        return {'cuda_profile_batches': self.batches,
-                'cuda_profile_interval_batches': T1_CUDA_PROFILE_INTERVAL,
-                'cuda_profile_transfer_stream_seconds': round(self.transfer, 3),
-                'cuda_profile_transfer_sync_wait_seconds': round(self.transfer_sync_wait, 3),
-                'cuda_profile_forward_stream_seconds': round(self.forward, 3),
-                'cuda_profile_backward_stream_seconds': round(self.backward, 3),
-                'cuda_profile_optimizer_stream_seconds': round(self.optimizer, 3)}
 
 
 def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=None, models=None,
@@ -520,10 +475,11 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=No
             epoch_started = time.perf_counter()
             prepare_seconds = wait_seconds = transfer_seconds = compute_seconds = loss_seconds = 0.0
             progress_seconds = 0.0
-            forward_seconds = backward_seconds = optimizer_seconds = sync_seconds = 0.0
-            cuda_profile = _T1CudaProfile(torch.cuda) if timing and device == 'cuda' else None
+            forward_seconds = backward_seconds = optimizer_seconds = 0.0
+            cuda_profile = _T1CudaProfile(torch.cuda, T1_CUDA_PROFILE_INTERVAL) if timing and device == 'cuda' else None
             net.train()
             total = 0.0
+            batch_losses = [] if device == 'cuda' else None
             order = rng.permutation(train)
             batches_total = (len(order) + T1_BATCH_SIZE - 1) // T1_BATCH_SIZE
             tick = time.perf_counter()
@@ -564,27 +520,37 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=No
                     if cuda_profile:
                         optimizer_seconds += time.perf_counter() - stage_started
                         cuda_profile.mark(5)
-                    if timing and device == 'cuda':
-                        stage_started = time.perf_counter()
-                        torch.cuda.synchronize()
-                        sync_seconds += time.perf_counter() - stage_started
                     compute_seconds += time.perf_counter() - tick
                     if cuda_profile:
                         cuda_profile.finish()
                     tick = time.perf_counter()
-                    total += float(loss) * len(labels)
+                    if batch_losses is not None:
+                        batch_losses.append(loss.detach())
+                    else:
+                        total += float(loss) * len(labels)
                     loss_seconds += time.perf_counter() - tick
                     tick = time.perf_counter()
-                    batch_progress(number)
+                    def current_loss():
+                        if batch_losses is not None:
+                            return float(torch.stack(batch_losses).to(dtype=torch.float64).mean())
+                        return total / min(number * T1_BATCH_SIZE, len(order))
+                    batch_progress(number, current_loss)
                     progress_seconds += time.perf_counter() - tick
                     previous = time.perf_counter()
+            if batch_losses is not None:
+                tick = time.perf_counter()
+                losses = torch.stack(batch_losses).to(dtype=torch.float64)
+                total = float(losses[:-1].sum() * T1_BATCH_SIZE
+                              + losses[-1] * (len(order) - (batches_total - 1) * T1_BATCH_SIZE))
+                readback_seconds = time.perf_counter() - tick
+                loss_seconds += readback_seconds
             if timing:
                 wall_seconds = time.perf_counter() - epoch_started
                 fields = {'epoch': epoch + 1, 'device': device,
                           'wall_seconds': round(wall_seconds, 3),
                           'patch_cpu_seconds': round(prepare_seconds, 3),
                           'transfer_seconds': round(transfer_seconds, 3),
-                          'gpu_compute_seconds' if device == 'cuda' else 'cpu_compute_seconds': round(compute_seconds, 3),
+                          'cuda_compute_host_seconds' if device == 'cuda' else 'cpu_compute_seconds': round(compute_seconds, 3),
                           'loss_reporting_seconds': round(loss_seconds, 3),
                           'progress_callback_seconds': round(progress_seconds, 3),
                           'timings_overlap': device == 'cuda'}
@@ -593,7 +559,7 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=No
                     fields.update(cuda_host_forward_seconds=round(forward_seconds, 3),
                                   cuda_host_backward_seconds=round(backward_seconds, 3),
                                   cuda_host_optimizer_seconds=round(optimizer_seconds, 3),
-                                  cuda_host_compute_sync_wait_seconds=round(sync_seconds, 3))
+                                  cuda_loss_readback_seconds=round(readback_seconds, 3))
                     fields['other_serial_seconds'] = round(
                         wall_seconds - wait_seconds - transfer_seconds - compute_seconds
                         - loss_seconds - progress_seconds, 3)
@@ -687,14 +653,19 @@ def train_oof(s3, bucket, cohort_id, arm='b1', cancelled=None, report=None, trai
                progress_percent=int(90*(fold+1)/len(set(fold_ids))))
     lane_started=time.perf_counter()
     with lane:
-        if arm=='t1':
-            timing({'gpu_guard_wait_seconds':round(time.perf_counter()-lane_started,3),
-                    'timings_overlap':False})
-        folds,raw,calibrated=grouped_oof(
-            frame,fit_predict=fit_predict,cancelled=cancelled,report=fold_report,
-            calibrators=calibrators,resume_raw=resume_raw,fold_complete=save_fold,models=models,
-            fit_timing=(lambda fold,seconds:timing({'fold':fold+1,'cpu_fit_and_score_seconds':round(seconds,3),
-                                                    'timings_overlap':False})) if arm=='b1' else None)
+        try:
+            if arm=='t1':
+                timing({'gpu_guard_wait_seconds':round(time.perf_counter()-lane_started,3),
+                        'timings_overlap':False})
+            folds,raw,calibrated=grouped_oof(
+                frame,fit_predict=fit_predict,cancelled=cancelled,report=fold_report,
+                calibrators=calibrators,resume_raw=resume_raw,fold_complete=save_fold,models=models,
+                fit_timing=(lambda fold,seconds:timing({'fold':fold+1,'cpu_fit_and_score_seconds':round(seconds,3),
+                                                        'timings_overlap':False})) if arm=='b1' else None)
+        finally:
+            if arm=='t1':
+                import torch
+                torch.cuda.synchronize()
     report(stage='training_whole_model', training_phase='whole_model', fold=None, epoch=0,
            batch=0, batches=0, latest_loss=None, progress_percent=91)
     phase.update(training_phase='whole_model',fold=None)
@@ -711,9 +682,13 @@ def train_oof(s3, bucket, cohort_id, arm='b1', cancelled=None, report=None, trai
         from app.pprint_training.pprint_gpu_lane import gpu_lane
         lane_started=time.perf_counter()
         with gpu_lane(cancelled=cancelled):
-            timing({'gpu_guard_wait_seconds':round(time.perf_counter()-lane_started,3),
-                    'timings_overlap':False})
-            full_predict(np.arange(len(frame)),np.arange(len(frame)))
+            try:
+                timing({'gpu_guard_wait_seconds':round(time.perf_counter()-lane_started,3),
+                        'timings_overlap':False})
+                full_predict(np.arange(len(frame)),np.arange(len(frame)))
+            finally:
+                import torch
+                torch.cuda.synchronize()
     if len(full_models)!=1:raise RuntimeError('Whole-model training did not produce exactly one model')
     whole_calibrator=IsotonicRegression(out_of_bounds='clip').fit(
         raw,(frame.label.to_numpy()==0).astype(int))
@@ -801,48 +776,20 @@ _jobs = {}
 _stops = {}
 
 
-class _StatusUploader:
-    """Serialize status writes, keeping only the newest pending snapshot."""
+class _StatusUploader(StatusUploader):
     def __init__(self, s3, bucket, rid):
-        self.s3, self.bucket, self.rid = s3, bucket, rid
-        self.condition = threading.Condition()
-        self.pending = None
-        self.closing = False
-        self.thread = threading.Thread(target=self._run, daemon=True)
-        self.thread.start()
+        def write(state):
+            s3.put_object(Bucket=bucket, Key=RUNS+rid+'/status.json',
+                          Body=json.dumps(state, sort_keys=True, default=str).encode())
 
-    def submit(self, state, *, final=False):
-        with self.condition:
-            if self.closing:
-                raise RuntimeError('Status uploader is closed')
-            self.pending = {key: value for key, value in state.items() if key != 'status_upload_error'}
-            self.closing = final
-            self.condition.notify()
+        def on_error(exc):
+            with _lock:
+                if exc is None:
+                    _jobs[rid].pop('status_upload_error', None)
+                else:
+                    _jobs[rid]['status_upload_error'] = f'{type(exc).__name__}: {exc}'
 
-    def close(self, state):
-        self.submit(state, final=True)
-        self.thread.join()
-
-    def _run(self):
-        while True:
-            with self.condition:
-                while self.pending is None:
-                    self.condition.wait()
-                state = self.pending
-                self.pending = None
-                final = self.closing
-            try:
-                self.s3.put_object(Bucket=self.bucket, Key=RUNS+self.rid+'/status.json',
-                                   Body=json.dumps(state, sort_keys=True, default=str).encode())
-            except Exception as exc:
-                logger.exception('Failed to upload p_remove training status for %s', self.rid)
-                with _lock:
-                    _jobs[self.rid]['status_upload_error'] = f'{type(exc).__name__}: {exc}'
-            else:
-                with _lock:
-                    _jobs[self.rid].pop('status_upload_error', None)
-            if final:
-                return
+        super().__init__(write, on_error, f'Failed to upload p_remove training status for {rid}')
 
 
 def start(s3, bucket, cohort_id, arm='b1', train_cap=None, epochs=None):

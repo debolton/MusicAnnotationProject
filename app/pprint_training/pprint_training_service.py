@@ -202,19 +202,23 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
                        progress_percent=int(75*fold/total_folds),last_fold_evidence_saved=fold)
                 continue
             report(stage='preparing_fold',phase='preparing_fold',fold=fold,folds_total=total_folds,
-                   epoch=0,epochs_total=epochs,progress_percent=int(75*(fold-1)/total_folds))
+                   epoch=0,epochs_total=epochs,latest_loss=None,loss_is_live=False,
+                   progress_percent=int(75*(fold-1)/total_folds))
             if set(tr.label.unique())!={0,1}:raise ValueError('Training fold lacks class')
             if set(calibration.label.unique())!={0,1}:raise ValueError('Calibration group lacks class')
             def on_epoch(epoch,loss):
                 check_cancel()
                 report(stage='epoch_complete',phase='epoch_complete',fold=fold,epoch=int(epoch),
-                       epoch_completed=int(epoch),latest_loss=float(loss),
+                       epoch_completed=int(epoch),latest_loss=float(loss),loss_is_live=False,
                        progress_percent=int(75*((fold-1)+epoch/epochs)/total_folds))
             def on_batch(epoch,done,total,phase):
                 check_cancel()
                 report(stage=phase,phase=phase,fold=fold,epoch=int(epoch),
                        epoch_completed=int(epoch-1),batch_completed=int(done),batches_total=int(total),
+                       **({'loss_is_live':False} if done==0 else {}),
                        progress_percent=int(75*((fold-1)+(epoch-1+done/max(total,1))/epochs)/total_folds))
+            def on_loss(epoch,loss):
+                report(latest_loss=float(loss),loss_is_live=True)
             def on_diagnostics(diagnostic):
                 if diagnostic.get('phase') != 'epoch_profile':return
                 from app import training_timing
@@ -225,7 +229,7 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
             model,history=train_fold(
                 tr,training_provider,'cuda',epochs,batch,on_epoch=on_epoch,on_batch=on_batch,
                 gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,
-                cache_upload=False,cache_event=None,on_diagnostics=on_diagnostics)
+                cache_upload=False,cache_event=None,on_diagnostics=on_diagnostics,on_loss=on_loss)
             check_cancel()
             report(stage='scoring_heldout',phase='scoring_heldout',fold=fold,epoch=epochs,
                    batch_completed=0,batches_total=0)
@@ -254,7 +258,9 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
                 'raw_min':float(raw_calibration.min()),'raw_max':float(raw_calibration.max()),
                 'calibrated_min':float(calibrator.y_thresholds_.min()),
                 'calibrated_max':float(calibrator.y_thresholds_.max()),'out_of_bounds':'clip'})
-            put(f'models/fold{fold}.pt',save_model(model))
+            with gpu_lane(cancelled=should_cancel):
+                checkpoint = save_model(model)
+            put(f'models/fold{fold}.pt',checkpoint)
             put(f'history/fold{fold}.csv',pd.DataFrame(history).to_csv(index=False).encode())
             put(f'fold_evidence/fold{fold}_stable.parquet',_scored_parquet(stable_held,raw_stable[stable_held.index]))
             put(f'fold_evidence/fold{fold}_eligible.parquet',_scored_parquet(allheld,raw_eligible[allheld.index]))

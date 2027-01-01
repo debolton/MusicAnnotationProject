@@ -4,12 +4,15 @@ One worker per Space process; S3 conditional lease prevents duplicate active job
 from __future__ import annotations
 import json, threading, uuid, time, os, re
 from botocore.exceptions import ClientError
+from app.training_status import StatusUploader
 from . import pprint_cohorts as cohort
 
 PREFIX='music_annotation_evidence/v89_p_print/jobs/'
 TERMINAL={'COMPLETED','FAILED','CANCELLED','INTERRUPTED'}
 _LOCK=threading.Lock()
 _ACTIVE={}
+_STATUS_ERROR_LOCK=threading.Lock()
+_STATUS_ERRORS={}
 
 from app.common import utc_now as utc
 def key(jid,name):return PREFIX+jid+'/'+name
@@ -19,7 +22,10 @@ def put(s3,bucket,jid,state):
     return state
 def get(s3,bucket,jid):
     if not cohort.HEX.fullmatch(jid):raise ValueError('Invalid job ID')
-    return json.loads(cohort.get(s3,bucket,key(jid,'status.json')))
+    state=json.loads(cohort.get(s3,bucket,key(jid,'status.json')))
+    with _STATUS_ERROR_LOCK:
+        if jid in _STATUS_ERRORS:state['status_upload_error']=_STATUS_ERRORS[jid]
+    return state
 def cancelled(s3,bucket,jid):
     try:return json.loads(cohort.get(s3,bucket,key(jid,'cancel.json'))).get('cancel_requested') is True
     except ClientError as exc:
@@ -78,6 +84,12 @@ def start(s3,bucket,cohort_id,runner,epochs=12,batch=32,max_folds=None,resume_ru
             last_write=0.0
             last_cancel_check=0.0
             cancel_cached=False
+            def status_error(exc):
+                with _STATUS_ERROR_LOCK:
+                    if exc is None:_STATUS_ERRORS.pop(jid,None)
+                    else:_STATUS_ERRORS[jid]=f'{type(exc).__name__}: {exc}'
+            uploader=StatusUploader(lambda state:put(s3,bucket,jid,state),status_error,
+                                    f'Failed to upload p_print training status for {jid}')
             def should_cancel_cached():
                 nonlocal last_cancel_check,cancel_cached
                 now=time.monotonic()
@@ -98,7 +110,7 @@ def start(s3,bucket,cohort_id,runner,epochs=12,batch=32,max_folds=None,resume_ru
                        'staging_page' in fields or
                        'run_id' in fields)
                 if force or last_write==0.0 or now-last_write>=5.0:
-                    put(s3,bucket,jid,current)
+                    uploader.submit(current)
                     last_write=time.monotonic()
             try:
                 report(state='RUNNING',stage='loading_cohort')
@@ -123,6 +135,7 @@ def start(s3,bucket,cohort_id,runner,epochs=12,batch=32,max_folds=None,resume_ru
             finally:
                 # The lease cannot expire or be taken over. Only its original worker releases it.
                 try:
+                    uploader.close(current)
                     lease=json.loads(cohort.get(s3,bucket,lease_key))
                     if lease.get('job_id')==jid:
                         s3.delete_object(Bucket=bucket,Key=lease_key)
