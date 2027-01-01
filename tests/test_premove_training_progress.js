@@ -17,11 +17,16 @@ test('T1 batch progress is shown only during the current training epoch', async 
     fold: 2, folds_total: 10, epoch: 3, epochs_total: 10,
     batch: 7, batches: 20, training_timing_last_epoch: {},
   };
-  const api = async path => {
+  let launch;
+  const api = async (path, options) => {
     if (path === 'datasets') return {datasets: []};
     if (path === 'runs') return {runs: [], active: [{run_id: 'run'}]};
     if (path === 'stages') return [];
     if (path === 'runs/run') return status;
+    if (path === 'train-oof') {
+      launch = JSON.parse(options.body);
+      return {run_id: 'new-run', state: 'running'};
+    }
     throw new Error('Unexpected request: ' + path);
   };
   vm.runInNewContext(fs.readFileSync('app/static/premove-training/premove_training.js', 'utf8'), {
@@ -41,6 +46,9 @@ test('T1 batch progress is shown only during the current training epoch', async 
   status = {...status, latest_loss: 0.123456};
   await tick();
   assert.match(element('train-status').textContent, /last epoch loss 0\.1235/);
+  status = {...status, mixed_precision: true};
+  await tick();
+  assert.match(element('train-status').textContent, /FP16 mixed precision/);
   status = {...status, loss_is_live: true};
   await tick();
   assert.match(element('train-status').textContent, /· loss 0\.1235/);
@@ -51,11 +59,18 @@ test('T1 batch progress is shown only during the current training epoch', async 
 
   status = {...status, stage: 'training_batch', training_phase: 'whole_model', fold: null, epoch: 1, batch: 0, latest_loss: null};
   await tick();
-  assert.match(element('train-status').textContent, /Training whole-cohort model · epoch 1\/10 · batch 0\/20/);
+  assert.match(element('train-status').textContent, /Training whole-cohort model · FP16 mixed precision · epoch 1\/10 · batch 0\/20/);
   assert.doesNotMatch(element('train-status').textContent, /fold/);
   assert.doesNotMatch(element('train-status').textContent, /loss/);
 
   status = {...status, stage: 'scoring_heldout', batch: 20};
   await tick();
   assert.doesNotMatch(element('train-status').textContent, /epoch|batch/);
+
+  element('cohort-id').value = 'cohort';
+  element('t1-mixed-precision').checked = true;
+  await element('train-t1').handlers.click();
+  assert.deepEqual(launch, {cohort_id: 'cohort', arm: 't1', mixed_precision: true});
+  await element('train-oof').handlers.click();
+  assert.deepEqual(launch, {cohort_id: 'cohort', arm: 'b1', mixed_precision: false});
 });

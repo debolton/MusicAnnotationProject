@@ -36,6 +36,7 @@ class CohortRun(BaseModel):
     arm: str = 'b1'
     train_cap: int | None = Field(None, ge=10_000, le=3_000_000)
     epochs: int | None = Field(None, ge=1, le=50)
+    mixed_precision: bool = False
 
 
 def connection():
@@ -144,7 +145,8 @@ def train_oof(req: CohortRun):
         info = cohorts.load(s3, bucket, req.cohort_id)
         if not info.get('enough_groups_for_grouped_oof'):
             raise ValueError(f"Grouped OOF needs at least {cohorts.OOF_GROUPS} source groups")
-        return service.start(s3, bucket, req.cohort_id, req.arm, req.train_cap, req.epochs)
+        return service.start(s3, bucket, req.cohort_id, req.arm, req.train_cap, req.epochs,
+                             req.mixed_precision)
     except Exception as exc:
         raise HTTPException(409, f'Training launch blocked: {type(exc).__name__}: {exc}') from exc
 

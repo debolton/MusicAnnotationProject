@@ -201,6 +201,7 @@
     const trainingEpoch = d.stage === 'training_batch' || d.stage === 'epoch_complete';
     if (trainingEpoch && d.training_phase === 'whole_model') parts[0] = STAGES.training_whole_model;
     if (d.device) parts[0] += ' on ' + (d.device === 'cpu' ? 'CPU' : 'GPU (' + d.device + ')');
+    if (d.mixed_precision) parts.push('FP16 mixed precision');
     if (d.fold) parts.push(`fold ${d.fold}/${d.folds_total}`);
     if (d.epochs_total && trainingEpoch) parts.push(`epoch ${d.epoch}/${d.epochs_total}`);
     if (trainingEpoch && d.batches) parts.push(`batch ${d.batch || 0}/${d.batches}`);
@@ -233,7 +234,9 @@
   }
   for (const [button, arm] of [['train-oof', 'b1'], ['train-t1', 't1']]) {
     $(button).addEventListener('click', async () => {
-      const d = await execute('train-status', null, () => api('train-oof', post({ cohort_id: $('cohort-id').value.trim(), arm })));
+      const d = await execute('train-status', null, () => api('train-oof', post({
+        cohort_id: $('cohort-id').value.trim(), arm, mixed_precision: arm === 't1' && $('t1-mixed-precision').checked,
+      })));
       if (d?.state === 'completed') { currentRun = d.run_id; showResult(d); showTiming(d, d.run_id); }
       else if (d?.run_id) { currentRun = d.run_id; $('train-status').textContent = 'Job running...'; poll(d.run_id); }
     });
