@@ -198,7 +198,10 @@ def test_t1_batch_progress_is_throttled_and_resets_each_epoch(monkeypatch):
     assert state['latest_loss'] == 0.123
 
 
-def test_t1_cuda_profile_samples_and_aggregates_stream_intervals():
+def test_t1_cuda_profile_samples_and_aggregates_stream_intervals(monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(service.time, 'perf_counter', lambda: clock[0])
+
     class Event:
         def __init__(self, number):
             self.number = number
@@ -209,6 +212,7 @@ def test_t1_cuda_profile_samples_and_aggregates_stream_intervals():
         def synchronize(self):
             assert self.recorded
             self.synchronized = True
+            clock[0] += .005
         def elapsed_time(self, other):
             assert self.recorded and other.recorded
             return (other.number - self.number) * 10
@@ -234,7 +238,8 @@ def test_t1_cuda_profile_samples_and_aggregates_stream_intervals():
     assert cuda.events[1].synchronized and cuda.events[7].synchronized
     assert profile.fields() == {
         'cuda_profile_batches': 2, 'cuda_profile_interval_batches': 64,
-        'cuda_profile_transfer_stream_seconds': .02, 'cuda_profile_forward_stream_seconds': .02,
+        'cuda_profile_transfer_stream_seconds': .02, 'cuda_profile_transfer_sync_wait_seconds': .01,
+        'cuda_profile_forward_stream_seconds': .02,
         'cuda_profile_backward_stream_seconds': .02, 'cuda_profile_optimizer_stream_seconds': .02,
     }
 
@@ -245,6 +250,8 @@ def test_t1_cuda_training_profiles_and_only_synchronizes_compute(monkeypatch):
     import types
 
     calls = {'device_sync': 0, 'event_sync': 0, 'steps': 0}
+    clock = [0.0]
+    monkeypatch.setattr(service.time, 'perf_counter', lambda: clock[0])
     class Tensor:
         def __init__(self, value):
             self.value = np.asarray(value)
@@ -254,7 +261,7 @@ def test_t1_cuda_training_profiles_and_only_synchronizes_compute(monkeypatch):
         def squeeze(self, axis):
             return Tensor(self.value.squeeze(axis))
         def backward(self):
-            pass
+            clock[0] += .004
         def cpu(self):
             return self
         def numpy(self):
@@ -275,6 +282,7 @@ def test_t1_cuda_training_profiles_and_only_synchronizes_compute(monkeypatch):
         def parameters(self):
             return []
         def __call__(self, x):
+            clock[0] += .003
             return Tensor(np.zeros((len(x), 1), np.float32))
     class Optimizer:
         def __init__(self, *args, **kwargs):
@@ -283,6 +291,7 @@ def test_t1_cuda_training_profiles_and_only_synchronizes_compute(monkeypatch):
             pass
         def step(self):
             calls['steps'] += 1
+            clock[0] += .005
     class Event:
         def __init__(self, enable_timing):
             assert enable_timing
@@ -290,10 +299,12 @@ def test_t1_cuda_training_profiles_and_only_synchronizes_compute(monkeypatch):
             pass
         def synchronize(self):
             calls['event_sync'] += 1
+            clock[0] += .007
         def elapsed_time(self, other):
             return 1.0
     def synchronize():
         calls['device_sync'] += 1
+        clock[0] += .006
     cuda = types.SimpleNamespace(is_available=lambda: True, synchronize=synchronize, Event=Event)
     nn = types.SimpleNamespace(
         Sequential=Model, Conv2d=lambda *a, **k: None, BatchNorm2d=lambda *a: None,
@@ -318,6 +329,150 @@ def test_t1_cuda_training_profiles_and_only_synchronizes_compute(monkeypatch):
     assert calls == {'device_sync': 2, 'event_sync': 1, 'steps': 2}
     assert timings[0]['cuda_profile_batches'] == 1
     assert timings[0]['cuda_profile_transfer_stream_seconds'] == .001
+    assert timings[0]['cuda_profile_transfer_sync_wait_seconds'] == .007
+    assert timings[0]['cuda_host_forward_seconds'] == .006
+    assert timings[0]['cuda_host_backward_seconds'] == .008
+    assert timings[0]['cuda_host_optimizer_seconds'] == .01
+    assert timings[0]['cuda_host_compute_sync_wait_seconds'] == .012
+
+
+def test_status_uploads_do_not_block_and_final_status_is_last(monkeypatch):
+    import json
+    import threading
+
+    entered, release = threading.Event(), threading.Event()
+    writes = []
+    class Storage:
+        def put_object(self, *, Bucket, Key, Body):
+            state = json.loads(Body)
+            if not writes:
+                entered.set()
+                assert release.wait(5)
+            writes.append(state)
+
+    rid = 'status-test'
+    monkeypatch.setitem(service._jobs, rid, {'state': 'running'})
+    uploader = service._StatusUploader(Storage(), 'bucket', rid)
+    closer = None
+    try:
+        uploader.submit({'state': 'running', 'batch': 1})
+        assert entered.wait(5)
+        uploader.submit({'state': 'running', 'batch': 2})
+        uploader.submit({'state': 'running', 'batch': 3})
+        closer = threading.Thread(target=lambda: uploader.close({'state': 'completed', 'batch': 4}))
+        closer.start()
+        closer.join(.1)
+        assert closer.is_alive()
+    finally:
+        release.set()
+        if closer:
+            closer.join(5)
+        else:
+            uploader.close({'state': 'failed'})
+    assert not closer.is_alive()
+    assert [(s['state'], s['batch']) for s in writes] == [('running', 1), ('completed', 4)]
+
+
+def test_status_upload_failure_is_visible_and_later_success_clears_it(monkeypatch, caplog):
+    import threading
+
+    failed, retrying, release = threading.Event(), threading.Event(), threading.Event()
+    class Job(dict):
+        def __setitem__(self, key, value):
+            super().__setitem__(key, value)
+            if key == 'status_upload_error':
+                failed.set()
+    class Storage:
+        calls = 0
+        def put_object(self, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                raise OSError('upload failed')
+            retrying.set()
+            assert release.wait(5)
+
+    rid = 'failure-test'
+    monkeypatch.setitem(service._jobs, rid, Job(state='running'))
+    uploader = service._StatusUploader(Storage(), 'bucket', rid)
+    try:
+        uploader.submit({'state': 'running'})
+        assert failed.wait(5)
+        uploader.submit({'state': 'running', 'batch': 2})
+        assert retrying.wait(5)
+        assert service._jobs[rid]['status_upload_error'] == 'OSError: upload failed'
+    finally:
+        release.set()
+        uploader.close({'state': 'completed'})
+    assert 'Failed to upload p_remove training status' in caplog.text
+    assert 'status_upload_error' not in service._jobs[rid]
+
+
+def test_final_status_upload_failure_is_visible(monkeypatch, caplog):
+    class Storage:
+        def put_object(self, **kwargs):
+            raise OSError('final upload failed')
+
+    rid = 'final-failure-test'
+    monkeypatch.setitem(service._jobs, rid, {'state': 'running'})
+    uploader = service._StatusUploader(Storage(), 'bucket', rid)
+    uploader.close({'state': 'completed'})
+    assert service._jobs[rid]['status_upload_error'] == 'OSError: final upload failed'
+    assert 'Failed to upload p_remove training status' in caplog.text
+    service._jobs[rid]['state'] = 'completed'
+    monkeypatch.setattr(service, 'saved', lambda *args: {'result': 'saved'})
+    assert service.status(None, 'bucket', rid)['status_upload_error'] == 'OSError: final upload failed'
+
+
+def test_job_stays_running_until_final_status_upload_finishes(monkeypatch):
+    import json
+    import threading
+    import time
+    import pytest
+
+    entered, release, trained, final_written = (threading.Event() for _ in range(4))
+    writes = []
+    class Storage:
+        def put_object(self, *, Bucket, Key, Body):
+            state = json.loads(Body)
+            if not writes:
+                entered.set()
+                assert release.wait(5)
+            writes.append(state)
+            if state['state'] == 'completed':
+                final_written.set()
+
+    def train(s3, bucket, cohort_id, arm, cancelled, report, train_cap, epochs):
+        report(stage='training_batch', batch=1)
+        assert entered.wait(5)
+        report(stage='training_batch', batch=2)
+        trained.set()
+        return {'gates': {'overall': 'PASS'}}
+
+    monkeypatch.setattr(service, '_jobs', {})
+    monkeypatch.setattr(service, '_stops', {})
+    monkeypatch.setattr(service, 'run_id', lambda *args: 'job')
+    monkeypatch.setattr(service, 'saved', lambda *args: None)
+    monkeypatch.setattr(service, 'train_oof', train)
+    s3 = Storage()
+    try:
+        service.start(s3, 'bucket', 'cohort')
+        assert trained.wait(5)
+        with service._lock:
+            assert service._jobs['job']['state'] == 'running'
+            assert service._jobs['job']['batch'] == 2
+        with pytest.raises(ValueError, match='already running'):
+            service.start(s3, 'bucket', 'cohort')
+    finally:
+        release.set()
+    assert final_written.wait(5)
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        with service._lock:
+            if service._jobs['job']['state'] == 'completed':
+                break
+        threading.Event().wait(.01)
+    assert service._jobs['job']['state'] == 'completed'
+    assert writes[-1]['state'] == 'completed' and writes[-1]['batch'] == 2
 
 
 def test_t1_prefetch_prepares_next_batch_during_consumer_work(monkeypatch):

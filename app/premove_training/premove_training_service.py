@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import io
 import json
+import logging
 import re
 import threading
 import time
@@ -41,6 +42,7 @@ INCUMBENT_THRESHOLD = 0.995
 THRESHOLD_GRID = (0.9, 0.95, 0.98, 0.99, 0.995, 0.999)
 MAX_FOLDS = 10
 FALSE_REMOVE = ('PROTECT', 'RECONSTRUCT')
+logger = logging.getLogger(__name__)
 
 
 def load_frame(s3, bucket, cohort_id):
@@ -448,6 +450,7 @@ class _T1CudaProfile:
         self.events = None
         self.batches = 0
         self.transfer = self.forward = self.backward = self.optimizer = 0.0
+        self.transfer_sync_wait = 0.0
 
     def start(self, batch):
         if (batch - 1) % T1_CUDA_PROFILE_INTERVAL:
@@ -463,7 +466,9 @@ class _T1CudaProfile:
     def transfer_complete(self):
         if self.events is not None:
             self.events[1].record()
+            started = time.perf_counter()
             self.events[1].synchronize()
+            self.transfer_sync_wait += time.perf_counter() - started
 
     def finish(self):
         if self.events is None:
@@ -480,6 +485,7 @@ class _T1CudaProfile:
         return {'cuda_profile_batches': self.batches,
                 'cuda_profile_interval_batches': T1_CUDA_PROFILE_INTERVAL,
                 'cuda_profile_transfer_stream_seconds': round(self.transfer, 3),
+                'cuda_profile_transfer_sync_wait_seconds': round(self.transfer_sync_wait, 3),
                 'cuda_profile_forward_stream_seconds': round(self.forward, 3),
                 'cuda_profile_backward_stream_seconds': round(self.backward, 3),
                 'cuda_profile_optimizer_stream_seconds': round(self.optimizer, 3)}
@@ -514,6 +520,7 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=No
             epoch_started = time.perf_counter()
             prepare_seconds = wait_seconds = transfer_seconds = compute_seconds = loss_seconds = 0.0
             progress_seconds = 0.0
+            forward_seconds = backward_seconds = optimizer_seconds = sync_seconds = 0.0
             cuda_profile = _T1CudaProfile(torch.cuda) if timing and device == 'cuda' else None
             net.train()
             total = 0.0
@@ -541,18 +548,26 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=No
                     tick = time.perf_counter()
                     if cuda_profile:
                         cuda_profile.mark(2)
+                        stage_started = time.perf_counter()
                     optimiser.zero_grad()
                     loss = loss_fn(net(x).squeeze(1), labels)
                     if cuda_profile:
+                        forward_seconds += time.perf_counter() - stage_started
                         cuda_profile.mark(3)
+                        stage_started = time.perf_counter()
                     loss.backward()
                     if cuda_profile:
+                        backward_seconds += time.perf_counter() - stage_started
                         cuda_profile.mark(4)
+                        stage_started = time.perf_counter()
                     optimiser.step()
                     if cuda_profile:
+                        optimizer_seconds += time.perf_counter() - stage_started
                         cuda_profile.mark(5)
                     if timing and device == 'cuda':
+                        stage_started = time.perf_counter()
                         torch.cuda.synchronize()
+                        sync_seconds += time.perf_counter() - stage_started
                     compute_seconds += time.perf_counter() - tick
                     if cuda_profile:
                         cuda_profile.finish()
@@ -575,6 +590,10 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=No
                           'timings_overlap': device == 'cuda'}
                 if device == 'cuda':
                     fields['batch_wait_seconds'] = round(wait_seconds, 3)
+                    fields.update(cuda_host_forward_seconds=round(forward_seconds, 3),
+                                  cuda_host_backward_seconds=round(backward_seconds, 3),
+                                  cuda_host_optimizer_seconds=round(optimizer_seconds, 3),
+                                  cuda_host_compute_sync_wait_seconds=round(sync_seconds, 3))
                     fields['other_serial_seconds'] = round(
                         wall_seconds - wait_seconds - transfer_seconds - compute_seconds
                         - loss_seconds - progress_seconds, 3)
@@ -782,6 +801,50 @@ _jobs = {}
 _stops = {}
 
 
+class _StatusUploader:
+    """Serialize status writes, keeping only the newest pending snapshot."""
+    def __init__(self, s3, bucket, rid):
+        self.s3, self.bucket, self.rid = s3, bucket, rid
+        self.condition = threading.Condition()
+        self.pending = None
+        self.closing = False
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def submit(self, state, *, final=False):
+        with self.condition:
+            if self.closing:
+                raise RuntimeError('Status uploader is closed')
+            self.pending = {key: value for key, value in state.items() if key != 'status_upload_error'}
+            self.closing = final
+            self.condition.notify()
+
+    def close(self, state):
+        self.submit(state, final=True)
+        self.thread.join()
+
+    def _run(self):
+        while True:
+            with self.condition:
+                while self.pending is None:
+                    self.condition.wait()
+                state = self.pending
+                self.pending = None
+                final = self.closing
+            try:
+                self.s3.put_object(Bucket=self.bucket, Key=RUNS+self.rid+'/status.json',
+                                   Body=json.dumps(state, sort_keys=True, default=str).encode())
+            except Exception as exc:
+                logger.exception('Failed to upload p_remove training status for %s', self.rid)
+                with _lock:
+                    _jobs[self.rid]['status_upload_error'] = f'{type(exc).__name__}: {exc}'
+            else:
+                with _lock:
+                    _jobs[self.rid].pop('status_upload_error', None)
+            if final:
+                return
+
+
 def start(s3, bucket, cohort_id, arm='b1', train_cap=None, epochs=None):
     if arm not in MODEL_IDS:
         raise ValueError('Unknown arm')
@@ -797,12 +860,13 @@ def start(s3, bucket, cohort_id, arm='b1', train_cap=None, epochs=None):
         _jobs[rid] = {'run_id': rid, 'state': 'running','stage':'queued','started': time.time()}
         stop = _stops[rid] = threading.Event()
 
+    uploader = _StatusUploader(s3, bucket, rid)
+
     def report(**fields):
         with _lock:
             _jobs[rid].update(fields)
             state=dict(_jobs[rid])
-        s3.put_object(Bucket=bucket,Key=RUNS+rid+'/status.json',
-                      Body=json.dumps(state,sort_keys=True,default=str).encode())
+        uploader.submit(state)
 
     def work():
         try:
@@ -814,10 +878,10 @@ def start(s3, bucket, cohort_id, arm='b1', train_cap=None, epochs=None):
                    'stage':'cancelled' if stop.is_set() else 'failed',
                    'error':f'{type(exc).__name__}: {exc}','run_id':rid}
         with _lock:
-            _jobs[rid].update(state, finished=time.time())
-            saved_state=dict(_jobs[rid])
-        s3.put_object(Bucket=bucket,Key=RUNS+rid+'/status.json',
-                      Body=json.dumps(saved_state,sort_keys=True,default=str).encode())
+            saved_state={**_jobs[rid], **state, 'finished': time.time()}
+        uploader.close(saved_state)
+        with _lock:
+            _jobs[rid].update(state, finished=saved_state['finished'])
     threading.Thread(target=work, daemon=True).start()
     return dict(_jobs[rid])
 
@@ -877,7 +941,10 @@ def status(s3, bucket, rid):
     if job.get('state') in ('running', 'failed', 'cancelled'):
         return job
     if result:
-        return {'run_id': rid, 'state': 'completed', 'result': result}
+        response = {'run_id': rid, 'state': 'completed', 'result': result}
+        if job.get('status_upload_error'):
+            response['status_upload_error'] = job['status_upload_error']
+        return response
     if job:return job
     try:
         stored=json.loads(cohorts.get(s3,bucket,RUNS+rid+'/status.json'))
