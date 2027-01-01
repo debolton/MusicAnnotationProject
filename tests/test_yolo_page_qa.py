@@ -139,6 +139,18 @@ def test_incomplete_manifest_tile_set_cannot_be_reviewed():
     assert page["expected_tile_count"] == 3
     assert page["preview_ready"] is False
 
+    with pytest.raises(AtomicBatchValidation, match="incomplete"):
+        store.save_review_batch_atomic(
+            approve_ids=[],
+            quarantine_ids=[],
+            approve_pages=["page-123"],
+            quarantine_pages=[],
+            corrected_masks=[],
+            expected_revision="revision-123",
+            note="Incomplete page",
+            request_id="request-321",
+        )
+
 
 def test_tile_under_manifest_layout_without_page_provenance_is_not_reviewable():
     store = MemoryTrainingStore(

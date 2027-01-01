@@ -852,6 +852,15 @@ class HFTrainingStore:
         unknown_pages = selected_pages - page_groups.keys()
         if unknown_pages:
             raise AtomicBatchValidation(f'Unknown source page(s): {sorted(unknown_pages)}')
+        incomplete_pages = [
+            page_id for page_id in selected_pages
+            if not page_groups[page_id]['preview_ready']
+        ]
+        if incomplete_pages:
+            raise AtomicBatchValidation(
+                'Pages with incomplete provenance or tile coverage cannot be reviewed: '
+                f'{sorted(incomplete_pages)}'
+            )
         page_item_ids = {
             item['id']
             for page_id in selected_pages
