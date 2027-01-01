@@ -8,7 +8,7 @@ from typing import Annotated, Any
 
 import numpy as np
 from fastapi import APIRouter, HTTPException, Query, Response
-from PIL import Image, ImageDraw, UnidentifiedImageError
+from PIL import Image, ImageChops, ImageDraw, UnidentifiedImageError
 
 from .models import AtomicReviewBatch, ReleaseRequest
 from .storage import (
@@ -22,6 +22,7 @@ router = APIRouter(prefix='/api/training-library', tags=['training-library'])
 logger = logging.getLogger(__name__)
 MAX_PATH_LENGTH = 1_000
 MAX_ITEM_ID_LENGTH = 100
+MAX_COMPOSITE_PIXELS = 50_000_000
 ALLOWED_STATUS_FILTERS = {'all', 'approved', 'needs_review', 'quarantined', 'protected'}
 
 
@@ -192,6 +193,110 @@ def items(
         raise HTTPException(status_code=502, detail='Unable to load the training-library index.') from error
 
 
+@router.get('/source-pages')
+def source_pages(
+    limit: Annotated[int, Query()] = 50,
+    status: Annotated[str, Query(max_length=40)] = 'all',
+    q: Annotated[str, Query(max_length=300)] = '',
+) -> dict[str, Any]:
+    if status not in ALLOWED_STATUS_FILTERS:
+        raise HTTPException(status_code=422, detail='Invalid page status filter.')
+    try:
+        return store().source_pages(limit=limit, status_filter=status, query=q)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except Exception as error:
+        raise HTTPException(status_code=502, detail='Unable to load whole-page QA.') from error
+
+
+@router.get('/source-pages/{page_id}/preview')
+def source_page_preview(page_id: str) -> Response:
+    storage = store()
+    try:
+        page = storage.source_page(page_id)
+        if not page.get('preview_ready'):
+            raise AtomicBatchValidation(
+                'Tile coordinates are incomplete; this page cannot be composed safely.'
+            )
+        tiles = page['items']
+        if not tiles:
+            raise AtomicBatchValidation('Source page has no training tiles.')
+
+        dimensions = []
+        max_x = max_y = 0
+        for tile in tiles:
+            image_bytes = storage.file_bytes(_safe_repo_path(tile['image_path']))
+            with Image.open(io.BytesIO(image_bytes)) as source:
+                width, height = source.size
+            geometry = tile.get('tile') or {}
+            x = int(geometry.get('x', 0) or 0)
+            y = int(geometry.get('y', 0) or 0)
+            if x < 0 or y < 0:
+                raise AtomicBatchValidation('Tile coordinates must not be negative.')
+            if len(tiles) > 1 and (
+                (geometry.get('width') is not None and int(geometry['width']) != width)
+                or (geometry.get('height') is not None and int(geometry['height']) != height)
+            ):
+                raise AtomicBatchValidation('Manifest tile dimensions do not match the image.')
+            if width < 1 or height < 1 or width * height > MAX_COMPOSITE_PIXELS:
+                raise AtomicBatchValidation('Tile dimensions exceed the safe composition limit.')
+            max_x = max(max_x, x + width)
+            max_y = max(max_y, y + height)
+            dimensions.append((x, y, width, height))
+
+        if not max_x or not max_y or max_x * max_y > MAX_COMPOSITE_PIXELS:
+            raise AtomicBatchValidation('Composed source page dimensions exceed the safe limit.')
+        page_image = Image.new('RGB', (max_x, max_y))
+        page_mask = Image.new('L', (max_x, max_y), 0)
+        for tile, (x, y, width, height) in zip(tiles, dimensions):
+            image_bytes = storage.file_bytes(_safe_repo_path(tile['image_path']))
+            with Image.open(io.BytesIO(image_bytes)) as source:
+                image = source.convert('RGB')
+            page_image.paste(image, (x, y))
+            if tile.get('mask_path'):
+                raw_mask = storage.file_bytes(_safe_repo_path(tile['mask_path']))
+                with Image.open(io.BytesIO(raw_mask)) as source_mask:
+                    mask = source_mask.convert('L')
+                if mask.size != (width, height):
+                    mask = mask.resize((width, height), Image.Resampling.NEAREST)
+            elif tile.get('label_path'):
+                raw_label = storage.file_bytes(_safe_repo_path(tile['label_path']))
+                try:
+                    mask_bytes = _yolo_label_mask(image_bytes, raw_label)
+                    with Image.open(io.BytesIO(mask_bytes)) as source_mask:
+                        mask = source_mask.convert('L')
+                except ValueError as error:
+                    if str(error) != 'The YOLO label contains no segmentation polygons.':
+                        raise
+                    mask = Image.new('L', (width, height), 0)
+            else:
+                mask = Image.new('L', (width, height), 0)
+            mask = mask.point(lambda value: 255 if value > 0 else 0)
+            bounds = (x, y, x + mask.width, y + mask.height)
+            page_mask.paste(ImageChops.lighter(page_mask.crop(bounds), mask), (x, y))
+
+        output = io.BytesIO()
+        page_image.save(output, format='PNG')
+        mask_output = io.BytesIO()
+        page_mask.save(mask_output, format='PNG')
+        overlay_bytes = _red_overlay(output.getvalue(), mask_output.getvalue(), .48)
+    except AtomicBatchValidation as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except Exception as error:
+        raise HTTPException(status_code=409, detail='Unable to compose the whole-page preview.') from error
+    return Response(
+        content=overlay_bytes,
+        media_type='image/png',
+        headers={
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+            'X-Page-Width': str(max_x),
+            'X-Page-Height': str(max_y),
+            'X-Page-Tiles': str(len(tiles)),
+        },
+    )
+
+
 @router.get('/file')
 def repository_file(
     path: Annotated[str, Query(min_length=1, max_length=MAX_PATH_LENGTH)],
@@ -318,6 +423,8 @@ def save_atomic_batch(body: AtomicReviewBatch) -> dict[str, Any]:
         result = store().save_review_batch_atomic(
             approve_ids=body.approve_ids,
             quarantine_ids=body.quarantine_ids,
+            approve_pages=body.approve_pages,
+            quarantine_pages=body.quarantine_pages,
             corrected_masks=[item.model_dump() for item in body.corrected_masks],
             expected_revision=body.expected_revision,
             note=body.note,

@@ -9,13 +9,17 @@ const api = '/api/training-library';
 let state = {
   revision: null,
   items: [],
+  pages: [],
   returned: 0,
   totals: {}
 };
 
 let active = null;
+let activePage = null;
+let activePagePreviewReady = false;
 
 const staged = new Map();
+const stagedPages = new Map();
 const correctedMasks = new Map();
 const cardNodes = new Map();
 
@@ -108,11 +112,12 @@ function newRequestId() {
 }
 
 function hasStagedWork() {
-  return staged.size > 0 || correctedMasks.size > 0;
+  return staged.size > 0 || stagedPages.size > 0 || correctedMasks.size > 0;
 }
 
 function clearStagedWork() {
   staged.clear();
+  stagedPages.clear();
   correctedMasks.clear();
   stagedRevision = null;
 }
@@ -154,8 +159,8 @@ async function load() {
   msg(`Loading first ${limit} matching items from HF…`);
 
   try {
-    const nextState = await read(
-      await fetch(
+    const [nextState, pageState] = await Promise.all([
+      read(await fetch(
         `${api}/items` +
         `?limit=${encodeURIComponent(limit)}` +
         `&status=${encodeURIComponent(status)}` +
@@ -163,12 +168,23 @@ async function load() {
         {
           cache: 'no-store'
         }
-      )
-    );
+      )),
+      read(await fetch(
+        `${api}/source-pages` +
+        `?limit=${encodeURIComponent(limit)}` +
+        `&status=${encodeURIComponent($('page-filter')?.value || 'all')}` +
+        `&q=${encodeURIComponent(query)}`,
+        {cache: 'no-store'}
+      ))
+    ]);
 
     // Ignore stale responses from earlier searches.
     if (sequence !== loadSequence) {
       return;
+    }
+
+    if (pageState.revision !== nextState.revision) {
+      throw new Error('The repository changed while whole-page QA was loading. Refresh and try again.');
     }
 
     // Never silently discard staged corrections.
@@ -187,9 +203,10 @@ async function load() {
       return;
     }
 
-    state = nextState;
+    state = {...nextState, pages: pageState.pages || []};
 
     renderGrid();
+    renderPageGrid();
     updateSummary();
 
     msg(
@@ -214,6 +231,104 @@ async function load() {
     );
   }
 }
+
+function sourcePagePreviewUrl(page) {
+  return `${api}/source-pages/${encodeURIComponent(page.id)}/preview` +
+    `?revision=${revisionToken()}`;
+}
+
+function sourcePageMarkup(page) {
+  const status = page.protected ? 'protected' : page.status;
+  const shownStatus = stagedPages.get(page.id) || status;
+  return `
+    <article class="training-card source-page-card" data-page-id="${esc(page.id)}">
+      <div class="training-card__imagewrap">
+        <img loading="lazy" src="${esc(sourcePagePreviewUrl(page))}"
+          alt="Whole-page annotation preview for ${esc(page.sample_id || page.id)}">
+      </div>
+      <div class="training-card__body">
+        <div class="training-card__path" title="${esc(page.sample_id || page.id)}">
+          ${esc(page.sample_id || displayFilename(page.items?.[0]?.image_path))}
+        </div>
+        <div class="training-card__meta">
+          ${Number(page.tile_count) || 0} training tile(s)
+          ${page.source_group ? ` · ${esc(page.source_group)}` : ''}
+        </div>
+        <div class="training-card__actions">
+          <span class="status-pill status-pill--${esc(shownStatus)}">
+            ${esc(String(shownStatus).replaceAll('_', ' '))}
+          </span>
+          <button type="button" data-action="review-page"
+            class="training-card__review" ${page.protected || !page.preview_ready ? 'disabled' : ''}>
+            Review whole page
+          </button>
+        </div>
+        ${page.protected ? '<p class="protected-warning">Protected evidence cannot be re-approved.</p>' : ''}
+        ${!page.preview_ready ? `<p class="training-card__issue">Whole page cannot be safely composed; page provenance, tile coordinates or expected tile coverage is incomplete${page.expected_tile_count ? ` (${page.tile_count} of ${page.expected_tile_count} tiles found)` : ''}.</p>` : ''}
+      </div>
+    </article>
+  `;
+}
+
+function renderPageGrid() {
+  const grid = $('source-page-grid');
+  if (!grid) return;
+  grid.innerHTML = state.pages.map(sourcePageMarkup).join('');
+  grid.onclick = event => {
+    const button = event.target.closest('button[data-action="review-page"]');
+    if (!button) return;
+    const card = button.closest('[data-page-id]');
+    const page = state.pages.find(candidate => candidate.id === card?.dataset.pageId);
+    if (page) openSourcePage(page);
+  };
+}
+
+function openSourcePage(page) {
+  activePage = page;
+  const dialog = $('source-page-dialog');
+  const image = $('source-page-preview');
+  const details = $('source-page-details');
+  if (!dialog || !image) {
+    msg('Whole-page review dialog is missing from the page.');
+    return;
+  }
+  activePagePreviewReady = false;
+  $('approve-source-page').disabled = true;
+  $('quarantine-source-page').disabled = true;
+  $('source-page-title').textContent = page.sample_id || page.id;
+  image.alt = `Whole-page image and mask for ${page.sample_id || page.id}`;
+  image.src = sourcePagePreviewUrl(page);
+  image.onload = () => {
+    activePagePreviewReady = true;
+    details.textContent = `${image.naturalWidth} × ${image.naturalHeight} pixels · ${page.tile_count} training tiles`;
+    $('approve-source-page').disabled = page.protected;
+    $('quarantine-source-page').disabled = page.protected;
+  };
+  image.onerror = () => {
+    activePagePreviewReady = false;
+    details.textContent = 'Whole-page preview could not be composed.';
+  };
+  dialog.showModal();
+}
+
+function stagePageDisposition(status) {
+  if (!activePage || activePage.protected || saveBusy) return;
+  if (!activePagePreviewReady) {
+    msg('Page review is disabled until the complete image and mask preview has loaded.');
+    return;
+  }
+  if (!stagedRevisionMatches()) {
+    msg('The staged revision does not match the current library. Resolve the conflict before changing decisions.');
+    return;
+  }
+  stagedPages.set(activePage.id, status);
+  rememberStagedRevision();
+  renderPageGrid();
+  updateSummary();
+  $('source-page-dialog').close();
+  msg(`Whole page staged for ${status}. Its tile records will be updated when you save.`);
+}
+window.stagePageDisposition = stagePageDisposition;
 
 /* ============================================================
    Card rendering
@@ -257,14 +372,6 @@ function cardMarkup(item) {
           alt="${esc(item.image_path)}"
           data-fallback-src="${esc(fileUrl(item.image_path))}"
         >
-
-        <button
-          class="tri-check tri-check--neutral"
-          type="button"
-          data-action="cycle"
-          ${item.protected ? 'disabled' : ''}
-          title="Click once: approve. Click twice: quarantine. Click three times: clear."
-        ></button>
       </div>
 
       <div class="training-card__body">
@@ -368,11 +475,6 @@ function renderGrid() {
     if (!card) return;
 
     const id = card.dataset.itemId;
-
-    if (button.dataset.action === 'cycle') {
-      cycle(id);
-      return;
-    }
 
     if (button.dataset.action === 'review') {
       openReview(id);
@@ -512,11 +614,16 @@ function updateSummary() {
   const quarantined = values.filter(
     value => value === 'quarantined'
   ).length;
+  const pageValues = [...stagedPages.values()];
+  const approvedPages = pageValues.filter(value => value === 'approved').length;
+  const quarantinedPages = pageValues.filter(value => value === 'quarantined').length;
 
   if ($('staged-count')) {
     $('staged-count').textContent =
       `${approved} approval(s), ` +
       `${quarantined} quarantine(s), ` +
+      `${approvedPages} whole-page approval(s), ` +
+      `${quarantinedPages} whole-page quarantine(s), ` +
       `${correctedMasks.size} corrected mask(s) staged`;
   }
 
@@ -2543,10 +2650,18 @@ async function saveStagedDecisions() {
 
   const correctedMaskValues =
     [...correctedMasks.values()];
+  const approvePages = [...stagedPages]
+    .filter(([, status]) => status === 'approved')
+    .map(([id]) => id);
+  const quarantinePages = [...stagedPages]
+    .filter(([, status]) => status === 'quarantined')
+    .map(([id]) => id);
 
   if (
     !approveIds.length &&
     !quarantineIds.length &&
+    !approvePages.length &&
+    !quarantinePages.length &&
     !correctedMaskValues.length
   ) {
     return;
@@ -2562,6 +2677,8 @@ async function saveStagedDecisions() {
     `Saving one HF commit: ` +
     `${approveIds.length} approval(s), ` +
     `${quarantineIds.length} quarantine(s), ` +
+    `${approvePages.length} whole-page approval(s), ` +
+    `${quarantinePages.length} whole-page quarantine(s), ` +
     `${correctedMaskValues.length} corrected mask(s)…`
   );
 
@@ -2586,6 +2703,12 @@ async function saveStagedDecisions() {
 
             quarantine_ids:
               quarantineIds,
+
+            approve_pages:
+              approvePages,
+
+            quarantine_pages:
+              quarantinePages,
 
             corrected_masks:
               correctedMaskValues,
@@ -2662,6 +2785,7 @@ function clearStagedDecisions() {
   ) {
     updateCardState(id);
   }
+  renderPageGrid();
 
   updateSummary();
 
@@ -2701,6 +2825,10 @@ function bindLibraryControls() {
   if ($('library-filter')) {
     $('library-filter').onchange =
       load;
+  }
+
+  if ($('page-filter')) {
+    $('page-filter').onchange = load;
   }
 
   if ($('library-limit')) {
