@@ -99,6 +99,48 @@ test('trainer shows batch and page names and preserves dataset IDs in checkbox v
   );
 });
 
+test('p_print resumes an interrupted final model directly from saved runs', async () => {
+  const elements = new Map(), requests = [], saved = new Map();
+  const get = id => {
+    if (!elements.has(id)) elements.set(id, new Element());
+    return elements.get(id);
+  };
+  const runId = 'a'.repeat(64), jobId = 'b'.repeat(64), cohortId = 'c'.repeat(64);
+  runWithCommon(fs.readFileSync('app/static/pprint-training/pprint_training.js', 'utf8'), {
+    document: {
+      getElementById: get, createElement: tag => new Element(tag),
+      createTextNode: text => ({textContent: text}), querySelectorAll: () => []
+    },
+    window: {dispatchEvent() {}}, Event,
+    Option: class { constructor(text, value) { this.text = text; this.value = value; } },
+    fetch: async (url, options) => {
+      requests.push([url, options]);
+      return {ok: true, json: async () => {
+        if (url.endsWith('/development/recoverable-runs')) return {runs: [{
+          run_id: runId, cohort_id: cohortId, completed_folds: 10, folds_total: 10,
+          oof_completed: true, can_request_resume: true
+        }]};
+        if (url.endsWith('/development/resume-selected')) return {job_id: jobId};
+        if (url.endsWith('/jobs/' + jobId)) return {state: 'RUNNING', job_kind: 'combined'};
+        if (url.endsWith('/datasets')) return {datasets: [], dataset_details: []};
+        return {cohorts: [], runs: []};
+      }};
+    },
+    localStorage: {getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value)},
+    setInterval: () => 1, clearInterval() {}, confirm: () => true, prompt: () => ''
+  });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const card = get('recovery-list').children[0];
+  assert.match(card.children[1].textContent, /Final model needs training/);
+  assert.equal(card.children[2].textContent, 'Resume');
+  assert.equal(card.children.length, 3);
+  await card.children[2].onclick();
+  const request = requests.find(([url]) => url.endsWith('/development/resume-selected'));
+  assert.deepEqual(JSON.parse(request[1].body), {run_id: runId});
+  assert.equal(get('job-id').value, jobId);
+  assert.equal(saved.get('pprint-active-training-job'), jobId);
+});
+
 test('p_remove trainer sorts displayed dataset names and keeps IDs', async () => {
   const elements = new Map();
   const getElement = id => {

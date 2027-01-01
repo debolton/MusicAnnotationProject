@@ -119,7 +119,7 @@
                 <div class="panel-heading"><div class="panel-number">05</div><div><h2>Saved runs</h2></div></div>
                 <div class="workflow-panel-body">
                   <h3>Interrupted training</h3>
-                  <p>Resume training from verified committed folds, or delete an incomplete run and its saved evidence. Completed runs cannot be deleted here.</p>
+                  <p>Resume from saved folds. If the final model was interrupted, it restarts after the completed folds. Completed OOF runs cannot be deleted here.</p>
                   <button id="refresh-recovery" type="button">Find interrupted training</button>
                   <p id="recovery-status" role="status" aria-live="polite"></p>
                   <div id="recovery-list" aria-label="Interrupted training runs"></div>

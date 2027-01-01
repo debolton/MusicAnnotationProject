@@ -15,6 +15,12 @@ The interface calls the YOLO annotation detector **annotation detection**,
 **contextual cleanup**. Existing API routes, dataset identifiers, and model
 artifacts retain their technical names.
 
+The print detection trainer resumes from verified completed folds through
+**Saved runs → Resume**. An interrupted final model starts again after the
+completed OOF run; partial epochs are not saved. Like residual removal, its
+worker lock is process-local: operate only one trainer replica against a run
+at a time, including during deployment or restart.
+
 The residual removal T1 trainer prepares the next batch of CPU patches while
 the current batch trains on CUDA. Patch extraction uses sliding-window views
 of padded pages rather than a full materialized patch cache. Its epoch timing

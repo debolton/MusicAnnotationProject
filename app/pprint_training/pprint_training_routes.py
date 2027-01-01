@@ -4,7 +4,6 @@ import re
 import json
 import time
 import threading
-from functools import partial
 from fastapi import APIRouter,HTTPException
 from pydantic import BaseModel
 from app.dataset_ingestion import storage as store
@@ -17,13 +16,6 @@ HEX=re.compile('^[a-f0-9]{64}$')
 class Dataset(BaseModel):dataset_id:str
 class Cohort(BaseModel):dataset_ids:list[str]
 class CohortRun(BaseModel):cohort_id:str
-class FinalRunRequest(BaseModel):
-    cohort_id:str
-    auxiliary_cohort_id:str
-    development_run_id:str
-    calibration_groups:list[str]
-    threshold_groups:list[str]
-
 class CombinedRunRequest(BaseModel):
     cohort_id:str
     auxiliary_cohort_id:str
@@ -119,44 +111,19 @@ def train_oof(req:CohortRun):
         logger.exception('Training launch blocked')
         raise HTTPException(409,'Training launch blocked.') from exc
 
-@router.post('/final/preflight')
-def final_preflight(req:FinalRunRequest):
-    from . import pprint_final_training as final
-    for value in (req.cohort_id,req.auxiliary_cohort_id,req.development_run_id):check(value)
-    return invoke(lambda s3,bucket: final.inspect_inputs(
-        s3,bucket,req.cohort_id,req.auxiliary_cohort_id,req.calibration_groups,
-        req.threshold_groups,req.development_run_id)[0])
-
-@router.post('/final/train',status_code=202)
-def final_train(req:FinalRunRequest):
-    from . import pprint_final_training as final
-    for value in (req.cohort_id,req.auxiliary_cohort_id,req.development_run_id):check(value)
-    try:
-        s3,bucket=connection()
-        final.inspect_inputs(s3,bucket,req.cohort_id,req.auxiliary_cohort_id,
-                             req.calibration_groups,req.threshold_groups,req.development_run_id)
-        for cid in (req.cohort_id,req.auxiliary_cohort_id):
-            if preparation.ready(s3,bucket,cid).get('ready') is not True:
-                raise ValueError('Both cohorts require verified CPU preparation')
-        runner=partial(final.train_final,auxiliary_cohort_id=req.auxiliary_cohort_id,
-                       calibration_groups=req.calibration_groups,threshold_groups=req.threshold_groups,
-                       development_run_id=req.development_run_id)
-        return jobs.start(s3,bucket,req.cohort_id,runner,epochs=12,batch=32,job_kind='final')
-    except HTTPException:raise
-    except Exception as exc:
-        logger.exception('Final training launch blocked')
-        raise HTTPException(409,'Final training launch blocked.') from exc
-
-def _combined_runner(auxiliary_cohort_id,calibration_groups,threshold_groups):
+def _combined_runner(auxiliary_cohort_id,calibration_groups,threshold_groups,oof_completed=False):
     from . import pprint_final_training as final
     workflow={'auxiliary_cohort_id':auxiliary_cohort_id,
               'calibration_groups':calibration_groups,'threshold_groups':threshold_groups}
     def run(s3,bucket,cohort_id,*,epochs,batch,progress,should_cancel,job_id,
             max_folds,resume_run_id,fold_mode):
-        oof=service.train_oof(s3,bucket,cohort_id,epochs=epochs,batch=batch,
-            progress=progress,should_cancel=should_cancel,job_id=job_id,
-            max_folds=max_folds,resume_run_id=resume_run_id,fold_mode=fold_mode,
-            workflow=workflow)
+        if oof_completed:
+            oof={'run_id':resume_run_id,'status':'DEVELOPMENT_OOF_SCORED'}
+        else:
+            oof=service.train_oof(s3,bucket,cohort_id,epochs=epochs,batch=batch,
+                progress=progress,should_cancel=should_cancel,job_id=job_id,
+                max_folds=max_folds,resume_run_id=resume_run_id,fold_mode=fold_mode,
+                workflow=workflow)
         progress(stage='oof_completed',phase='oof_completed',oof_run_id=oof['run_id'],
                  run_id=oof['run_id'],progress_percent=76)
         trained=final.train_final(s3,bucket,cohort_id,auxiliary_cohort_id=auxiliary_cohort_id,
@@ -379,16 +346,20 @@ def _resume_oof_run(run_id,cohort_id=None,fold_mode=None,epochs=None,batch=None)
             threshold=workflow.get('threshold_groups')
             check(auxiliary)
             from . import pprint_final_training as final
-            final.inspect_inputs(s3,bucket,metadata['cohort_id'],auxiliary,calibration,threshold,None)
+            final.inspect_inputs(s3,bucket,metadata['cohort_id'],auxiliary,calibration,threshold,
+                                 run_id if metadata['oof_completed'] else None)
             if preparation.ready(s3,bucket,auxiliary).get('ready') is not True:
                 raise ValueError('Auxiliary cohort is not READY for this workflow')
-            runner=_combined_runner(auxiliary,calibration,threshold)
+            runner=_combined_runner(auxiliary,calibration,threshold,metadata['oof_completed'])
             return jobs.start(s3,bucket,metadata['cohort_id'],runner,
                 epochs=metadata['epochs'],batch=metadata['batch'],
                 resume_run_id=run_id,fold_mode=metadata['fold_mode'],job_kind='combined')
         return jobs.start(s3,bucket,metadata['cohort_id'],service.train_oof,
                           epochs=metadata['epochs'],batch=metadata['batch'],
                           resume_run_id=run_id,fold_mode=metadata['fold_mode'])
+    except (ValueError,RuntimeError) as exc:
+        logger.exception('Development resume blocked')
+        raise HTTPException(409,str(exc)) from exc
     except Exception as exc:
         logger.exception('Development resume blocked')
         raise HTTPException(409,'Resume launch blocked.') from exc
@@ -407,21 +378,3 @@ def delete_empty_run(req:DeleteEmptyRun):
     except Exception as exc:
         logger.exception('Partial run deletion blocked')
         raise HTTPException(409,'Deletion blocked.') from exc
-
-class LeaseRequest(BaseModel):
-    cohort_id: str
-    owner_job_id: str | None = None
-
-@router.post('/development/inspect-lease')
-def inspect_lease(req:LeaseRequest):
-    check(req.cohort_id)
-    return invoke(jobs.inspect_lease,req.cohort_id)
-
-@router.post('/development/clear-terminal-lease')
-def clear_terminal_lease(req:LeaseRequest):
-    check(req.cohort_id)
-    if not req.owner_job_id:raise HTTPException(422,'Owner job ID required')
-    check(req.owner_job_id)
-    try:
-        return invoke(jobs.clear_terminal_lease,req.cohort_id,req.owner_job_id)
-    except HTTPException:raise

@@ -40,12 +40,12 @@ before training or independent evaluation.
    cohort inspector to list the auxiliary source groups; assign every group
    exclusively to calibration or threshold selection. Each partition must
    include both binary truth classes.
-2. Select the development cohort and provide its committed OOF run ID in the
-   final-training form. Run **Verify final training inputs**, then start the
-   GPU job. The same contract can be called via `POST /api/pprint-training/final/preflight`
-   and `POST /api/pprint-training/final/train` with JSON fields `cohort_id`,
-   `development_run_id`, `auxiliary_cohort_id`, `calibration_groups`, and
-   `threshold_groups`.
+2. Select the development and auxiliary cohorts, then run the combined
+   preflight and start training. The job trains OOF folds followed by the final
+   model. API clients use `POST /api/pprint-training/combined/preflight` and
+   `POST /api/pprint-training/combined/train` with JSON fields `cohort_id`,
+   `auxiliary_cohort_id`, `calibration_groups`, and `threshold_groups`. Use
+   **Saved runs → Resume** to resume an interrupted combined job.
 3. Use the existing job status to obtain the final run ID, then inspect
    `GET /api/pprint-training/final/runs/{run_id}`. Committed artifacts live at
    `music_annotation_evidence/v89_p_print/final_runs/{run_id}/`: model,
@@ -64,7 +64,7 @@ an independent-role import and overlap audit must be implemented before use.
 Test evidence must be locked and audited against all development, calibration
 and threshold-selection sources before the frozen final model is evaluated.
 
-Resume and one-fold jobs remain disabled until their fold evidence handling is
+One-fold jobs remain disabled until their fold evidence handling is
 implemented. Whole-page overlay results are not a full challenger
 replacement-policy replay, and final-model independent assessment is not yet
 implemented.
