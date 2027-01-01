@@ -23,13 +23,24 @@ consumer time waiting for batches; preparation can overlap transfer and GPU
 compute, so these durations must not be added together. The bounded prefetch
 holds at most one prepared batch ahead. During training, the status shows
 completed batches out of the epoch total for both OOF folds and the whole
-model. Held-out scoring remains serial.
+model. Status snapshots are uploaded by a background worker; pending updates
+are coalesced and the final status is written after earlier uploads finish.
+Upload failures are logged and exposed in the local job's `status_upload_error`
+until a later status upload succeeds. Held-out scoring remains serial.
 
 T1 timing records also include progress callback and other serial wall time,
 plus CUDA stream intervals sampled on the first batch and every 64 batches
 thereafter. The `cuda_profile_*_stream_seconds` fields are totals for those
 sampled batches, not the whole epoch; stream intervals may include idle time
 and add a synchronization for each sampled transfer.
+`cuda_profile_transfer_sync_wait_seconds` measures the host wait for those
+sampled transfer synchronizations. The `cuda_host_forward_seconds`,
+`cuda_host_backward_seconds`, and `cuda_host_optimizer_seconds` fields measure
+host elapsed time in those calls for the entire epoch; these can include
+implicit waits, not just CPU execution. `cuda_host_compute_sync_wait_seconds`
+measures the host wait in the explicit per-batch device synchronization.
+These host measurements are components of `gpu_compute_seconds`, not additional
+time to add to it. Transfer calls may also block and are in `transfer_seconds`.
 
 The print detection trainer also gathers patches from sliding-window views.
 The contextual cleanup trainer uses views for interior patches and retains
