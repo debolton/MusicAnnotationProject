@@ -77,6 +77,21 @@ def test_n88_window_views_follow_page_cache_eviction(pages, monkeypatch):
     assert ('dataset', 'large') in cache.views
 
 
+def test_premove_channels_are_included_in_n88_patches(pages):
+    cache, _ = pages
+    key = ('dataset', 'large')
+    shape = (60, 70)
+    values = np.zeros(shape, np.float32)
+    available = np.zeros(shape, np.uint8)
+    values[20, 20], available[20, 20] = 0.8, 1
+    cache.extra_channels[key] = {'p_remove_value': values, 'p_remove_available': available}
+    cache.channels = (*builder.CHANNELS, 'p_remove_value', 'p_remove_available')
+    patches = cache.patches(pd.DataFrame([{'dataset_id': key[0], 'page': key[1], 'y': 20, 'x': 20}]))
+    assert patches.shape == (1, 14, 33, 33)
+    assert patches[0, 12, 16, 16] == pytest.approx(0.8)
+    assert patches[0, 13, 16, 16] == 1
+
+
 def test_n88_prefetch_pins_inputs_and_labels_on_worker(monkeypatch):
     import sys
     import threading
@@ -203,7 +218,7 @@ def test_n88_final_loss_only_and_gpu_lock(monkeypatch):
                  Tensor(frame.label.to_numpy()[order[start:start + 2]])))
         for start in range(0, len(order), 2)))
     frame = pd.DataFrame({'label': [0, 1, 0, 1, 0]})
-    pages = types.SimpleNamespace(fetches=0, fetch_seconds=0)
+    pages = types.SimpleNamespace(fetches=0, fetch_seconds=0, channels=builder.CHANNELS)
     updates, timings = [], []
     training._train_model(frame, pages, np.arange(5), 1, lambda: False,
                           lambda **fields: updates.append(fields), 'fold_1', timings.append)

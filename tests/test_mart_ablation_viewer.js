@@ -9,7 +9,7 @@ const response = data => ({ok: true, json: async () => data});
 function setup(fetch) {
   const elements = {};
   class Element {
-    constructor() { this.value = ''; this.children = []; this.handlers = {}; this.style = {}; }
+    constructor() { this.value = ''; this.checked = false; this.children = []; this.handlers = {}; this.style = {}; }
     addEventListener(name, callback) { (this.handlers[name] ||= []).push(callback); }
     replaceChildren(...children) { this.children = children; this.value = children[0]?.value || ''; }
     add(child) { this.children.push(child); }
@@ -69,18 +69,22 @@ test('selects published page and optional models without typing identifiers', as
   await ui['start-job'].fire('submit');
   assert.deepEqual(submitted, {
     pages: [{lock_id: lock, page: 'Page1', source: 'Group A'}],
-    pprint_run_id: pp, premove_run_id: null, n88_run_id: null
+    pprint_run_id: pp, premove_run_id: null, n88_run_id: null, n88_baseline_run_id: null, advanced: false
   });
   ui['premove-run'].value = pr;
   ui['n88-run'].value = n88;
   await ui['start-job'].fire('submit');
   assert.deepEqual(submitted, {
     pages: [{lock_id: lock, page: 'Page1', source: 'Group A'}],
-    pprint_run_id: pp, premove_run_id: pr, n88_run_id: n88
+    pprint_run_id: pp, premove_run_id: pr, n88_run_id: n88, n88_baseline_run_id: null, advanced: false
   });
   ui['premove-run'].value = t1;
+  ui.advanced.checked = true;
+  ui['n88-baseline-run'].value = n88;
   await ui['start-job'].fire('submit');
   assert.equal(submitted.premove_run_id, t1);
+  assert.equal(submitted.advanced, true);
+  assert.equal(submitted.n88_baseline_run_id, n88);
   assert.equal(ui['job-id'].value, '1'.repeat(32));
 });
 
@@ -125,8 +129,8 @@ test('shows replay failures and only selected challenger variants', async () => 
   assert.match(ui.warning.textContent, /contextual cleanup incumbent/);
   assert.doesNotMatch(ui.warning.textContent, /undefined/);
   const choices = ui.overlay.children.map(item => item.value);
-  assert.ok(choices.includes('C2_PREMOVE'));
-  assert.ok(choices.includes('C4_COMBINED'));
+  assert.ok(!choices.includes('C2_PREMOVE'));
+  assert.ok(!choices.includes('C4_COMBINED'));
   assert.ok(!choices.includes('C3_N88'));
 });
 

@@ -68,7 +68,8 @@ def test_viewer_serves_only_known_page_images(tmp_path, monkeypatch):
         assert f'<li><strong>{label}:</strong>' in viewer.text
     assert 'not verified historical production output' in viewer.text
     assert 'cannot be deployed' in viewer.text
-    assert 'do not prove performance on new data or justify promotion' in viewer.text
+    assert 'does not verify independence or authorize promotion' in viewer.text
+    assert 'Run individual B1–B5 and C1–C3 comparisons (slower)' in viewer.text
     assert 'pprint-run' in viewer.text and 'n88-run' in viewer.text
     assert client.get(f'/api/mart-ablation/jobs/{job}/pages').json()['pages'][0]['page'] == 'Page068'
     base = f'/api/mart-ablation/jobs/{job}/pages'
@@ -154,7 +155,7 @@ def test_premove_inventory_includes_only_runs_with_whole_artifacts(monkeypatch):
         run_ids['b1'], run_ids['t1']]
 
 
-def test_challenger_run_selection_requires_all_three_and_reserves_staging_job(tmp_path, monkeypatch):
+def test_challenger_run_selection_reserves_staging_job(tmp_path, monkeypatch):
     monkeypatch.setattr(mart_b05_api, 'ROOT', tmp_path)
     monkeypatch.setattr(mart_b05_api, '_JOBS', {})
     monkeypatch.setattr(mart_b05_api._POOL, 'submit', lambda *args: None)
@@ -166,9 +167,6 @@ def test_challenger_run_selection_requires_all_three_and_reserves_staging_job(tm
         'pages': [{'lock_id': 'a' * 64, 'page': 'Page068', 'source': 'Atlantic'}],
         'pprint_run_id': '1' * 64,
     }
-    response = client.post('/api/mart-ablation/jobs', json=body)
-    assert response.status_code == 422
-
     body.update(premove_run_id='2' * 64, n88_run_id='3' * 64)
     response = client.post('/api/mart-ablation/jobs', json=body)
     assert response.status_code == 202
@@ -211,7 +209,7 @@ def test_viewer_lists_all_published_sources_and_committed_n88_runs(monkeypatch):
     assert client.get('/api/mart-ablation/sources').json() == {
         'releases': [{'lock_id': lock, 'name': 'Winter'}]}
     assert client.get('/api/mart-ablation/n88-runs').json() == {
-        'runs': [{'run_id': run, 'model': 'N88', 'pages': 3}]}
+        'runs': [{'run_id': run, 'model': 'N88', 'pages': 3, 'premove_run_id': None}]}
 
     files.pop('models/whole.pt')
     commit = json.dumps({'schema': 'a5-n88-training-run-v1', 'run_id': run, 'files': files}).encode()

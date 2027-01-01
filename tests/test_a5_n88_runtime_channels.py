@@ -82,3 +82,45 @@ def test_reviewed_seed_drives_training_compatible_runtime_channels(monkeypatch):
         np.zeros(observed.shape, np.float32), np.zeros(observed.shape, np.float32),
         np.zeros(observed.shape, np.float32), operator.DEFAULT_CHANNELS)
     assert legacy_channels['mask_depth'].max() == pytest.approx(1.0)
+
+
+def test_premove_channels_require_explicit_valid_availability(monkeypatch):
+    try:
+        import torch
+    except ModuleNotFoundError:
+        import importlib.util
+        import sys
+        import types
+        from pathlib import Path
+        torch = types.ModuleType('torch')
+        torch.nn = types.SimpleNamespace(Module=object)
+        monkeypatch.setitem(sys.modules, 'torch', torch)
+        spec = importlib.util.spec_from_file_location(
+            'isolated_n88_operator', Path(__file__).resolve().parents[1] / 'app/a5_n88_operator.py')
+        operator = importlib.util.module_from_spec(spec)
+        monkeypatch.setitem(sys.modules, spec.name, operator)
+        spec.loader.exec_module(operator)
+    else:
+        from app import a5_n88_operator as operator
+
+    shape = (3, 3)
+    observed = np.full(shape, 200, np.uint8)
+    mask = np.ones(shape, bool)
+    zeros = np.zeros(shape, np.float32)
+    names = (*operator.DEFAULT_CHANNELS, 'p_remove_value', 'p_remove_available')
+    args = (observed, mask, mask, observed, mask, mask, mask,
+            zeros, zeros, zeros, names)
+    with pytest.raises(ValueError, match='requires probability'):
+        operator._build_channels(*args)
+    scores = zeros.copy()
+    scores[1, 1] = 0.75
+    with pytest.raises(ValueError, match='zero where'):
+        operator._build_channels(*args, p_remove_value=scores, p_remove_available=zeros)
+    with pytest.raises(ValueError, match='must be a binary array'):
+        operator._build_channels(*args, p_remove_value=scores, p_remove_available=np.full(shape, 0.5))
+    available = zeros.copy()
+    available[1, 1] = 1
+    channels = operator._build_channels(
+        *args, p_remove_value=scores, p_remove_available=available)
+    np.testing.assert_array_equal(channels['p_remove_value'], scores)
+    np.testing.assert_array_equal(channels['p_remove_available'], available)

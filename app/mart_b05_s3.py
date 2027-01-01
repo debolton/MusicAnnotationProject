@@ -44,6 +44,8 @@ def stage(s3, bucket, requests, root):
         native.committed(s3,bucket,lock)
         meta=native.metadata(s3,bucket,lock,page)
         native.approved(meta,page)
+        if not source or source != meta.get('source_group'):
+            raise ValueError('Requested source group does not match the published page')
         files=native.verified_files(s3,bucket,lock,page,meta)
         folder=root / ('page_%03d'%i); folder.mkdir()
         roles={'observed':('observed.png',files['returned_aligned.png']),

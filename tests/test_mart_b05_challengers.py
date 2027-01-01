@@ -9,6 +9,72 @@ from app import mart_b05_benchmark as benchmark
 from app.premove_training.premove_spec import PREDICTOR_ALLOWLIST
 
 
+def test_quick_review_runs_only_combined_selected_challengers():
+    selected = {'pprint_run_id': 'print', 'premove_run_id': 'remove', 'n88_run_id': 'n88',
+                'n88_premove_run_id': 'remove', 'n88_baseline_run_id': 'baseline'}
+    assert benchmark.challenger_variants(selected, advanced=False) == [
+        ('C4_COMBINED', True, True, True)]
+    assert ('C3_N88_BASELINE', False, False, 'baseline') in benchmark.challenger_variants(selected)
+    assert benchmark.challenger_variants({}, advanced=False) == []
+
+
+def test_review_rejects_mismatched_source_group(tmp_path, monkeypatch):
+    from app import mart_b05_s3
+    monkeypatch.setattr(mart_b05_s3.native, 'committed', lambda *args: None)
+    monkeypatch.setattr(mart_b05_s3.native, 'metadata', lambda *args: {'source_group': 'actual'})
+    monkeypatch.setattr(mart_b05_s3.native, 'approved', lambda *args: None)
+    with pytest.raises(ValueError, match='source group'):
+        mart_b05_s3.stage(None, None, [{'lock_id': 'a' * 64, 'page': 'page', 'source': 'other'}],
+                          tmp_path / 'evidence')
+
+
+def test_quick_review_passes_premove_probabilities_to_n88(tmp_path, monkeypatch):
+    from app import a1_operator
+
+    observed = np.full((2, 2), 100, np.uint8)
+    seed = np.full_like(observed, 255)
+    cv2.imwrite(str(tmp_path / 'page_000_B0.png'), observed)
+    monkeypatch.setattr(benchmark, 'load_asset', lambda record, base, kind='gray':
+                        np.ones(observed.shape, np.float32) if kind == 'array' else
+                        seed if record == 'seed' else observed)
+    class Operator:
+        def __init__(self, **kwargs):
+            self.v89 = self
+            self.v89_operator_sha256 = 'operator'
+            self.r_policy = {'remove_probability_threshold': .995, 'minimum_remove_run': 2}
+
+        def run_page(self, obs, seed, page):
+            routes = dict.fromkeys(('ambiguous', 'paper', 'horizontal', 'vertical', 'compact'),
+                                   np.ones_like(obs))
+            return SimpleNamespace(
+                a1=obs, authoritative_mask=seed.astype(bool), baseline_routes=routes,
+                p_print=np.ones(obs.shape), p_remove=np.array([[np.nan, .8], [.3, np.nan]]),
+                audit={'operator_bundle_id': 'bundle'})
+
+    class Runner:
+        config = SimpleNamespace(clean_threshold=.995, minimum_clean_run=2)
+
+        def run(self, **kwargs):
+            np.testing.assert_array_equal(kwargs['p_remove_available'], [[False, True], [True, False]])
+            np.testing.assert_allclose(kwargs['p_remove_value'], [[0, .8], [.3, 0]])
+            return {'output': observed, 'fold_files': ['fold']}
+
+    monkeypatch.setattr(a1_operator, 'A1Operator', Operator)
+    descriptor = {'pprint_run_id': None, 'premove_run_id': 'run', 'premove_arm': 'b1',
+                  'n88_run_id': 'n88', 'n88_premove_run_id': 'run',
+                  'challenger_operator_sha256': 'hash'}
+    challengers = {'descriptor': descriptor, 'operator_path': 'operator', 'premove_model': object(),
+                   'premove_calibrator': object(), 'n88_runner': Runner(), 'pprint_threshold': None,
+                   'baseline_provenance': {'v89_bundle_id': 'bundle', 'v89_operator_sha256': 'hash',
+                                           'n88_fold_files': 'fold', 'p_remove_threshold': .995,
+                                           'p_remove_minimum_run': 2}}
+    page = {'artifact_id': 'page_000', 'source': 'source', 'page': 'page',
+            'observed': 'observed', 'clean': 'clean', 'seed': 'seed', 'p_annotation': 'confidence'}
+    rows, _ = benchmark.run_challenger_page(
+        page, tmp_path, tmp_path, Runner(), challengers, advanced=False)
+    assert [row['mode'] for row in rows] == ['C0_INCUMBENTS', 'C4_COMBINED']
+
+
 def test_challenger_delta_counts_and_map_show_brightening_and_darkening(tmp_path):
     incumbent = np.full((2, 3), 100, dtype=np.uint8)
     challenger = incumbent.copy()

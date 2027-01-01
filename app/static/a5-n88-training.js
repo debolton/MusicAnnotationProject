@@ -121,9 +121,26 @@
     }
   }
 
+  async function refreshPremoveRuns() {
+    try {
+      const response = await api('premove-runs');
+      const select = $('premove-run');
+      const previous = select.value;
+      select.replaceChildren(new Option('None — existing 12-channel model', ''));
+      for (const run of response.runs) {
+        select.add(new Option(`${run.arm.toUpperCase()} · ${run.run_id.slice(0, 12)}`, run.run_id));
+      }
+      if (response.runs.some(run => run.run_id === previous)) select.value = previous;
+      $('premove-run-status').textContent = `${response.runs.length} completed p_remove run(s).`;
+    } catch (error) {
+      $('premove-run-status').textContent = 'Could not load p_remove runs: ' + error.message;
+    }
+  }
+
   $('refresh').addEventListener('click', refresh);
   $('refresh-sources').addEventListener('click', refreshSources);
   $('refresh-cohorts').addEventListener('click', () => refreshCohorts());
+  $('refresh-premove-runs').addEventListener('click', refreshPremoveRuns);
   $('cohort-id').addEventListener('change', updateCohortSummary);
   $('n87-source').addEventListener('change', updateButtons);
   $('build-labels').addEventListener('click', async () => {
@@ -255,7 +272,10 @@
     updateButtons();
     $('result-report').textContent = '';
     try {
-      const run = await api('train', post({ cohort_id: $('cohort-id').value }));
+      const run = await api('train', post({
+        cohort_id: $('cohort-id').value,
+        premove_run_id: $('premove-run').value || null,
+      }));
       activeRun = run.run_id;
       await poll(run.run_id);
     } catch (error) {
@@ -279,4 +299,5 @@
   refresh();
   refreshSources();
   refreshCohorts();
+  refreshPremoveRuns();
 })();

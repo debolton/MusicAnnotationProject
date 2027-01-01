@@ -35,12 +35,12 @@
     <section class="hero-panel">
         <div><p class="eyebrow">Development diagnostics</p><h1>6. MART page comparison</h1>
         <p class="intro">Compare published paired pages with diagnostic and challenger outputs.</p></div>
-        <div class="hero-note"><span class="hero-note__icon" aria-hidden="true">♪</span><div><strong>Development only</strong><span>Scores are in-sample visual diagnostics, not generalisation or promotion evidence.</span></div></div>
+        <div class="hero-note"><span class="hero-note__icon" aria-hidden="true">♪</span><div><strong>Diagnostic only</strong><span>Source independence is not verified by this page; results do not authorize promotion.</span></div></div>
     </section>
     <section class="panel">
         <div class="panel-heading"><div class="panel-number">01</div><div><h2>Start a diagnostic for a published paired page</h2></div></div>
         <div class="comparison-content">
-        <p>Compare the standard diagnostics (B0–B5) and, optionally, alternative models (C0–C4) on a whole page.</p>
+        <p>Quick review compares the incumbent and selected challengers together. Enable advanced diagnostics only when you need component comparisons.</p>
         <ul>
             <li><strong>B0 — starting point:</strong> A new diagnostic run, not verified historical production output. Its contextual cleanup does not receive print detection results.</li>
             <li><strong>B4 and B5 — reference-only tests:</strong> These use the clean reference image as ground truth and cannot be deployed.</li>
@@ -49,7 +49,7 @@
             <li><strong>C3 — alternative contextual cleanup:</strong> Uses the reviewed seed and print detection inputs expected by its training model, with the existing print detector.</li>
             <li><strong>C4 — combined alternatives:</strong> Uses every selected alternative model together (shown when two or more are selected).</li>
         </ul>
-        <p><strong>Development only:</strong> The alternative models were trained on the whole development set and use provisional labels. Their scores describe the data used for development; they do not prove performance on new data or justify promotion.</p>
+        <p><strong>Diagnostic only:</strong> Alternative models use provisional labels. Review sources may overlap training; this page does not verify independence or authorize promotion.</p>
         <form id="start-job">
             <div class="comparison-form">
             <label>Published paired-scan batch <select id="lock" required><option value="">Loading batches…</option></select></label>
@@ -58,11 +58,16 @@
             <label>Residual removal model — completed B1/T1 whole models only (optional) <select id="premove-run"><option value="">None — B0–B5 only</option></select></label>
             <label>Contextual cleanup model (optional) <select id="n88-run"><option value="">None — B0–B5 only</option></select></label>
             </div>
+            <details>
+                <summary>Advanced diagnostics</summary>
+                <label><input id="advanced" type="checkbox"> Run individual B1–B5 and C1–C3 comparisons (slower)</label>
+                <label>Comparison contextual cleanup model without p_remove (optional) <select id="n88-baseline-run"><option value="">None</option></select></label>
+            </details>
             <div class="comparison-actions"><button class="button button--primary" type="submit">Run page comparison</button>
             <button class="button" id="refresh-options" type="button">Refresh selections</button></div>
         </form>
         <p id="selection-status" role="status"></p>
-        <p>Select any of the committed development models to add challenger rows: C1 print detection, C2 residual removal and C3 contextual cleanup appear for each model you pick, C4 combines the picked models (two or more), and C0 is the incumbent. Unpicked stages keep the incumbent. Leave all three blank for B0–B5 only. Requires MART_B05_DIAGNOSTICS_ENABLED=1 and configured model assets. Jobs run on CPU and may take time.</p>
+        <p>Select a p_remove-aware N88 and its matching p_remove run. Advanced mode can also compare an N88 trained without p_remove; differences may reflect retraining as well as the new input. A new p_print combined with p_remove changes its training inputs: this is diagnostic only, not promotion evidence. Requires MART_B05_DIAGNOSTICS_ENABLED=1 and configured model assets.</p>
         </div>
     </section>
     <section class="panel">

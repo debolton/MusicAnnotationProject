@@ -58,6 +58,11 @@
       <button id="refresh-cohorts" type="button">Refresh cohorts</button>
       <p id="cohort-summary" aria-live="polite">Choose a cohort to see its details.</p>
       <p id="cohort-list-status" role="status"></p>
+      <label for="premove-run">p_remove training input</label>
+      <select id="premove-run"><option value="">None — existing 12-channel model</option></select>
+      <button id="refresh-premove-runs" type="button">Refresh p_remove runs</button>
+      <p>With p_remove selected, source-group OOF probabilities and availability become two extra channels. Calibration may indirectly use held-out group information, and p_remove is not retrained inside each N88 fold. Results are exploratory; use independent sources for final review.</p>
+      <p id="premove-run-status" role="status"></p>
       <button id="train" type="button" disabled>Train grouped folds + whole model</button>
       <button id="cancel" type="button" disabled>Cancel active run</button>
       <p id="run-status" role="status"></p>
