@@ -9,15 +9,10 @@
         <link href="/static/style.css" rel="stylesheet"/>
         <!-- Shared Control Centre navigation -->
         <link href="/static/control-centre/suite-nav.css" rel="stylesheet"/>
-        <!-- Paired Scan Ingestion styling -->
-        <link href="/static/paired-scan-ingestion/paired-scan-ingestion.css" rel="stylesheet"/>
-        
-        
-        
         <link rel="stylesheet" href="/static/pprint-training/pprint_training.css">
     </head>
     
-    <body>
+    <body class="pprint-page">
         <!-- ======================================================
             Shared application header
             ====================================================== -->
@@ -31,12 +26,20 @@
 
             {% include 'partials/control_centre_nav.html' %}
             
-            <header>    
-                <h1>Print Detection Challenger Trainer · Page 4B</h1>
-                <p>Existing Hugging Face Space and S3 bucket. Development only, no automatic promotion.</p>
-            </header>
-            <section>
-                <h2>1. Dataset releases</h2>
+            <section class="hero-panel">
+                <div>
+                    <p class="eyebrow">STAGE 04 · TRAIN</p>
+                    <h1>Print Detection Challenger Trainer</h1>
+                    <p class="intro">Train and assess a print detection challenger using the existing Hugging Face Space and S3 bucket.</p>
+                </div>
+                <div class="hero-note">
+                    <span class="hero-note__icon" aria-hidden="true">♪</span>
+                    <div><strong>Development only</strong><span>Independent validation is required. No model is promoted automatically.</span></div>
+                </div>
+            </section>
+            <section class="panel">
+                <div class="panel-heading"><div class="panel-number">01</div><div><h2>Dataset releases</h2></div></div>
+                <div class="pprint-panel-body">
                 <button id="refresh" type="button">Refresh datasets</button>
                   <button id="select-all" type="button" disabled>Select all eligible</button>
                   <button id="clear-selection" type="button" disabled>Clear selection</button>
@@ -46,10 +49,12 @@
                 <button id="inspect" type="button" disabled>Inspect selected dataset</button>
                 <button id="smoke" type="button" disabled>Run technical smoke test</button>
                 <pre id="dataset-report"></pre>
+                </div>
             </section>
             
-            <section>
-                <h2>2. Create a multi-release cohort</h2>
+            <section class="panel">
+                <div class="panel-heading"><div class="panel-number">02</div><div><h2>Create a multi-release cohort</h2></div></div>
+                <div class="pprint-panel-body">
                 <p>Uses S3 references, without copying the page arrays. Select at least two datasets containing stable samples from at least three distinct source groups and both classes. Different datasets may share a source group; inspect each dataset to see its groups. Identical observed page images are rejected, even when their names differ.</p>
                 <button id="create-cohort" type="button" disabled>Create cohort from selected releases</button>
                 <p id="cohort-status" role="status"></p>
@@ -57,22 +62,39 @@
                 <input id="cohort-id" type="text" spellcheck="false" placeholder="64-character cohort ID">
                 <button id="inspect-cohort" type="button">Inspect cohort</button>
                 <pre id="cohort-report"></pre>
+                </div>
             </section>
             
-            <section>
-                <h2>3. Prepare print detection data (CPU)</h2>
+            <section class="panel">
+                <div class="panel-heading"><div class="panel-number">03</div><div><h2>Prepare print detection data (CPU)</h2></div></div>
+                <div class="pprint-panel-body">
                 <p>Run on a CPU-only Space. Publishes verified V3 channels and a cohort readiness record to S3.</p>
                 <button id="prepare" type="button">Prepare cohort on CPU</button>
                 <button id="check-prepare" type="button">Check preparation</button>
                 <p id="prepare-status" role="status"></p>
                 <progress id="prepare-progress" max="100" value="0" style="width:100%"></progress>
                 <pre id="prepare-report"></pre>
+                </div>
             </section>
             
-            <section>
-                <h2>4. Combined OOF + whole-model training (GPU)</h2>
+            <section class="panel">
+                <div class="panel-heading"><div class="panel-number">04</div><div><h2>Combined OOF + whole-model training (GPU)</h2></div></div>
+                <div class="pprint-panel-body">
                 <p>One job runs ten source-group-held-out CNN folds, evaluates OOF predictions, then fits the whole-cohort CNN. It requires a separate prepared cohort for calibration and threshold selection. Independent validation remains required.</p>
-                <div class="training-cohort-panel"><label for="training-cohort">Select prepared development cohort</label><div class="training-cohort-picker"><select id="training-cohort"><option value="">Select prepared cohort</option></select><button id="refresh-cohorts" type="button">Refresh cohorts</button></div><div id="cohort-summary" class="cohort-summary" aria-live="polite">Choose a cohort to see its details.</div><div class="training-actions"><button id="cancel" type="button" disabled>Request cancellation</button></div></div>
+                <div class="training-cohort-panel"><label for="training-cohort">Select prepared development cohort</label><div class="training-cohort-picker"><select id="training-cohort"><option value="">Select prepared cohort</option></select><button id="refresh-cohorts" type="button">Refresh cohorts</button></div><div id="cohort-summary" class="cohort-summary" aria-live="polite">Choose a cohort to see its details.</div></div>
+                <p id="cohort-list-status" role="status"></p>
+                <p>After OOF completes, the same job trains one CNN on every source group's stable samples and calibrates/selects policy using the disjoint groups below. Gold-standard testing data must not be used.</p>
+                <label for="final-auxiliary-cohort">Separate prepared calibration/selection cohort</label>
+                <select id="final-auxiliary-cohort"><option value="">Select a prepared auxiliary cohort</option></select>
+                <button id="final-inspect-cohort" type="button">List auxiliary source groups</button>
+                <label for="final-calibration-groups">Calibration source groups (one exact name per line)</label>
+                <textarea id="final-calibration-groups" rows="3"></textarea>
+                <label for="final-threshold-groups">Threshold-selection source groups (one exact name per line)</label>
+                <textarea id="final-threshold-groups" rows="3"></textarea>
+                <p>Assign every auxiliary source group exactly once. Both cohorts must be prepared and source groups must not overlap.</p>
+                <button id="combined-preflight" type="button">Verify combined training inputs</button>
+                <button id="combined-train" type="button">Start combined OOF + whole-model workflow</button>
+                <button id="cancel" type="button" disabled>Request cancellation</button>
                 <label for="job-id">Current job ID</label>
                 <input id="job-id" type="text" spellcheck="false" placeholder="Job ID">
                 <button id="check-job" type="button">Check status</button>
@@ -84,64 +106,36 @@
                 <pre id="training-timing">No timing recorded yet.</pre>
                 <a id="training-timing-log" download="pprint-training-timings.json" hidden>Download this job's timing log (JSON)</a>
                 <pre id="train-report"></pre>
-            </section>
-
-            <section>
-                <h2>5. Whole-model roles and combined launch</h2>
-                <p>After OOF completes, the same job trains one CNN on every source group's stable samples and calibrates/selects policy using the disjoint groups below. Gold-standard testing data must not be used.</p>
-                <label for="final-auxiliary-cohort">Separate calibration/selection cohort ID</label>
-                <input id="final-auxiliary-cohort" type="text" spellcheck="false" placeholder="64-character cohort ID">
-                <button id="final-inspect-cohort" type="button">List auxiliary source groups</button>
-                <label for="final-calibration-groups">Calibration source groups (one exact name per line)</label>
-                <textarea id="final-calibration-groups" rows="3"></textarea>
-                <label for="final-threshold-groups">Threshold-selection source groups (one exact name per line)</label>
-                <textarea id="final-threshold-groups" rows="3"></textarea>
-                <p>Assign every auxiliary source group exactly once. Both cohorts must be prepared and source groups must not overlap.</p>
-                <button id="combined-preflight" type="button">Verify combined training inputs</button>
-                <button id="combined-train" type="button">Start combined OOF + whole-model workflow</button>
                 <label for="final-run-id">Completed final run ID</label>
                 <input id="final-run-id" type="text" spellcheck="false" placeholder="64-character final run ID">
                 <button id="final-inspect-run" type="button">Show final run result</button>
                 <p id="final-status" role="status"></p>
                 <pre id="final-report"></pre>
+                </div>
             </section>
 
-            <section>
-                <h2>6. Saved runs</h2>
+            <section class="panel">
+                <div class="panel-heading"><div class="panel-number">05</div><div><h2>Saved runs</h2></div></div>
+                <div class="pprint-panel-body">
                   <h3>Interrupted training</h3>
                   <p>Resume training from verified committed folds, or delete an incomplete run and its saved evidence. Completed runs cannot be deleted here.</p>
                   <button id="refresh-recovery" type="button">Find interrupted training</button>
                   <p id="recovery-status" role="status" aria-live="polite"></p>
                   <div id="recovery-list" aria-label="Interrupted training runs"></div>
-  
+                </div>
             </section>
 
-            <section id="pprint-assessment-v82f">
-                <h2>7. OOF development runs versus frozen V8.2f</h2>
-                <p>Assesses held-out fold predictions, not the final CNN. Read-only; no automatic promotion. Missing evidence is reported explicitly.</p>
-                <label for="v82f-run">OOF development run</label>
-                <select id="v82f-run"><option value="">Select completed OOF run</option></select><label><input type="checkbox" id="v82f-all-runs"> Show all historical runs</label><button id="v82f-refresh-runs" type="button">Refresh OOF runs</button>
-                <button type="button" id="v82f-assess">Compare with frozen V8.2f</button>
-                <p id="v82f-status" role="status" aria-live="polite"></p>
-                <div id="v82f-progress" hidden aria-label="Assessment activity" style="margin:12px 0 18px;padding:15px;border:1px solid #b7cce1;border-radius:9px;background:#f5f9fd;color:#10233e;max-width:900px">
-                  <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><strong id="v82f-phase">Starting assessment</strong><span id="v82f-elapsed">Elapsed: 0s</span></div>
-                  <div style="height:8px;background:#dce7f3;border-radius:9px;overflow:hidden;margin:12px 0"><div id="v82f-progress-bar" style="height:100%;width:0%;background:#1c68a6;border-radius:9px"></div></div>
-                  <div id="v82f-activity" style="font-size:0.92em">Waiting for server response…</div>
-                  <p style="font-size:0.8em;margin:10px 0 0">Stages and page counts are reported by the assessment backend. No estimated completion percentage.</p>
-                </div>
-                
-                <div id="v82f-gates" aria-live="polite"></div>
-                  <button id="v82f-download" type="button" disabled>Download decision JSON</button>
-                  <details style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">Full machine-readable assessment response</summary><pre id="v82f-report" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:440px;overflow:auto"></pre></details>
-            </section>
-            <section id="pprint-final-assessment">
-                <h2>8. Final development CNN versus frozen V8.2f</h2>
+            <section id="pprint-final-assessment" class="panel">
+                <div class="panel-heading"><div class="panel-number">06</div><div><h2>Final development CNN versus frozen V8.2f</h2></div></div>
+                <div class="pprint-panel-body">
                 <p>Compare the frozen final model and policy with V8.2f on a separate development cohort. This is not independent validation or a whole-page safety assessment and cannot authorise promotion.</p>
                 <label for="final-assess-run">Completed final run</label>
                 <select id="final-assess-run"><option value="">Select completed final run</option></select>
                 <button id="final-assess-refresh" type="button">Refresh final runs</button>
-                <label for="final-assess-cohort">Separate evaluation cohort ID</label>
-                <input id="final-assess-cohort" type="text" spellcheck="false" placeholder="64-character development cohort ID">
+                <label for="final-assess-cohort">Separate evaluation cohort</label>
+                <select id="final-assess-cohort"><option value="">Select an evaluation cohort</option></select>
+                <button id="refresh-assessment-cohorts" type="button">Refresh cohorts</button>
+                <p id="assessment-cohort-status" role="status"></p>
                 <p>The evaluation cohort must not overlap the training or auxiliary cohorts by source group, dataset release or exact observed page. These checks cannot identify all related or altered scans; review provenance separately.</p>
                 <button id="final-assess-start" type="button">Compare final CNN with V8.2f</button>
                 <p id="final-assess-status" role="status" aria-live="polite"></p>
@@ -149,6 +143,7 @@
                 <div id="final-assess-context"></div>
                 <button id="final-assess-download" type="button" disabled>Download comparison JSON</button>
                 <details><summary>Full machine-readable comparison</summary><pre id="final-assess-report"></pre></details>
+                </div>
             </section>
         </main>
         
@@ -156,7 +151,6 @@
 
         <script src="/static/common.js" defer></script>
         <script src="/static/pprint-training/pprint_training.js" defer></script>
-        <script src="/static/pprint-training/pprint_assessment_v82f.js" defer></script>
         <script src="/static/pprint-training/pprint_final_assessment.js" defer></script>
         <script src="/static/control-centre/suite-nav.js" defer></script>
     </body>

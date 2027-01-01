@@ -168,3 +168,66 @@ test('p_print displays final epoch loss and final-model batch progress', async (
   assert.match(getElement('train-status').textContent, /current batch 3\/10/);
   assert.match(getElement('train-status').textContent, /· loss 0\.1235/);
 });
+
+test('p_print lists cohorts by role, preserves selections on refresh, and submits the selected auxiliary cohort', async () => {
+  const elements = new Map();
+  class Select extends Element {
+    replaceChildren(...items) {
+      super.replaceChildren(...items);
+      this.value = items[0]?.value || '';
+    }
+  }
+  const get = id => {
+    if (!elements.has(id)) elements.set(id, ['training-cohort', 'final-auxiliary-cohort', 'final-assess-cohort'].includes(id) ? new Select() : new Element());
+    return elements.get(id);
+  };
+  const training = 'a'.repeat(64), auxiliary = 'b'.repeat(64);
+  const unprepared = 'c'.repeat(64), unverified = 'd'.repeat(64);
+  const cohorts = [
+    {cohort_id: training, ready: true, trainable: true, state: 'READY_RECORDED', pages: 4, source_groups: 3},
+    {cohort_id: auxiliary, ready: false, trainable: false, state: 'NOT_ELIGIBLE', pages: 2, source_groups: 2},
+    {cohort_id: unprepared, ready: false, trainable: false, state: 'NOT_PREPARED'},
+    {cohort_id: unverified, ready: false, trainable: false, state: 'UNVERIFIED'}
+  ];
+  const requests = [];
+  runWithCommon(fs.readFileSync('app/static/pprint-training/pprint_training.js', 'utf8'), {
+    document: {
+      getElementById: get, createElement: tag => new Element(tag),
+      createTextNode: text => ({textContent: text}), querySelectorAll: () => []
+    },
+    window: {dispatchEvent() {}}, Event,
+    Option: class { constructor(text, value) { this.text = text; this.value = value; } },
+    fetch: async (url, options) => {
+      requests.push({url, options});
+      return {ok: true, json: async () => url.endsWith('/cohorts') ? {cohorts}
+        : url.endsWith('/datasets') ? {datasets: []} : {runs: []}};
+    },
+    localStorage: {getItem: () => null, setItem() {}},
+    setInterval: () => 1, clearInterval() {}, confirm: () => true, prompt: () => ''
+  });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const option = (id, value) => get(id).children.find(item => item.value === value);
+  assert.equal(option('training-cohort', auxiliary).disabled, true);
+  assert.equal(option('final-auxiliary-cohort', auxiliary).disabled, false);
+  assert.equal(option('final-auxiliary-cohort', unprepared).disabled, true);
+  assert.equal(option('final-assess-cohort', unprepared).disabled, false);
+  assert.equal(option('final-assess-cohort', unverified).disabled, true);
+  get('training-cohort').value = training;
+  get('final-auxiliary-cohort').value = auxiliary;
+  get('final-assess-cohort').value = unprepared;
+  await get('refresh-assessment-cohorts').handlers.click();
+  assert.equal(get('final-auxiliary-cohort').value, auxiliary);
+  assert.equal(get('final-assess-cohort').value, unprepared);
+  get('final-calibration-groups').value = 'group A';
+  get('final-threshold-groups').value = 'group B';
+  await get('combined-preflight').handlers.click();
+  const request = requests.find(item => item.url.endsWith('/combined/preflight'));
+  assert.deepEqual(JSON.parse(request.options.body), {
+    cohort_id: training, auxiliary_cohort_id: auxiliary,
+    calibration_groups: ['group A'], threshold_groups: ['group B']
+  });
+  cohorts[1].state = 'NOT_PREPARED';
+  await get('refresh-cohorts').handlers.click();
+  assert.equal(get('final-auxiliary-cohort').value, '');
+  assert.equal(get('final-assess-cohort').value, unprepared);
+});

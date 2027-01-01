@@ -59,15 +59,24 @@ $('check-prepare').addEventListener('click',checkPrepare);
  function renderCohorts(rows){
   const select=$('training-cohort'),previous=select.value,current=$('cohort-id').value.trim();
   cohortRows=new Map();for(const c of rows){if(/^[a-f0-9]{64}$/.test(c.cohort_id||''))cohortRows.set(c.cohort_id,c)}
-  const options=[new Option('Select a prepared cohort','')];
-  for(const c of [...cohortRows.values()].sort((a,b)=>a.cohort_id.localeCompare(b.cohort_id))){
-   const ready=c.ready===true&&c.trainable===true;
-   const pages=Array.isArray(c.pages)?c.pages.length:(c.pages??'?');
-   const groups=Array.isArray(c.source_groups)?c.source_groups.length:(c.source_groups||'?');
-   const label=`${pages} pages · ${groups} groups · ${ready?'Ready for training':(c.state||'Unavailable')} · ${c.cohort_id.slice(0,10)}`;
-   const option=new Option(label,c.cohort_id);option.disabled=!ready;options.push(option);
+  const sorted=[...cohortRows.values()].sort((a,b)=>a.cohort_id.localeCompare(b.cohort_id));
+  const pickers=[
+   {element:select,placeholder:'Select a prepared cohort',allowed:c=>c.ready===true&&c.trainable===true},
+   {element:$('final-auxiliary-cohort'),placeholder:'Select a prepared auxiliary cohort',allowed:c=>c.ready===true||c.state==='NOT_ELIGIBLE'},
+   {element:$('final-assess-cohort'),placeholder:'Select an evaluation cohort',allowed:c=>c.state!=='UNVERIFIED'}
+  ];
+  for(const picker of pickers){
+   const selected=picker.element.value;
+   const options=[new Option(picker.placeholder,'')];
+   for(const c of sorted){
+    const pages=Array.isArray(c.pages)?c.pages.length:(c.pages??'?');
+    const groups=Array.isArray(c.source_groups)?c.source_groups.length:(c.source_groups??'?');
+    const label=`${pages} pages · ${groups} groups · ${c.state||'Unavailable'} · ${c.cohort_id.slice(0,10)}`;
+    const option=new Option(label,c.cohort_id);option.disabled=!picker.allowed(c);options.push(option);
+   }
+   picker.element.replaceChildren(...options);
+   if(cohortRows.has(selected)&&picker.allowed(cohortRows.get(selected)))picker.element.value=selected;
   }
-  select.replaceChildren(...options);
   const choice=[previous,current].find(id=>cohortRows.has(id)&&cohortRows.get(id).ready===true&&cohortRows.get(id).trainable===true);
   if(choice)select.value=choice;
   updateCohortSummary();window.dispatchEvent(new Event('pprint-cohort-changed'));
@@ -79,19 +88,20 @@ $('check-prepare').addEventListener('click',checkPrepare);
  }
  function refreshCohorts(){
   if(cohortRequest)return cohortRequest;
-  $('refresh-cohorts').disabled=true;
-  cohortRequest=(async()=>{try{const d=await api('cohorts');renderCohorts(Array.isArray(d.cohorts)?d.cohorts:[])}
-   catch(e){$('train-status').textContent='Cohort discovery unavailable: '+e.message}
-   finally{$('refresh-cohorts').disabled=false;cohortRequest=null}})();
+  $('refresh-cohorts').disabled=true;$('refresh-assessment-cohorts').disabled=true;
+  cohortRequest=(async()=>{try{const d=await api('cohorts');renderCohorts(Array.isArray(d.cohorts)?d.cohorts:[]);$('cohort-list-status').textContent='Cohort list updated.';$('assessment-cohort-status').textContent='Cohort list updated.'}
+   catch(e){const message='Cohort discovery unavailable: '+e.message;$('cohort-list-status').textContent=message;$('assessment-cohort-status').textContent=message}
+   finally{$('refresh-cohorts').disabled=false;$('refresh-assessment-cohorts').disabled=false;cohortRequest=null}})();
   return cohortRequest;
  }
  $('refresh-cohorts').addEventListener('click',refreshCohorts);
+ $('refresh-assessment-cohorts').addEventListener('click',refreshCohorts);
  $('training-cohort').addEventListener('change',()=>{updateCohortSummary();window.dispatchEvent(new Event('pprint-cohort-changed'))});
  refreshCohorts();
  const saved=localStorage.getItem('pprint-preparing-cohort');if(saved&&/^[a-f0-9]{64}$/.test(saved)){$('cohort-id').value=saved;checkPrepare().then(()=>{if(!['COMPLETED','FAILED','CANCELLED'].includes(($('prepare-report').textContent&&JSON.parse($('prepare-report').textContent).state)||''))startPreparePoll()}).catch(()=>{})}
  $('prepare').addEventListener('click',()=>{const id=$('cohort-id').value.trim();if(/^[a-f0-9]{64}$/.test(id))localStorage.setItem('pprint-preparing-cohort',id)});
 function finalRequest(){return {cohort_id:$('training-cohort').value.trim(),auxiliary_cohort_id:$('final-auxiliary-cohort').value.trim(),calibration_groups:$('final-calibration-groups').value.split('\n').map(s=>s.trim()).filter(Boolean),threshold_groups:$('final-threshold-groups').value.split('\n').map(s=>s.trim()).filter(Boolean)}}
-$('final-inspect-cohort').addEventListener('click',async()=>{const id=$('final-auxiliary-cohort').value.trim();if(!/^[a-f0-9]{64}$/.test(id)){$('final-status').textContent='Enter a valid auxiliary cohort ID';return}try{const d=await api('cohorts/'+id);$('final-status').textContent='Assign all listed source groups to calibration or threshold selection.';$('final-report').textContent=JSON.stringify(d.source_group_names,null,2)}catch(e){$('final-status').textContent='Cannot inspect cohort: '+e.message}});
+$('final-inspect-cohort').addEventListener('click',async()=>{const id=$('final-auxiliary-cohort').value.trim();if(!/^[a-f0-9]{64}$/.test(id)){$('final-status').textContent='Select an auxiliary cohort';return}try{const d=await api('cohorts/'+id);$('final-status').textContent='Assign all listed source groups to calibration or threshold selection.';$('final-report').textContent=JSON.stringify(d.source_group_names,null,2)}catch(e){$('final-status').textContent='Cannot inspect cohort: '+e.message}});
 $('combined-preflight').addEventListener('click',()=>execute('combined-preflight','final-status','final-report',()=>api('combined/preflight',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(finalRequest())})));
 $('combined-train').addEventListener('click',async()=>{if(!confirm('Start one paid GPU workflow that runs OOF training and then trains the whole model? Gold-standard data must remain separate.'))return;const d=await execute('combined-train','final-status','final-report',()=>api('combined/train',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(finalRequest())}));if(d?.job_id){$('job-id').value=d.job_id;localStorage.setItem('pprint-active-training-job',d.job_id);startPoll()}});
 $('final-inspect-run').addEventListener('click',()=>{const id=$('final-run-id').value.trim();if(!/^[a-f0-9]{64}$/.test(id)){$('final-status').textContent='Enter a valid final run ID';return}execute('final-inspect-run','final-status','final-report',()=>api('final/runs/'+id))});
