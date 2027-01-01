@@ -136,3 +136,35 @@ test('p_remove trainer sorts displayed dataset names and keeps IDs', async () =>
     `Winter · Page A · ${ids[0].slice(-8)}`
   ]);
 });
+
+test('p_print displays live loss and final-model batch progress', async () => {
+  const elements = new Map();
+  const getElement = id => {
+    if (!elements.has(id)) elements.set(id, new Element());
+    return elements.get(id);
+  };
+  const id = 'a'.repeat(64);
+  runWithCommon(fs.readFileSync('app/static/pprint-training/pprint_training.js', 'utf8'), {
+    document: {
+      getElementById: getElement, createElement: tag => new Element(tag),
+      createTextNode: text => ({textContent: text}), querySelectorAll: () => []
+    },
+    window: {dispatchEvent() {}}, Event,
+    Option: class { constructor(text, value) { this.text = text; this.value = value; } },
+    fetch: async url => ({
+      ok: true,
+      json: async () => url.endsWith('/jobs/' + id)
+        ? {state: 'RUNNING', job_kind: 'final', stage: 'gpu_training', epoch: 2,
+           epochs_total: 12, batch_completed: 3, batches_total: 10,
+           latest_loss: .123456, loss_is_live: true}
+        : url.endsWith('/datasets') ? {datasets: [], dataset_details: []} : {cohorts: [], runs: []}
+    }),
+    localStorage: {getItem: () => null, setItem() {}},
+    setInterval: () => 1, clearInterval() {}, confirm: () => true, prompt: () => ''
+  });
+  getElement('job-id').value = id;
+  getElement('check-job').handlers.click();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.match(getElement('train-status').textContent, /current batch 3\/10/);
+  assert.match(getElement('train-status').textContent, /· loss 0\.1235/);
+});

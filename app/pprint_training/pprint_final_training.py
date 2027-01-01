@@ -176,18 +176,23 @@ def train_final(s3, bucket, cohort_id, *, auxiliary_cohort_id, calibration_group
                                      CHANNELS, padded, patches, job_id=job_id,
                                      should_cancel=should_cancel, progress=report)
     try:
-        report(stage='training_final', phase='training_final', fold=1, progress_percent=0, run_id=run_id)
+        report(stage='training_final', phase='training_final', fold=1, progress_percent=0,
+               latest_loss=None, loss_is_live=False, run_id=run_id)
 
         def on_epoch(epoch, loss):
             check_cancel()
             report(stage='epoch_complete', phase='epoch_complete', epoch=epoch, epoch_completed=epoch,
-                   latest_loss=float(loss), progress_percent=int(65 * epoch / epochs))
+                   latest_loss=float(loss), loss_is_live=False, progress_percent=int(65 * epoch / epochs))
 
         def on_batch(epoch, done, total, phase):
             check_cancel()
             report(stage=phase, phase=phase, epoch=epoch, epoch_completed=epoch-1,
                    batch_completed=done, batches_total=total,
+                   **({'loss_is_live': False} if done == 0 else {}),
                    progress_percent=int(65 * (epoch-1 + done/max(total, 1)) / epochs))
+
+        def on_loss(epoch, loss):
+            report(latest_loss=float(loss), loss_is_live=True)
 
         guard = lambda: gpu_lane(cancelled=should_cancel)
         def on_diagnostics(diagnostic):
@@ -202,9 +207,10 @@ def train_final(s3, bucket, cohort_id, *, auxiliary_cohort_id, calibration_group
 
         model, history = train_fold(stable, provider, 'cuda', epochs, batch,
                                     on_epoch=on_epoch, on_batch=on_batch, gpu_guard=guard,
-                                    on_diagnostics=on_diagnostics)
+                                    on_diagnostics=on_diagnostics, on_loss=on_loss)
         check_cancel()
-        checkpoint = save_model(model)
+        with guard():
+            checkpoint = save_model(model)
         replay_rows = calibration.iloc[:min(64, len(calibration))]
         replay_scores = replay_model(model, checkpoint, replay_rows, provider, 'cuda', batch, gpu_guard=guard)
         replay = replay_rows[['dataset_id', 'page', 'y', 'x']].copy()

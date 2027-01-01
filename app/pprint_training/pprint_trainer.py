@@ -1,14 +1,25 @@
 """V8.2-style 11-channel CNN and technical training utilities."""
 import io,random
 import os,time,threading
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from .pprint_cpu_prefetch import prefetch_cpu_batches
 from .pprint_persistent_cache import load_or_build
 import numpy as np
 import torch
 from torch import nn
 from torch.utils.data import Dataset,DataLoader
+from app.training_timing import CudaBatchProfile, CudaLossAccumulator
 CHANNELS=('obs','norm','mask','depth','horizontal','vertical','compact','preserve','remove','ambiguous','edge')
+@contextmanager
+def guarded_gpu(device, gpu_guard, on_sync=None):
+ with (gpu_guard() if gpu_guard else nullcontext()):
+  try:
+   yield
+  finally:
+   if gpu_guard and str(device).startswith('cuda'):
+    started=time.perf_counter();torch.cuda.synchronize(device)
+    if on_sync:on_sync(time.perf_counter()-started)
+
 class TopologyCNN(nn.Module):
  def __init__(self):
   super().__init__()
@@ -107,19 +118,20 @@ def choose_fold_batch(frame,provider,device,maximum=512,gpu_guard=None,report=No
   try:
    sampler=PageBatchSampler(dataset,size,seed=42)
    loader=DataLoader(dataset,batch_sampler=sampler,num_workers=0,collate_fn=batch_collator(dataset,provider))
-   model=TopologyCNN().to(device);model.train()
-   opt=torch.optim.AdamW(model.parameters(),lr=.001,weight_decay=.0001)
-   counts=np.bincount(dataset.labels,minlength=2)
-   loss_fn=nn.CrossEntropyLoss(weight=torch.tensor(counts.sum()/counts,dtype=torch.float32,device=device))
+   with guarded_gpu(device,gpu_guard):
+    model=TopologyCNN().to(device);model.train()
+    opt=torch.optim.AdamW(model.parameters(),lr=.001,weight_decay=.0001)
+    counts=np.bincount(dataset.labels,minlength=2)
+    loss_fn=nn.CrossEntropyLoss(weight=torch.tensor(counts.sum()/counts,dtype=torch.float32,device=device))
    torch.cuda.reset_peak_memory_stats(device)
    start=time.perf_counter();seen=0
    # At most 8 real batches per candidate; timing includes patch preparation.
    for step,(x,y) in enumerate(loader):
     if step>=8:break
-    with (gpu_guard() if gpu_guard else nullcontext()):
+    with guarded_gpu(device,gpu_guard):
      x=x.to(device);y=y.to(device)
      opt.zero_grad(set_to_none=True);loss=loss_fn(model(x),y);loss.backward();opt.step()
-     torch.cuda.synchronize(device)
+     if not gpu_guard:torch.cuda.synchronize(device)
     seen+=len(y)
    seconds=time.perf_counter()-start
    peak=torch.cuda.max_memory_allocated(device)
@@ -146,14 +158,16 @@ def train_fold(
     cache_enabled=False,
     cache_upload=False,
     cache_event=None,
- on_diagnostics=None
+ on_diagnostics=None,
+ on_loss=None
 ):
  seed();dataset=IndexDataset(frame);counts=np.bincount(dataset.labels,minlength=2)
  if len(dataset)==0:raise ValueError('Empty training fold')
  if np.any(counts==0):raise ValueError('Training fold lacks class')
- model=TopologyCNN().to(device);opt=torch.optim.AdamW(model.parameters(),lr=.001,weight_decay=.0001)
- weight=torch.tensor(counts.sum()/counts,dtype=torch.float32,device=device)
- loss_fn=nn.CrossEntropyLoss(weight=weight)
+ with guarded_gpu(device,gpu_guard):
+  model=TopologyCNN().to(device);opt=torch.optim.AdamW(model.parameters(),lr=.001,weight_decay=.0001)
+  weight=torch.tensor(counts.sum()/counts,dtype=torch.float32,device=device)
+  loss_fn=nn.CrossEntropyLoss(weight=weight)
  sampler=PageBatchSampler(dataset,batch,seed=42)
  diag={"lock":threading.Lock(),"collate_seconds":0.,"collate_calls":0} if os.getenv("PPRINT_PROFILE_BATCHES","1")!="0" else None
  bytes_required=int(len(dataset))*11*33*33*4
@@ -162,15 +176,23 @@ def train_fold(
                    collate_fn=batch_collator(dataset,provider,cache_enabled,cache_upload,cache_event,diag),pin_memory=False)
  import time
  history=[]
+ is_cuda=str(device).startswith('cuda')
  for epoch in range(epochs):
    epoch_started=time.perf_counter()
    model.train();total=0.;done=0;step=0
-   wait_seconds=guard_seconds=transfer_seconds=gpu_seconds=loss_seconds=callback_seconds=0.
+   wait_seconds=guard_seconds=transfer_seconds=compute_seconds=loss_seconds=callback_seconds=0.
+   forward_seconds=backward_seconds=optimizer_seconds=sync_seconds=readback_seconds=0.
+   def record_sync(seconds):
+    nonlocal sync_seconds
+    sync_seconds+=seconds
+   cuda_profile=CudaBatchProfile(torch.cuda) if diag and is_cuda else None
+   batch_losses=CudaLossAccumulator(torch) if is_cuda else None
    before_collate=diag['collate_seconds'] if diag else 0.
    before_calls=diag['collate_calls'] if diag else 0
    before=time.perf_counter()
    if on_batch:on_batch(epoch+1,0,len(loader),'preparing_batches')
    callback_seconds+=time.perf_counter()-before
+   last_loss_report=time.monotonic()
    previous=time.perf_counter()
    with prefetch_cpu_batches(loader,max_prefetch=1) as prepared:
     for step,(x,y) in enumerate(prepared,1):
@@ -178,43 +200,84 @@ def train_fold(
      if on_batch and step==1:
       tick=time.perf_counter();on_batch(epoch+1,0,len(loader),'gpu_training');callback_seconds+=time.perf_counter()-tick
      tick=time.perf_counter()
-     with (gpu_guard() if gpu_guard else nullcontext()):
+     with guarded_gpu(device,gpu_guard,record_sync):
       guard_seconds+=time.perf_counter()-tick
-      if diag:torch.cuda.synchronize(device)
+      if is_cuda and gpu_guard:
+       tick=time.perf_counter();torch.cuda.synchronize(device);sync_seconds+=time.perf_counter()-tick
       transfer_start=time.perf_counter()
+      if cuda_profile:cuda_profile.start(step)
       x=x.to(device,non_blocking=True);y=y.to(device,non_blocking=True)
-      if diag:torch.cuda.synchronize(device)
+      if cuda_profile:cuda_profile.transfer_complete()
       transfer_end=time.perf_counter()
-      opt.zero_grad(set_to_none=True);loss=loss_fn(model(x),y);loss.backward();opt.step()
-      if diag:torch.cuda.synchronize(device)
+      if cuda_profile:cuda_profile.mark(2)
+      tick=time.perf_counter()
+      opt.zero_grad(set_to_none=True);loss=loss_fn(model(x),y)
+      forward_seconds+=time.perf_counter()-tick
+      if cuda_profile:cuda_profile.mark(3)
+      tick=time.perf_counter();loss.backward();backward_seconds+=time.perf_counter()-tick
+      if cuda_profile:cuda_profile.mark(4)
+      tick=time.perf_counter();opt.step();optimizer_seconds+=time.perf_counter()-tick
+      if cuda_profile:cuda_profile.mark(5)
       compute_end=time.perf_counter()
      transfer_seconds+=transfer_end-transfer_start
-     gpu_seconds+=compute_end-transfer_end
+     compute_seconds+=compute_end-transfer_end
+     if cuda_profile:cuda_profile.finish()
      tick=time.perf_counter()
-     total+=float(loss.detach().cpu())*len(y);done+=len(y)
+     if batch_losses is not None:batch_losses.add(loss,len(y))
+     else:total+=float(loss.detach())*len(y)
+     done+=len(y)
      loss_seconds+=time.perf_counter()-tick
      if on_batch and (step==1 or step%10==0 or step==len(loader)):
       tick=time.perf_counter();on_batch(epoch+1,step,len(loader),'gpu_training');callback_seconds+=time.perf_counter()-tick
+      now=time.monotonic()
+      if on_loss and step<len(loader) and now-last_loss_report>=2.0:
+       if batch_losses is not None:
+        tick=time.perf_counter()
+        with guarded_gpu(device,gpu_guard,record_sync):
+         guard_seconds+=time.perf_counter()-tick
+         if gpu_guard:
+          tick=time.perf_counter();torch.cuda.synchronize(device);sync_seconds+=time.perf_counter()-tick
+         tick=time.perf_counter();live_loss=batch_losses.mean();elapsed=time.perf_counter()-tick
+         loss_seconds+=elapsed;readback_seconds+=elapsed
+       else:live_loss=total/done
+       tick=time.perf_counter();on_loss(epoch+1,live_loss);callback_seconds+=time.perf_counter()-tick
+       last_loss_report=time.monotonic()
      previous=time.perf_counter()
+   if batch_losses is not None:
+    tick=time.perf_counter()
+    with guarded_gpu(device,gpu_guard,record_sync):
+     guard_seconds+=time.perf_counter()-tick
+     if gpu_guard:
+      tick=time.perf_counter();torch.cuda.synchronize(device);sync_seconds+=time.perf_counter()-tick
+     tick=time.perf_counter();mean_loss=batch_losses.mean();elapsed=time.perf_counter()-tick
+     loss_seconds+=elapsed;readback_seconds+=elapsed
+   else:mean_loss=total/done
    wall=time.perf_counter()-epoch_started
    collate_seconds=diag['collate_seconds']-before_collate if diag else 0.
    # Collation runs in the prefetch thread, concurrently with GPU operations.
    # It is not added to the serial wall-time reconciliation.
-   accounted=wait_seconds+guard_seconds+transfer_seconds+gpu_seconds+loss_seconds+callback_seconds
+   accounted=wait_seconds+guard_seconds+transfer_seconds+compute_seconds+sync_seconds+loss_seconds+callback_seconds
    if diag and on_diagnostics:
-    on_diagnostics({'phase':'epoch_profile','epoch':epoch+1,
+    fields={'phase':'epoch_profile','epoch':epoch+1,
       'wall_seconds':round(wall,3),'batch_wait_seconds':round(wait_seconds,3),
       'collate_cpu_seconds':round(collate_seconds,3),
       'collate_calls':diag['collate_calls']-before_calls,
       'gpu_guard_wait_seconds':round(guard_seconds,3),
       'transfer_seconds':round(transfer_seconds,3),
-      'gpu_compute_seconds':round(gpu_seconds,3),
+      'cuda_compute_host_seconds':round(compute_seconds,3),
+      'cuda_host_forward_seconds':round(forward_seconds,3),
+      'cuda_host_backward_seconds':round(backward_seconds,3),
+      'cuda_host_optimizer_seconds':round(optimizer_seconds,3),
+      'cuda_host_guard_sync_wait_seconds':round(sync_seconds,3),
+      'cuda_loss_readback_seconds':round(readback_seconds,3),
       'loss_reporting_seconds':round(loss_seconds,3),
       'progress_callback_seconds':round(callback_seconds,3),
       'other_serial_seconds':round(wall-accounted,3),
       'serial_accounted_seconds':round(accounted,3),
-      'timings_overlap':True,'collate_overlaps_gpu':True})
-   history.append({'epoch':epoch+1,'mean_loss':total/done,'batch_size':int(batch),'optimizer_steps':int(step),'samples_seen':int(done),'epoch_seconds':round(time.perf_counter()-epoch_started,3)})
+      'timings_overlap':True,'collate_overlaps_gpu':True}
+    if cuda_profile:fields.update(cuda_profile.fields())
+    on_diagnostics(fields)
+   history.append({'epoch':epoch+1,'mean_loss':mean_loss,'batch_size':int(batch),'optimizer_steps':int(step),'samples_seen':int(done),'epoch_seconds':round(time.perf_counter()-epoch_started,3)})
    if on_epoch:on_epoch(epoch+1,history[-1]['mean_loss'])
  return model,history
 
@@ -225,7 +288,7 @@ def predict(model,frame,provider,device,batch,on_batch=None,gpu_guard=None,cache
    q=frame.iloc[start:start+batch];result=np.empty(len(q),np.float64)
    for (ds,page),g in q.groupby(['dataset_id','page'],sort=False):
     x=provider.get_patches(ds,page,g.y.to_numpy(),g.x.to_numpy()) if hasattr(provider,'get_patches') else patches(provider(ds,page),g.y.to_numpy(),g.x.to_numpy())
-    with (gpu_guard() if gpu_guard else nullcontext()):
+    with guarded_gpu(device,gpu_guard):
      vals=torch.softmax(model(x.to(device)),1)[:,1].cpu().numpy()
     result[g.index.to_numpy()-start]=vals
    if not np.isfinite(result).all():raise RuntimeError('Non-finite model predictions')
@@ -235,9 +298,10 @@ def predict(model,frame,provider,device,batch,on_batch=None,gpu_guard=None,cache
 def save_model(model):
  b=io.BytesIO();torch.save(model.cpu().state_dict(),b);return b.getvalue()
 def replay_model(model,checkpoint,frame,provider,device,batch,gpu_guard=None):
- model.to(device)
- clone=TopologyCNN().to(device)
- clone.load_state_dict(torch.load(io.BytesIO(checkpoint),map_location=device,weights_only=True),strict=True)
+ with guarded_gpu(device,gpu_guard):
+  model.to(device)
+  clone=TopologyCNN().to(device)
+  clone.load_state_dict(torch.load(io.BytesIO(checkpoint),map_location=device,weights_only=True),strict=True)
  before=predict(model,frame,provider,device,batch,gpu_guard=gpu_guard)
  after=predict(clone,frame,provider,device,batch,gpu_guard=gpu_guard)
  if not np.array_equal(before,after):raise RuntimeError('Final checkpoint prediction replay failed')

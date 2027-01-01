@@ -199,6 +199,25 @@ def test_t1_batch_progress_is_throttled_and_resets_each_epoch(monkeypatch):
     assert state['latest_loss'] == 0.123
 
 
+def test_t1_live_loss_is_read_only_when_progress_is_reported(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(service.time, 'monotonic', lambda: now[0])
+    updates, reads = [], []
+    progress = service.t1_batch_progress(lambda **fields: updates.append(fields), 1, 4)
+    def loss():
+        reads.append(True)
+        return .25
+    progress(1, loss)
+    assert not reads
+    now[0] = 2.0
+    progress(2, loss)
+    assert reads == [True]
+    assert updates[-1]['latest_loss'] == .25 and updates[-1]['loss_is_live'] is True
+    now[0] = 4.0
+    progress(4, loss)
+    assert len(reads) == 1
+
+
 def test_t1_cuda_profile_samples_and_aggregates_stream_intervals():
     class Event:
         def __init__(self, number):

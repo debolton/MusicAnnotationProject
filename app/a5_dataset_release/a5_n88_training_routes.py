@@ -115,6 +115,14 @@ def run_status(run_id: str):
     return invoke(service.status, run_id)
 
 
+@router.get('/runs/{run_id}/timings')
+def run_timings(run_id: str):
+    if not native.HEX.fullmatch(run_id):
+        raise HTTPException(422, 'Invalid N88 run ID')
+    from app import training_timing
+    return invoke(training_timing.read, service.RUNS_PREFIX + run_id + '/timings/')
+
+
 @router.post('/runs/{run_id}/cancel')
 def cancel_run(run_id: str):
     if not native.HEX.fullmatch(run_id):

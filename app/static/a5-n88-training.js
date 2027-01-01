@@ -196,7 +196,10 @@
     if (run.epoch) detail.push(`epoch ${run.epoch}/${run.epochs || '—'}`);
     if (run.batches) detail.push(`batch ${run.batch || 0}/${run.batches}`);
     if (run.samples_per_second) detail.push(`${Number(run.samples_per_second).toLocaleString()} samples/s`);
-    if (run.loss !== undefined) detail.push(`loss ${Number(run.loss).toFixed(4)}`);
+    if (run.loss != null) {
+      const label = run.loss_is_live === false && run.batch < run.batches ? 'last epoch loss' : 'loss';
+      detail.push(`${label} ${Number(run.loss).toFixed(4)}`);
+    }
     if (run.model_eta_seconds !== undefined && run.stage === 'training') {
       detail.push(`model ETA ${duration(run.model_eta_seconds)}`);
     }
@@ -204,9 +207,12 @@
     $('run-detail').textContent = state === 'running' ? detail.join(' · ') : '';
     const timing = [];
     if (run.batch_data_seconds !== undefined) {
-      timing.push(`this epoch so far: waiting for data ${duration(run.batch_data_seconds)}, ` +
-        `GPU ${duration(run.batch_gpu_seconds)}`);
+      const compute = run.batch_compute_host_seconds !== undefined
+        ? `host compute ${duration(run.batch_compute_host_seconds)}`
+        : `GPU ${duration(run.batch_gpu_seconds)}`;
+      timing.push(`this epoch so far: data and transfer ${duration(run.batch_data_seconds)}, ${compute}`);
     }
+    if (run.status_upload_error) timing.push(`status upload failed: ${run.status_upload_error}`);
     if (run.page_fetches) {
       timing.push(`${run.page_fetches} page archive download(s), ${duration(run.page_fetch_seconds)} total`);
     }
@@ -214,6 +220,13 @@
       .map(([name, seconds]) => `${STAGES[name] || name} ${duration(seconds)}`);
     if (totals.length) timing.push('time per step: ' + totals.join(', '));
     $('run-timing').textContent = timing.join(' | ');
+    if (/^[a-f0-9]{64}$/.test(run.run_id || '')) {
+      $('training-timing-log').href = '/api/a5-n88-training/runs/' + run.run_id + '/timings';
+      $('training-timing-log').hidden = false;
+    }
+    if (run.training_timing_last_epoch) {
+      $('training-timing').textContent = JSON.stringify(run.training_timing_last_epoch, null, 2);
+    }
     const log = $('run-log');
     const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
     log.textContent = (run.log || []).map(line => `[${duration(line.elapsed)}] ${line.message}`).join('\n');

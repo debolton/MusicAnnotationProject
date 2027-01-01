@@ -55,3 +55,147 @@ def test_pprint_window_patches_preserve_coordinate_and_finiteness_checks(trainer
     arrays['obs'][0, 0] = np.nan
     with pytest.raises(ValueError, match='Nonfinite patch'):
         trainer.patches(arrays, [0], [0])
+
+
+def test_pprint_live_loss_keeps_gpu_work_inside_lock(trainer, monkeypatch):
+    import contextlib
+    import pandas as pd
+
+    calls = {'locked': False, 'syncs': 0, 'steps': 0, 'reads': 0}
+    clock = [0.0]
+    @contextlib.contextmanager
+    def lane():
+        assert not calls['locked']
+        calls['locked'] = True
+        try:
+            yield
+        finally:
+            calls['locked'] = False
+
+    class Tensor:
+        def __init__(self, value):
+            self.value = np.asarray(value)
+        def to(self, device, **kwargs):
+            assert calls['locked']
+            return self
+        def __len__(self):
+            return len(self.value)
+        def backward(self):
+            assert calls['locked']
+        def __float__(self):
+            raise AssertionError('Batch loss must not be read back directly')
+    class Model:
+        def to(self, device):
+            assert calls['locked']
+            return self
+        def parameters(self):
+            return []
+        def train(self):
+            pass
+        def __call__(self, inputs):
+            assert calls['locked']
+            return inputs
+    class Optimizer:
+        def __init__(self, *args, **kwargs):
+            pass
+        def zero_grad(self, **kwargs):
+            pass
+        def step(self):
+            assert calls['locked']
+            calls['steps'] += 1
+            clock[0] += 3
+    class Event:
+        def __init__(self, enable_timing):
+            pass
+        def record(self):
+            assert calls['locked']
+        def elapsed_time(self, other):
+            assert calls['reads'] >= 1
+            return 1.0
+    class Losses:
+        def __init__(self, torch):
+            self.values = []
+        def add(self, loss, size):
+            self.values.append((float(loss.value), size))
+        def mean(self):
+            assert calls['locked']
+            calls['reads'] += 1
+            return sum(value * size for value, size in self.values) / sum(size for _, size in self.values)
+    def synchronize(device):
+        assert calls['locked']
+        calls['syncs'] += 1
+
+    torch = trainer.torch
+    torch.cuda = types.SimpleNamespace(synchronize=synchronize, Event=Event)
+    torch.optim = types.SimpleNamespace(AdamW=Optimizer)
+    torch.float32 = np.float32
+    torch.tensor = lambda value, **kwargs: Tensor(value)
+    trainer.nn.CrossEntropyLoss = lambda **kwargs: lambda inputs, labels: Tensor(calls['steps'] + 1)
+    monkeypatch.setattr(trainer, 'TopologyCNN', Model)
+    monkeypatch.setattr(trainer, 'CudaLossAccumulator', Losses)
+    monkeypatch.setattr(trainer, 'seed', lambda: None)
+    monkeypatch.setattr(trainer.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(trainer, 'prefetch_cpu_batches',
+                        lambda loader, max_prefetch: contextlib.nullcontext(loader))
+    batches = [(Tensor(np.zeros(size)), Tensor(np.zeros(size))) for size in (2, 2, 1)]
+    monkeypatch.setattr(trainer, 'DataLoader', lambda *args, **kwargs: batches)
+    frame = pd.DataFrame({'dataset_id': ['d'] * 5, 'page': ['p'] * 5,
+                          'y': [0] * 5, 'x': [0] * 5, 'label': [0, 1, 0, 1, 0]})
+    updates, timings = [], []
+    _, history = trainer.train_fold(
+        frame, None, 'cuda', 1, 2, gpu_guard=lane,
+        on_batch=lambda *args: None, on_loss=lambda epoch, loss: updates.append((epoch, loss)),
+        on_diagnostics=timings.append)
+    assert updates == [(1, 1.0)]
+    assert history[0]['mean_loss'] == pytest.approx((2 * 1 + 2 * 2 + 3) / 5)
+    assert calls == {'locked': False, 'syncs': 11, 'steps': 3, 'reads': 2}
+    assert timings[-1]['cuda_profile_batches'] == 1
+
+
+def test_pprint_releases_gpu_lock_only_after_sync_on_failure(trainer):
+    import contextlib
+
+    events = []
+    @contextlib.contextmanager
+    def lane():
+        events.append('acquire')
+        try:
+            yield
+        finally:
+            events.append('release')
+    trainer.torch.cuda = types.SimpleNamespace(synchronize=lambda device: events.append('sync'))
+    with pytest.raises(ValueError, match='failed'):
+        with trainer.guarded_gpu('cuda', lane):
+            raise ValueError('failed')
+    assert events == ['acquire', 'sync', 'release']
+
+
+def test_pprint_cuda_loss_and_model_match_synchronous_reference(monkeypatch, tmp_path):
+    import pandas as pd
+    torch = pytest.importorskip('torch')
+    if not torch.cuda.is_available():
+        pytest.skip('CUDA required')
+    from app.pprint_training import pprint_trainer
+    from app.pprint_training.pprint_gpu_lane import gpu_lane
+
+    monkeypatch.setenv('MUSIC_GPU_LOCK_PATH', str(tmp_path / 'gpu.lock'))
+    frame = pd.DataFrame({'dataset_id': ['d'] * 5, 'page': ['p'] * 5,
+                          'y': [0, 1, 2, 3, 4], 'x': [0] * 5, 'label': [0, 1, 0, 1, 0]})
+    arrays = {name: np.ones((5, 5), dtype=np.float32) for name in pprint_trainer.CHANNELS}
+    provider = lambda dataset, page: pprint_trainer.padded(arrays)
+    guard = lambda: gpu_lane()
+    model, history = pprint_trainer.train_fold(frame, provider, 'cuda', 1, 2, gpu_guard=guard)
+
+    class SynchronousLoss:
+        def __init__(self, torch):
+            self.total = self.count = 0
+        def add(self, loss, size):
+            self.total += float(loss.detach()) * size
+            self.count += size
+        def mean(self):
+            return self.total / self.count
+    monkeypatch.setattr(pprint_trainer, 'CudaLossAccumulator', SynchronousLoss)
+    reference, reference_history = pprint_trainer.train_fold(frame, provider, 'cuda', 1, 2, gpu_guard=guard)
+    assert history[0]['mean_loss'] == pytest.approx(reference_history[0]['mean_loss'], rel=1e-6)
+    for key in model.state_dict():
+        torch.testing.assert_close(model.state_dict()[key], reference.state_dict()[key], rtol=1e-5, atol=1e-6)

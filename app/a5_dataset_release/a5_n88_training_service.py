@@ -8,6 +8,7 @@ import shutil
 import tempfile
 import threading
 import time
+import uuid
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -18,6 +19,9 @@ from sklearn.isotonic import IsotonicRegression
 from sklearn.metrics import roc_auc_score
 from sklearn.model_selection import GroupKFold, LeaveOneGroupOut
 
+from app.training_status import StatusUploader
+from app.training_timing import CudaBatchProfile, CudaLossAccumulator
+from app.pprint_training.pprint_gpu_lane import gpu_lane
 from . import a5_native_pipeline as native
 from . import a5_selfserve_routes as selfserve
 from . import n88_dataset_builder as builder
@@ -418,7 +422,17 @@ def _prefetched(pages, frame, order):
             yield start, patches
 
 
-def _train_model(frame, pages, train_idx, epochs, cancelled, report, tag):
+def _train_model(frame, pages, train_idx, epochs, cancelled, report, tag, timing=None):
+    import torch
+    with gpu_lane(cancelled=cancelled):
+        try:
+            return _train_model_locked(frame, pages, train_idx, epochs, cancelled, report, tag, timing)
+        finally:
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
+
+
+def _train_model_locked(frame, pages, train_idx, epochs, cancelled, report, tag, timing=None):
     import torch
     from torch import nn
     from ..a5_n88_operator import Notebook88CNN
@@ -443,50 +457,116 @@ def _train_model(frame, pages, train_idx, epochs, cancelled, report, tag):
             raise RuntimeError('Cancelled')
         model.train()
         order = rng.permutation(train_idx)
-        weighted_loss = 0.0
+        losses = CudaLossAccumulator(torch)
+        profile = CudaBatchProfile(torch.cuda) if timing else None
+        report(stage='training', model=tag, epoch=epoch + 1, epochs=epochs,
+               batch=0, batches=batches, epochs_done=epoch, loss_is_live=False,
+               page_fetches=pages.fetches, page_fetch_seconds=round(pages.fetch_seconds, 1))
         epoch_started = time.perf_counter()
-        data_seconds = gpu_seconds = 0.0
+        wait_seconds = transfer_seconds = compute_seconds = loss_seconds = callback_seconds = 0.0
+        forward_seconds = backward_seconds = optimizer_seconds = readback_seconds = 0.0
         finished = epoch_started
         for number, (start, patches) in enumerate(_prefetched(pages, frame, order), 1):
             if cancelled():
                 raise RuntimeError('Cancelled')
             batch = order[start:start + BATCH_SIZE]
             loaded = time.perf_counter()
+            wait_seconds += loaded - finished
+            if profile:
+                profile.start(number)
             inputs = torch.from_numpy(patches).to(device)
             labels = torch.from_numpy(y[batch]).to(device)
+            if profile:
+                profile.transfer_complete()
             computing = time.perf_counter()
+            transfer_seconds += computing - loaded
+            if profile:
+                profile.mark(2)
+            tick = time.perf_counter()
             optimizer.zero_grad(set_to_none=True)
             loss = loss_fn(model(inputs), labels)
+            forward_seconds += time.perf_counter() - tick
+            if profile:
+                profile.mark(3)
+            tick = time.perf_counter()
             loss.backward()
+            backward_seconds += time.perf_counter() - tick
+            if profile:
+                profile.mark(4)
+            tick = time.perf_counter()
             optimizer.step()
-            weighted_loss += float(loss.detach()) * len(batch)
+            optimizer_seconds += time.perf_counter() - tick
+            if profile:
+                profile.mark(5)
             done = time.perf_counter()
-            data_seconds += loaded - finished + computing - loaded
-            finished = done
-            gpu_seconds += done - computing
+            compute_seconds += done - computing
+            if profile:
+                profile.finish()
+            tick = time.perf_counter()
+            losses.add(loss, len(batch))
+            loss_seconds += time.perf_counter() - tick
             if done - last_report >= LIVE_INTERVAL and number < batches:
                 last_report = done
                 epochs_done = epoch + number / batches
                 elapsed = done - run_started
+                tick = time.perf_counter()
+                live_loss = losses.mean()
+                elapsed_loss = time.perf_counter() - tick
+                loss_seconds += elapsed_loss
+                readback_seconds += elapsed_loss
+                tick = time.perf_counter()
                 report(stage='training', model=tag, epoch=epoch + 1, epochs=epochs,
                        batch=number, batches=batches, epochs_done=epochs_done,
-                       batch_data_seconds=round(data_seconds, 1),
-                       batch_gpu_seconds=round(gpu_seconds, 1),
+                       batch_data_seconds=round(wait_seconds + transfer_seconds, 1),
+                       batch_compute_host_seconds=round(compute_seconds, 1),
                        samples_per_second=round(number * BATCH_SIZE / max(done - epoch_started, 1e-9)),
                        model_eta_seconds=round(elapsed / epochs_done * (epochs - epochs_done)),
                        page_fetches=pages.fetches, page_fetch_seconds=round(pages.fetch_seconds, 1),
-                       loss=weighted_loss / (start + len(batch)))
-        mean_loss = weighted_loss / len(order)
+                       loss=live_loss, loss_is_live=True)
+                callback_seconds += time.perf_counter() - tick
+            finished = time.perf_counter()
+        tick = time.perf_counter()
+        mean_loss = losses.mean()
+        elapsed_loss = time.perf_counter() - tick
+        loss_seconds += elapsed_loss
+        readback_seconds += elapsed_loss
+        if timing:
+            wall = time.perf_counter() - epoch_started
+            fields = {'model': tag, 'epoch': epoch + 1, 'device': 'cuda',
+                      'wall_seconds': round(wall, 3), 'batch_wait_seconds': round(wait_seconds, 3),
+                      'transfer_seconds': round(transfer_seconds, 3),
+                      'cuda_compute_host_seconds': round(compute_seconds, 3),
+                      'cuda_host_forward_seconds': round(forward_seconds, 3),
+                      'cuda_host_backward_seconds': round(backward_seconds, 3),
+                      'cuda_host_optimizer_seconds': round(optimizer_seconds, 3),
+                      'cuda_loss_readback_seconds': round(readback_seconds, 3),
+                      'loss_reporting_seconds': round(loss_seconds, 3),
+                      'progress_callback_seconds': round(callback_seconds, 3), 'timings_overlap': True}
+            fields['other_serial_seconds'] = round(wall - wait_seconds - transfer_seconds - compute_seconds
+                                                   - loss_seconds - callback_seconds, 3)
+            fields.update(profile.fields())
+            timing(fields)
         report(stage='training', model=tag, epoch=epoch + 1, epochs=epochs,
-               batch=batches, batches=batches, epochs_done=epoch + 1, loss=mean_loss,
+               batch=batches, batches=batches, epochs_done=epoch + 1, loss=mean_loss, loss_is_live=False,
                page_fetches=pages.fetches, page_fetch_seconds=round(pages.fetch_seconds, 1),
                event=(f'{tag} epoch {epoch + 1}/{epochs} finished in '
                       f'{time.perf_counter() - epoch_started:.1f}s · loss {mean_loss:.4f} · '
-                      f'waiting for data {data_seconds:.1f}s · GPU {gpu_seconds:.1f}s'))
+                      f'data and transfer {wait_seconds + transfer_seconds:.1f}s · '
+                      f'host compute {compute_seconds:.1f}s'))
     return model
 
 
 def _predict(model, frame, pages, indexes, cancelled, report=None, tag=''):
+    import torch
+    with gpu_lane(cancelled=cancelled):
+        try:
+            return _predict_locked(model, frame, pages, indexes, cancelled, report, tag)
+        finally:
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
+
+
+def _predict_locked(model, frame, pages, indexes, cancelled, report=None, tag=''):
     import torch
     model.eval()
     scores = np.empty(len(indexes), dtype=np.float64)
@@ -507,10 +587,15 @@ def _predict(model, frame, pages, indexes, cancelled, report=None, tag=''):
     return scores
 
 
-def _model_bytes(model):
+def _model_bytes(model, cancelled):
     import torch
     buf = io.BytesIO()
-    torch.save({key: value.detach().cpu() for key, value in model.state_dict().items()}, buf)
+    with gpu_lane(cancelled=cancelled):
+        try:
+            torch.save({key: value.detach().cpu() for key, value in model.state_dict().items()}, buf)
+        finally:
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
     return buf.getvalue()
 
 
@@ -548,8 +633,13 @@ def _rescore_saved_model(s3, bucket, prefix, fold, frame, pages, test_idx, cance
     except Exception:
         return None
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-    model = Notebook88CNN(input_channels=len(builder.CHANNELS)).to(device)
-    model.load_state_dict(torch.load(io.BytesIO(raw), map_location=device))
+    with gpu_lane(cancelled=cancelled):
+        try:
+            model = Notebook88CNN(input_channels=len(builder.CHANNELS)).to(device)
+            model.load_state_dict(torch.load(io.BytesIO(raw), map_location=device))
+        finally:
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
     scores = _predict(model, frame, pages, test_idx, cancelled, report, f'fold_{fold}')
     del model
     torch.cuda.empty_cache()
@@ -599,6 +689,16 @@ def start(s3, bucket, cohort_id):
         _jobs[run_id] = {'run_id': run_id, 'state': 'running', 'stage': 'queued',
                          'started': time.time(), 'role': 'DEVELOPMENT_ONLY'}
 
+    def status_error(exc):
+        with _guard:
+            if exc is None:
+                _jobs[run_id].pop('status_upload_error', None)
+            else:
+                _jobs[run_id]['status_upload_error'] = f'{type(exc).__name__}: {exc}'
+
+    uploader = StatusUploader(lambda state: _job(s3, bucket, run_id, state), status_error,
+                              f'Failed to upload N88 training status for {run_id}')
+
     def report(**fields):
         now = time.time()
         event = fields.pop('event', None)
@@ -618,7 +718,7 @@ def start(s3, bucket, cohort_id):
                 del lines[:-LOG_LINES]
             job.update(fields)
             state = dict(job)
-        _job(s3, bucket, run_id, state)
+        uploader.submit(state)
 
     def work():
         try:
@@ -630,9 +730,10 @@ def start(s3, bucket, cohort_id):
                      'stage': 'cancelled' if stop.is_set() else 'failed',
                      'error': f'{type(exc).__name__}: {exc}'}
         with _guard:
-            _jobs[run_id].update(state, finished=time.time())
-            status_record = dict(_jobs[run_id])
-        _job(s3, bucket, run_id, status_record)
+            status_record = {**_jobs[run_id], **state, 'finished': time.time()}
+        uploader.close(status_record)
+        with _guard:
+            _jobs[run_id].update(state, finished=status_record['finished'])
 
     threading.Thread(target=work, daemon=True).start()
     return dict(_jobs[run_id])
@@ -640,6 +741,17 @@ def start(s3, bucket, cohort_id):
 
 def train(s3, bucket, cohort_id, run_id, cancelled, report):
     from sklearn.metrics import roc_auc_score
+    from app import training_timing
+    attempt_id = uuid.uuid4().hex
+
+    def timing(fields):
+        model = fields['model']
+        event = training_timing.write(
+            s3, bucket, RUNS_PREFIX + run_id + '/timings/',
+            {'run_id': run_id, 'attempt_id': attempt_id, 'arm': 'n88',
+             'training_phase': 'whole_model' if model == 'whole' else 'oof',
+             'fold': None if model == 'whole' else int(model.removeprefix('fold_')), **fields})
+        report(training_timing_last_epoch=event)
     report(stage='loading_cohort', progress=0, event='Loading and verifying the cohort from S3')
     loading = time.perf_counter()
     cohort, frame, refs = load_cohort(s3, bucket, cohort_id)
@@ -672,6 +784,7 @@ def train(s3, bucket, cohort_id, run_id, cancelled, report):
                    event=f'Fold {fold}/{len(folds)}: resumed from saved model and scores')
             continue
         report(stage='training', fold=fold, folds=len(folds), epoch=0, batch=0,
+               loss=None, loss_is_live=False,
                progress=int(80 * (fold - 1) / len(folds)),
                event=f'Fold {fold}/{len(folds)}: training on {len(train_idx):,} samples, '
                      f'holding out {len(test_idx):,}')
@@ -681,7 +794,7 @@ def train(s3, bucket, cohort_id, run_id, cancelled, report):
             report(fold=fold, folds=len(folds), progress=progress, **fields)
 
         model = _train_model(frame, pages, train_idx, EPOCHS, cancelled,
-                             fold_report, f'fold_{fold}')
+                             fold_report, f'fold_{fold}', timing)
         trained = time.perf_counter()
         report(stage='scoring', fold=fold, batch=0,
                event=f'Fold {fold}/{len(folds)}: scoring {len(test_idx):,} held-out samples')
@@ -692,7 +805,7 @@ def train(s3, bucket, cohort_id, run_id, cancelled, report):
             f'Fold {fold}/{len(folds)}: trained in {trained - fold_started:.1f}s, '
             f'scored in {scored - trained:.1f}s'))
         model_name = f'fold_{fold}.pt'
-        model_data = _model_bytes(model)
+        model_data = _model_bytes(model, cancelled)
         key = artifact_prefix + 'models/' + model_name
         s3.put_object(Bucket=bucket, Key=key, Body=model_data)
         _save_fold_scores(s3, bucket, artifact_prefix, fold, sha(model_data), raw_oof[test_idx])
@@ -721,7 +834,7 @@ def train(s3, bucket, cohort_id, run_id, cancelled, report):
         s3.put_object(Bucket=bucket, Key=artifact_prefix + 'calibrators/' + name, Body=raw)
         inventory_calibrators.append({'fold': fold, 'path': 'calibrators/' + name,
                                       'sha256': sha(raw)})
-    report(stage='training', progress=85, fold=0, epoch=0, batch=0, event=(
+    report(stage='training', progress=85, fold=0, epoch=0, batch=0, loss=None, loss_is_live=False, event=(
         f'Calibrators saved in {time.perf_counter() - calibrating:.1f}s; '
         f'training the whole-development model on {len(frame):,} samples'))
     whole_started = time.perf_counter()
@@ -730,12 +843,12 @@ def train(s3, bucket, cohort_id, run_id, cancelled, report):
         report(progress=int(85 + 14 * done / EPOCHS), **fields)
 
     whole = _train_model(frame, pages, np.arange(len(frame)), EPOCHS, cancelled,
-                         whole_report, 'whole')
+                         whole_report, 'whole', timing)
     report(stage='saving_results', event=(
         f'Whole-development model trained in {time.perf_counter() - whole_started:.1f}s; '
         'saving artefacts'))
     whole_calibrator = IsotonicRegression(out_of_bounds='clip').fit(raw_oof, y)
-    whole_data = _model_bytes(whole)
+    whole_data = _model_bytes(whole, cancelled)
     s3.put_object(Bucket=bucket, Key=artifact_prefix + 'models/whole.pt', Body=whole_data)
     import joblib
     buf = io.BytesIO()
