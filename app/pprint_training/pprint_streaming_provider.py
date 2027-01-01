@@ -1,5 +1,6 @@
 """Memory-bounded on-demand patch provider using immutable dataset S3 evidence."""
-import hashlib, os, tempfile, shutil, time
+import hashlib, os, tempfile, shutil, time, threading
+from concurrent.futures import Future
 from pathlib import Path
 from collections import OrderedDict
 import numpy as np
@@ -17,6 +18,10 @@ class StreamingPageProvider:
                      'page_load_seconds':0.,'patch_extract_seconds':0.}
         self.gpu_limit=int(os.getenv('PPRINT_GPU_PAGE_CACHE_MB','1024'))*1024*1024
         self.gpu_pages=OrderedDict();self.gpu_bytes=0
+        self._lock=threading.RLock();self._inflight={}
+        self.prefetch_pages=max(0,int(os.getenv('PPRINT_PAGE_PREFETCH','3')))
+        self._pf_cond=threading.Condition();self._pf_stop=threading.Event();self._pf_thread=None
+        self._pf_pos={};self._pf_consumed=0
         self.folder=Path(tempfile.mkdtemp(prefix='pprint-pages-'))
     def cache_stats(self):
         return dict(self._stats)
@@ -72,22 +77,62 @@ class StreamingPageProvider:
         if size>self.memory_limit:
             raise MemoryError(f'Page needs {size} bytes, exceeding {self.memory_limit} byte memory cap')
         return result
-    def _page(self,ds,page):
+    def _page(self,ds,page,_prefetch=False):
         ident=(str(ds),str(page))
-        if ident in self.pages:
-            self._stats['page_cache_hits']+=1
-            self.pages.move_to_end(ident);return self.pages[ident][0]
-        self._stats['page_cache_misses']+=1
+        if not _prefetch and ident in self._pf_pos:
+            with self._pf_cond:
+                self._pf_consumed=max(self._pf_consumed,self._pf_pos[ident]);self._pf_cond.notify_all()
+        with self._lock:
+            if ident in self.pages:
+                self._stats['page_cache_hits']+=1
+                self.pages.move_to_end(ident);return self.pages[ident][0]
+            pending=self._inflight.get(ident)
+            if pending is None:
+                pending=self._inflight[ident]=Future();owner=True
+                self._stats['page_cache_misses']+=1
+            else:owner=False
+        if not owner:return pending.result()
         started=time.perf_counter()
-        self._check()
-        result=self._padded_page(*ident)
-        size=sum(a.nbytes for a in result.values())
-        while self.pages and (len(self.pages)>=self.max_pages or self.cache_bytes+size>self.memory_limit):
-            _,(_,old)=self.pages.popitem(last=False);self.cache_bytes-=old
-            self._stats['page_cache_evictions']+=1
-        self.pages[ident]=(result,size);self.cache_bytes+=size
-        self._stats['page_load_seconds']+=time.perf_counter()-started
+        try:
+            self._check()
+            result=self._padded_page(*ident)
+            size=sum(a.nbytes for a in result.values())
+            with self._lock:
+                while self.pages and (len(self.pages)>=self.max_pages or self.cache_bytes+size>self.memory_limit):
+                    _,(_,old)=self.pages.popitem(last=False);self.cache_bytes-=old
+                    self._stats['page_cache_evictions']+=1
+                self.pages[ident]=(result,size);self.cache_bytes+=size
+                self._stats['page_load_seconds']+=time.perf_counter()-started
+        except BaseException as exc:
+            with self._lock:self._inflight.pop(ident,None)
+            pending.set_exception(exc);raise
+        with self._lock:self._inflight.pop(ident,None)
+        pending.set_result(result)
         return result
+    def start_prefetch(self,order):
+        """Load pages in the given order on a background thread, staying a few pages ahead of use."""
+        self.stop_prefetch()
+        order=list(dict.fromkeys((str(d),str(p)) for d,p in order))
+        lookahead=min(self.prefetch_pages,self.max_pages-1)
+        if lookahead<=0 or not order:return
+        with self._pf_cond:
+            self._pf_pos={ident:i for i,ident in enumerate(order)};self._pf_consumed=0
+        self._pf_stop=stop=threading.Event()
+        def run():
+            for i,ident in enumerate(order):
+                with self._pf_cond:
+                    while not stop.is_set() and i>self._pf_consumed+lookahead:self._pf_cond.wait(.1)
+                if stop.is_set():return
+                try:self._page(*ident,_prefetch=True)
+                except BaseException:return  # the consumer reloads the page and raises the same error
+        self._pf_thread=threading.Thread(target=run,name='pprint-page-prefetch',daemon=True)
+        self._pf_thread.start()
+    def stop_prefetch(self):
+        self._pf_stop.set()
+        thread=self._pf_thread
+        if thread is not None and thread is not threading.current_thread():thread.join()
+        self._pf_thread=None
+        with self._pf_cond:self._pf_pos={};self._pf_consumed=0
     def __call__(self,ds,page):return self._page(ds,page)
     def get_patches(self,ds,page,ys,xs):
         page=self._page(ds,page)
@@ -117,6 +162,7 @@ class StreamingPageProvider:
         self._stats['gpu_page_uploads']+=1
         return stack
     def close(self):
+        self.stop_prefetch()
         self.gpu_pages.clear();self.gpu_bytes=0
         self.pages.clear();self.cache_bytes=0
         shutil.rmtree(self.folder,ignore_errors=True)

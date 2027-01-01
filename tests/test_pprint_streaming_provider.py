@@ -122,3 +122,33 @@ def test_gpu_patch_gather_matches_cpu_extraction():
             t.gpu_patches(stack, [100], [0])
     finally:
         provider.close()
+
+
+def test_prefetch_loads_ahead_of_use_and_stays_bounded(monkeypatch):
+    import time
+    monkeypatch.setenv('PPRINT_PAGE_PREFETCH', '2')
+    files, objects = {}, {}
+    for i in range(8):
+        name = f'observable_channel_cache/p{i}/observable_channels.npz'
+        buffer = io.BytesIO()
+        np.savez_compressed(buffer, obs=np.full((4, 4), i, dtype=np.uint8))
+        files[name] = hashlib.sha256(buffer.getvalue()).hexdigest()
+        objects['datasets/d/' + name] = buffer.getvalue()
+    storage = Storage(objects)
+    provider = StreamingPageProvider(storage, 'bucket', 'datasets/', {'d': {'files': files}},
+                                     ('obs',), lambda a: a, lambda *args: None)
+    order = [('d', f'p{i}') for i in (3, 1, 2, 0, 5, 4, 7, 6)]
+    try:
+        provider.start_prefetch(order)
+        deadline = time.time() + 5
+        while len(provider.pages) < 3 and time.time() < deadline:
+            time.sleep(.01)
+        time.sleep(.2)
+        assert len(storage.reads) == 3  # current page + lookahead of 2, no further
+        for ds, page in order:
+            assert provider(ds, page)['obs'][0, 0] == int(page[1:])
+        provider.stop_prefetch()
+        assert len(storage.reads) == 8
+        assert provider.cache_stats()['page_cache_misses'] == 8
+    finally:
+        provider.close()

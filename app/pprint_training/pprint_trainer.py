@@ -138,12 +138,15 @@ class PageBatchSampler:
   for i,(ds,page) in enumerate(zip(dataset.ds,dataset.pg)):
    groups.setdefault((str(ds),str(page)),[]).append(i)
   self.groups=tuple(np.asarray(v,dtype=np.int64) for v in groups.values())
+  self.keys=tuple(groups);self.on_order=None
   self.length=sum((len(v)+self.batch_size-1)//self.batch_size for v in self.groups)
  def __len__(self):return self.length
  def __iter__(self):
   rng=np.random.default_rng(self.seed+self.epoch)
   self.epoch+=1
-  for gi in rng.permutation(len(self.groups)):
+  pages=rng.permutation(len(self.groups))
+  if self.on_order:self.on_order([self.keys[int(g)] for g in pages])
+  for gi in pages:
    group=self.groups[int(gi)]
    order=rng.permutation(group)
    for start in range(0,len(order),self.batch_size):
@@ -216,6 +219,7 @@ def train_fold(
   weight=torch.tensor(counts.sum()/counts,dtype=torch.float32,device=device)
   loss_fn=nn.CrossEntropyLoss(weight=weight)
  sampler=PageBatchSampler(dataset,batch,seed=42)
+ if hasattr(provider,'start_prefetch'):sampler.on_order=provider.start_prefetch
  diag={"lock":threading.Lock(),"collate_seconds":0.,"collate_calls":0} if os.getenv("PPRINT_PROFILE_BATCHES","1")!="0" else None
  bytes_required=int(len(dataset))*11*33*33*4
  if on_diagnostics:on_diagnostics({"phase":"memory_assessment","samples":len(dataset),"tensor_bytes_float32":bytes_required,"tensor_gib_float32":round(bytes_required/1073741824,3),"cache_implemented":False})
