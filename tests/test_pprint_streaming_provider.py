@@ -39,7 +39,13 @@ def test_streaming_many_pages_bounds_residency_and_reuses_s3_archives(monkeypatc
             assert len(provider.pages) <= 2
             assert provider.cache_bytes <= provider.memory_limit
         assert provider('dataset', 'page0')['obs'][0, 0] == 0
+        assert provider('dataset', 'page0')['obs'][0, 0] == 0
         assert len(storage.reads) == 63
+        stats = provider.cache_stats()
+        assert stats['page_cache_hits'] == 1
+        assert stats['page_cache_misses'] == 64
+        assert stats['page_cache_evictions'] == 62
+        assert stats['page_load_seconds'] >= 0
     finally:
         provider.close()
     assert not folder.exists()

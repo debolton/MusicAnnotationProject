@@ -61,13 +61,17 @@ def batch_collator(dataset,provider,cache_enabled=False,cache_upload=False,cache
  def collate(indices):
   started=time.perf_counter()
   indices=np.asarray(indices,dtype=np.intp)
-  out=torch.empty((len(indices),11,33,33),dtype=torch.float32)
   grouped={}
   for j,i in enumerate(indices):grouped.setdefault((dataset.ds[i],dataset.pg[i]),[]).append((j,i))
-  for (ds,page),items in grouped.items():
-   pos=np.asarray([j for j,i in items],dtype=np.intp)
-   src=np.asarray([i for j,i in items],dtype=np.intp)
-   out[pos]=provider.get_patches(ds,page,dataset.ys[src],dataset.xs[src]) if hasattr(provider,'get_patches') else patches(provider(ds,page),dataset.ys[src],dataset.xs[src])
+  if len(grouped)==1:
+   ds,page=next(iter(grouped))
+   out=provider.get_patches(ds,page,dataset.ys[indices],dataset.xs[indices]) if hasattr(provider,'get_patches') else patches(provider(ds,page),dataset.ys[indices],dataset.xs[indices])
+  else:
+   out=torch.empty((len(indices),11,33,33),dtype=torch.float32)
+   for (ds,page),items in grouped.items():
+    pos=np.asarray([j for j,i in items],dtype=np.intp)
+    src=np.asarray([i for j,i in items],dtype=np.intp)
+    out[pos]=provider.get_patches(ds,page,dataset.ys[src],dataset.xs[src]) if hasattr(provider,'get_patches') else patches(provider(ds,page),dataset.ys[src],dataset.xs[src])
   result=(out,torch.from_numpy(dataset.labels[indices].copy()))
   if diagnostics is not None:
    elapsed=time.perf_counter()-started
@@ -189,20 +193,21 @@ def train_fold(
    batch_losses=CudaLossAccumulator(torch) if is_cuda else None
    before_collate=diag['collate_seconds'] if diag else 0.
    before_calls=diag['collate_calls'] if diag else 0
+   before_cache=provider.cache_stats() if diag and hasattr(provider,'cache_stats') else None
    before=time.perf_counter()
    if on_batch:on_batch(epoch+1,0,len(loader),'preparing_batches')
    callback_seconds+=time.perf_counter()-before
-   previous=time.perf_counter()
-   with prefetch_cpu_batches(loader,max_prefetch=1) as prepared:
-    for step,(x,y) in enumerate(prepared,1):
-     now=time.perf_counter();wait_seconds+=now-previous
-     if on_batch and step==1:
-      tick=time.perf_counter();on_batch(epoch+1,0,len(loader),'gpu_training');callback_seconds+=time.perf_counter()-tick
-     tick=time.perf_counter()
-     with guarded_gpu(device,gpu_guard,record_sync):
-      guard_seconds+=time.perf_counter()-tick
-      if is_cuda and gpu_guard:
-       tick=time.perf_counter();torch.cuda.synchronize(device);sync_seconds+=time.perf_counter()-tick
+   tick=time.perf_counter()
+   with guarded_gpu(device,gpu_guard,record_sync):
+    guard_seconds+=time.perf_counter()-tick
+    if is_cuda and gpu_guard:
+     tick=time.perf_counter();torch.cuda.synchronize(device);sync_seconds+=time.perf_counter()-tick
+    previous=time.perf_counter()
+    with prefetch_cpu_batches(loader,max_prefetch=1) as prepared:
+     for step,(x,y) in enumerate(prepared,1):
+      now=time.perf_counter();wait_seconds+=now-previous
+      if on_batch and step==1:
+       tick=time.perf_counter();on_batch(epoch+1,0,len(loader),'gpu_training');callback_seconds+=time.perf_counter()-tick
       transfer_start=time.perf_counter()
       if cuda_profile:cuda_profile.start(step)
       x=x.to(device,non_blocking=True);y=y.to(device,non_blocking=True)
@@ -218,26 +223,21 @@ def train_fold(
       tick=time.perf_counter();opt.step();optimizer_seconds+=time.perf_counter()-tick
       if cuda_profile:cuda_profile.mark(5)
       compute_end=time.perf_counter()
-     transfer_seconds+=transfer_end-transfer_start
-     compute_seconds+=compute_end-transfer_end
-     if cuda_profile:cuda_profile.finish()
-     tick=time.perf_counter()
-     if batch_losses is not None:batch_losses.add(loss,len(y))
-     else:total+=float(loss.detach())*len(y)
-     done+=len(y)
-     loss_seconds+=time.perf_counter()-tick
-     if on_batch and (step==1 or step%10==0 or step==len(loader)):
-      tick=time.perf_counter();on_batch(epoch+1,step,len(loader),'gpu_training');callback_seconds+=time.perf_counter()-tick
-     previous=time.perf_counter()
-   if batch_losses is not None:
-    tick=time.perf_counter()
-    with guarded_gpu(device,gpu_guard,record_sync):
-     guard_seconds+=time.perf_counter()-tick
-     if gpu_guard:
-      tick=time.perf_counter();torch.cuda.synchronize(device);sync_seconds+=time.perf_counter()-tick
+      transfer_seconds+=transfer_end-transfer_start
+      compute_seconds+=compute_end-transfer_end
+      if cuda_profile:cuda_profile.finish()
+      tick=time.perf_counter()
+      if batch_losses is not None:batch_losses.add(loss,len(y))
+      else:total+=float(loss.detach())*len(y)
+      done+=len(y)
+      loss_seconds+=time.perf_counter()-tick
+      if on_batch and (step==1 or step%10==0 or step==len(loader)):
+       tick=time.perf_counter();on_batch(epoch+1,step,len(loader),'gpu_training');callback_seconds+=time.perf_counter()-tick
+      previous=time.perf_counter()
+    if batch_losses is not None:
      tick=time.perf_counter();mean_loss=batch_losses.mean();elapsed=time.perf_counter()-tick
      loss_seconds+=elapsed;readback_seconds+=elapsed
-   else:mean_loss=total/done
+    else:mean_loss=total/done
    wall=time.perf_counter()-epoch_started
    collate_seconds=diag['collate_seconds']-before_collate if diag else 0.
    # Collation runs in the prefetch thread, concurrently with GPU operations.
@@ -262,6 +262,10 @@ def train_fold(
       'serial_accounted_seconds':round(accounted,3),
       'timings_overlap':True,'collate_overlaps_gpu':True}
     if cuda_profile:fields.update(cuda_profile.fields())
+    if before_cache is not None:
+     after_cache=provider.cache_stats()
+     fields.update({key:round(value-before_cache[key],3) if isinstance(value,float) else value-before_cache[key]
+                    for key,value in after_cache.items()})
     on_diagnostics(fields)
    history.append({'epoch':epoch+1,'mean_loss':mean_loss,'batch_size':int(batch),'optimizer_steps':int(step),'samples_seen':int(done),'epoch_seconds':round(time.perf_counter()-epoch_started,3)})
    if on_epoch:on_epoch(epoch+1,history[-1]['mean_loss'])

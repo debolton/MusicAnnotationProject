@@ -40,8 +40,9 @@ is running. Their CPU prefetch workers pin training inputs and labels for
 non-blocking CUDA transfers; the existing bounded prefetch and GPU lock remain
 in place. CPU-only training does not pin memory. They keep detached batch
 losses on the GPU and read their weighted
-mean only for live updates and at epoch end. p_print retains a synchronization
-before releasing its per-batch GPU lock; N88 holds the lock for each model's
+mean only for live updates and at epoch end. p_print holds the shared GPU lock
+for an entire training epoch and synchronizes before releasing it; other
+cooperating GPU workloads must wait until the epoch ends. N88 holds the lock for each model's
 training and held-out scoring. Status snapshots are uploaded by a background
 worker, with pending updates coalesced and final status written last. Upload
 failures are logged and exposed in the local job's `status_upload_error` until
@@ -72,6 +73,14 @@ its GPU lock. Transfers may also wait for earlier GPU work, so neither the
 host compute nor transfer timings are directly comparable with older records.
 
 The print detection trainer also gathers patches from sliding-window views.
+Its epoch timing records report `page_cache_hits`, `page_cache_misses`,
+`page_cache_evictions`, `page_load_seconds` (including archive access,
+decompression, and padding), and `patch_extract_seconds`. These preparation
+times overlap training and are included in `collate_cpu_seconds`, not added
+to wall time. The padded-page cache defaults to 10 pages and 1024 MiB; set
+`PPRINT_MAX_RESIDENT_PAGES` and `PPRINT_PAGE_MEMORY_LIMIT_MB` before starting
+the application to adjust both limits. Increase them only if misses and
+evictions indicate pressure and sufficient RAM is available.
 The contextual cleanup trainer uses views for interior patches and retains
 reflected extraction at page edges; its memory-mapped page cache remains bounded.
 
