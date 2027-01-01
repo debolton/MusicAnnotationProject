@@ -22,6 +22,7 @@ router = APIRouter(prefix='/api/training-library', tags=['training-library'])
 logger = logging.getLogger(__name__)
 MAX_PATH_LENGTH = 1_000
 MAX_ITEM_ID_LENGTH = 100
+MAX_COMPOSITE_PIXELS = 50_000_000
 ALLOWED_STATUS_FILTERS = {'all', 'approved', 'needs_review', 'quarantined', 'protected'}
 
 
@@ -221,51 +222,51 @@ def source_page_preview(page_id: str) -> Response:
         if not tiles:
             raise AtomicBatchValidation('Source page has no training tiles.')
 
-        positioned_images = []
-        positioned_masks = []
+        dimensions = []
         max_x = max_y = 0
         for tile in tiles:
             image_bytes = storage.file_bytes(_safe_repo_path(tile['image_path']))
             with Image.open(io.BytesIO(image_bytes)) as source:
-                image = source.convert('RGB')
+                width, height = source.size
             geometry = tile.get('tile') or {}
             x = int(geometry.get('x', 0) or 0)
             y = int(geometry.get('y', 0) or 0)
             if x < 0 or y < 0:
                 raise AtomicBatchValidation('Tile coordinates must not be negative.')
             if len(tiles) > 1 and (
-                geometry.get('width') is not None
-                and int(geometry['width']) != image.width
-                or geometry.get('height') is not None
-                and int(geometry['height']) != image.height
+                (geometry.get('width') is not None and int(geometry['width']) != width)
+                or (geometry.get('height') is not None and int(geometry['height']) != height)
             ):
                 raise AtomicBatchValidation('Manifest tile dimensions do not match the image.')
-            max_x = max(max_x, x + image.width)
-            max_y = max(max_y, y + image.height)
-            positioned_images.append((x, y, image))
+            if width < 1 or height < 1 or width * height > MAX_COMPOSITE_PIXELS:
+                raise AtomicBatchValidation('Tile dimensions exceed the safe composition limit.')
+            max_x = max(max_x, x + width)
+            max_y = max(max_y, y + height)
+            dimensions.append((x, y, width, height))
 
+        if not max_x or not max_y or max_x * max_y > MAX_COMPOSITE_PIXELS:
+            raise AtomicBatchValidation('Composed source page dimensions exceed the safe limit.')
+        page_image = Image.new('RGB', (max_x, max_y))
+        page_mask = Image.new('L', (max_x, max_y), 0)
+        for tile, (x, y, width, height) in zip(tiles, dimensions):
+            image_bytes = storage.file_bytes(_safe_repo_path(tile['image_path']))
+            with Image.open(io.BytesIO(image_bytes)) as source:
+                image = source.convert('RGB')
+            page_image.paste(image, (x, y))
             if tile.get('mask_path'):
                 raw_mask = storage.file_bytes(_safe_repo_path(tile['mask_path']))
                 with Image.open(io.BytesIO(raw_mask)) as source_mask:
                     mask = source_mask.convert('L')
-                if mask.size != image.size:
-                    mask = mask.resize(image.size, Image.Resampling.NEAREST)
+                if mask.size != (width, height):
+                    mask = mask.resize((width, height), Image.Resampling.NEAREST)
             elif tile.get('label_path'):
                 raw_label = storage.file_bytes(_safe_repo_path(tile['label_path']))
                 mask_bytes = _yolo_label_mask(image_bytes, raw_label)
                 with Image.open(io.BytesIO(mask_bytes)) as source_mask:
                     mask = source_mask.convert('L')
             else:
-                mask = Image.new('L', image.size, 0)
-            positioned_masks.append((x, y, mask.point(lambda value: 255 if value > 0 else 0)))
-
-        if not max_x or not max_y or max_x * max_y > 100_000_000:
-            raise AtomicBatchValidation('Composed source page dimensions exceed the safe limit.')
-        page_image = Image.new('RGB', (max_x, max_y))
-        page_mask = Image.new('L', (max_x, max_y), 0)
-        for x, y, image in positioned_images:
-            page_image.paste(image, (x, y))
-        for x, y, mask in positioned_masks:
+                mask = Image.new('L', (width, height), 0)
+            mask = mask.point(lambda value: 255 if value > 0 else 0)
             bounds = (x, y, x + mask.width, y + mask.height)
             page_mask.paste(ImageChops.lighter(page_mask.crop(bounds), mask), (x, y))
 

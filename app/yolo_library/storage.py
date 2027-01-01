@@ -424,15 +424,23 @@ class HFTrainingStore:
             review = page_reviews.get(page_id, {})
             if isinstance(review, dict) and review.get('status') in {'approved', 'quarantined'}:
                 group['status'] = review['status']
+            def position(item: dict[str, Any], key: str) -> int:
+                try:
+                    value = int(item['tile'].get(key, 0) or 0)
+                    return value if value >= 0 else -1
+                except (TypeError, ValueError):
+                    return -1
+
             group['items'].sort(key=lambda item: (
-                int(item['tile'].get('y', 0) or 0),
-                int(item['tile'].get('x', 0) or 0),
+                position(item, 'y'),
+                position(item, 'x'),
                 item['image_path'],
             ))
             group['tile_count'] = len(group['items'])
             group['preview_ready'] = all(
-                isinstance(item['tile'], dict)
-                and all(key in item['tile'] for key in ('x', 'y'))
+                all(key in item['tile'] for key in ('x', 'y'))
+                and position(item, 'x') >= 0
+                and position(item, 'y') >= 0
                 for item in group['items']
             ) or len(group['items']) == 1
             group['item_paths'] = [item['image_path'] for item in group['items']]

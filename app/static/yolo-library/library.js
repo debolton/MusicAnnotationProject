@@ -182,6 +182,10 @@ async function load() {
       return;
     }
 
+    if (pageState.revision !== nextState.revision) {
+      throw new Error('The repository changed while whole-page QA was loading. Refresh and try again.');
+    }
+
     // Never silently discard staged corrections.
     if (
       hasStagedWork() &&
@@ -312,6 +316,7 @@ function stagePageDisposition(status) {
   $('source-page-dialog').close();
   msg(`Whole page staged for ${status}. Its tile records will be updated when you save.`);
 }
+window.stagePageDisposition = stagePageDisposition;
 
 /* ============================================================
    Card rendering
@@ -2818,8 +2823,6 @@ function bindLibraryControls() {
     $('library-limit').onchange =
       load;
   }
-
-  window.stagePageDisposition = stagePageDisposition;
 
   if ($('library-refresh')) {
     $('library-refresh').onclick =
