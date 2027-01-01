@@ -179,6 +179,20 @@ def test_t1_runs_end_to_end(monkeypatch):
     assert [(u['batch'], u['batches']) for u in updates if 'batch' in u] == [(0, 1), (1, 1)]
 
 
+def test_t1_mixed_precision_runs_on_cuda():
+    torch = pytest.importorskip('torch')
+    if not torch.cuda.is_available():
+        pytest.skip('CUDA required')
+    frame = synthetic(groups=4, per_group=40).assign(dataset_id='d')
+    pages = {('d', f'p{g}'): np.full((20, 20), 255, np.uint8) for g in range(4)}
+    timings, models = [], []
+    scores = service.t1_fit_predict(frame, pages, epochs=1, timing=timings.append, models=models,
+                                    mixed_precision=True)(np.arange(80), np.arange(80, 160))
+    assert np.isfinite(scores).all() and ((scores >= 0) & (scores <= 1)).all()
+    assert all(torch.isfinite(value).all() for value in models[0].values())
+    assert timings[0]['mixed_precision'] is True
+
+
 def test_t1_batch_progress_is_throttled_and_resets_each_epoch(monkeypatch):
     now = [0.0]
     monkeypatch.setattr(service.time, 'monotonic', lambda: now[0])
@@ -258,14 +272,19 @@ def test_t1_cuda_profile_samples_and_aggregates_stream_intervals():
 
 
 @pytest.mark.parametrize('with_timing', [False, True])
-def test_t1_cuda_training_reads_weighted_loss_once_per_epoch(monkeypatch, with_timing):
+@pytest.mark.parametrize('mixed_precision', [False, True])
+@pytest.mark.parametrize('live_progress', [False, True])
+def test_t1_cuda_training_reads_weighted_loss_once_per_epoch(monkeypatch, with_timing, mixed_precision, live_progress):
     import contextlib
     import sys
     import types
 
     calls = {'device_sync': 0, 'event_sync': 0, 'steps': 0, 'readbacks': 0}
+    amp_calls = []
     clock = [0.0]
     monkeypatch.setattr(service.time, 'perf_counter', lambda: clock[0])
+    if live_progress:
+        monkeypatch.setattr(service, 'T1_PROGRESS_INTERVAL', 0)
     class Tensor:
         def __init__(self, value):
             self.value = np.asarray(value)
@@ -285,6 +304,8 @@ def test_t1_cuda_training_reads_weighted_loss_once_per_epoch(monkeypatch, with_t
             return Tensor(self.value[index])
         def sum(self):
             return Tensor(self.value.sum())
+        def mean(self):
+            return Tensor(self.value.mean())
         def __mul__(self, other):
             return Tensor(self.value * other)
         def __add__(self, other):
@@ -300,7 +321,7 @@ def test_t1_cuda_training_reads_weighted_loss_once_per_epoch(monkeypatch, with_t
         def __len__(self):
             return len(self.value)
         def __float__(self):
-            assert calls['steps'] == 2
+            assert calls['steps'] >= 1 if live_progress else calls['steps'] == 2
             calls['readbacks'] += 1
             clock[0] += .006
             return float(self.value)
@@ -335,8 +356,24 @@ def test_t1_cuda_training_reads_weighted_loss_once_per_epoch(monkeypatch, with_t
             calls['event_sync'] += 1
             clock[0] += .007
         def elapsed_time(self, other):
-            assert calls['readbacks'] == 1
+            assert calls['readbacks'] == (2 if live_progress else 1)
             return 1.0
+    class Scaler:
+        def __init__(self, device):
+            assert device == 'cuda'
+            amp_calls.append('create')
+        def scale(self, loss):
+            amp_calls.append('scale')
+            return loss
+        def step(self, optimizer):
+            amp_calls.append('step')
+            optimizer.step()
+        def update(self):
+            amp_calls.append('update')
+    def autocast(*, device_type, dtype):
+        assert device_type == 'cuda' and dtype == np.float16
+        amp_calls.append('autocast')
+        return contextlib.nullcontext()
     def synchronize():
         calls['device_sync'] += 1
         clock[0] += .006
@@ -350,10 +387,13 @@ def test_t1_cuda_training_reads_weighted_loss_once_per_epoch(monkeypatch, with_t
     torch = types.ModuleType('torch')
     torch.nn, torch.cuda = nn, cuda
     torch.optim = types.SimpleNamespace(AdamW=Optimizer)
+    torch.amp = types.SimpleNamespace(GradScaler=Scaler)
+    torch.autocast = autocast
     torch.manual_seed = lambda seed: None
     torch.tensor = lambda value, device: Tensor(value)
     torch.from_numpy = Tensor
     torch.float64 = np.float64
+    torch.float16 = np.float16
     torch.stack = lambda tensors: Tensor(np.stack([tensor.value for tensor in tensors]))
     torch.no_grad = contextlib.nullcontext
     torch.sigmoid = lambda tensor: Tensor(1 / (1 + np.exp(-tensor.value)))
@@ -361,11 +401,16 @@ def test_t1_cuda_training_reads_weighted_loss_once_per_epoch(monkeypatch, with_t
     frame = synthetic(groups=2, per_group=260).assign(dataset_id='d')
     pages = {('d', f'p{g}'): np.full((50, 10), 255, np.uint8) for g in range(2)}
     timings, updates = [], []
+    def report(**fields):
+        updates.append(fields)
+        if fields.get('stage') == 'training_batch':
+            clock[0] += .002
     scores = service.t1_fit_predict(frame, pages, epochs=1, timing=timings.append if with_timing else None,
-                                    report=lambda **fields: updates.append(fields))(
+                                    report=report, mixed_precision=mixed_precision)(
         np.arange(513), np.arange(513, 520))
     np.testing.assert_array_equal(scores, np.full(7, .5))
-    assert calls == {'device_sync': 0, 'event_sync': 0, 'steps': 2, 'readbacks': 1}
+    assert calls == {'device_sync': 0, 'event_sync': 0, 'steps': 2, 'readbacks': 2 if live_progress else 1}
+    assert amp_calls == (['create'] + ['autocast', 'scale', 'step', 'update'] * 2 if mixed_precision else [])
     assert next(u['latest_loss'] for u in updates if u.get('stage') == 'epoch_complete') == (512 * .25 + .75) / 513
     if not with_timing:
         assert timings == []
@@ -376,6 +421,10 @@ def test_t1_cuda_training_reads_weighted_loss_once_per_epoch(monkeypatch, with_t
     assert timings[0]['cuda_host_backward_seconds'] == .008
     assert timings[0]['cuda_host_optimizer_seconds'] == .01
     assert timings[0]['cuda_loss_readback_seconds'] == .006
+    assert timings[0]['mixed_precision'] is mixed_precision
+    assert timings[0]['progress_loss_readbacks'] == (1 if live_progress else 0)
+    assert timings[0]['progress_loss_readback_seconds'] == (.006 if live_progress else 0)
+    assert timings[0]['progress_status_callback_seconds'] == (.004 if live_progress else .002)
     assert 'gpu_compute_seconds' not in timings[0]
     assert 'cuda_host_compute_sync_wait_seconds' not in timings[0]
 
@@ -485,7 +534,7 @@ def test_job_stays_running_until_final_status_upload_finishes(monkeypatch):
             if state['state'] == 'completed':
                 final_written.set()
 
-    def train(s3, bucket, cohort_id, arm, cancelled, report, train_cap, epochs):
+    def train(s3, bucket, cohort_id, arm, cancelled, report, train_cap, epochs, mixed_precision):
         report(stage='training_batch', batch=1)
         assert entered.wait(5)
         report(stage='training_batch', batch=2)
@@ -680,6 +729,63 @@ def test_label_diagnostics_reports_shares_and_reference():
 def test_t1_run_id_depends_on_budget():
     assert service.run_id('c', 't1') != service.run_id('c', 't1', 100_000, 3)
     assert service.run_id('c', 'b1') == service.run_id('c', 'b1', 100_000, 3)
+    assert service.run_id('c', 't1') != service.run_id('c', 't1', mixed_precision=True)
+    assert service.run_id('c', 't1') == service.run_id('c', 't1', mixed_precision=False)
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_resume_preserves_mixed_precision(monkeypatch, enabled):
+    metadata = {'cohort_id': 'cohort', 'arm': 't1', 'train_cap': 10000, 'epochs': 3}
+    if enabled:
+        metadata['mixed_precision'] = True
+    monkeypatch.setattr(service, 'recovery_metadata', lambda *args: metadata)
+    monkeypatch.setattr(service, 'start', lambda *args: args)
+    assert service.resume('s3', 'bucket', 'run') == ('s3', 'bucket', 'cohort', 't1', 10000, 3, enabled)
+
+
+def test_mixed_precision_is_persisted_before_training(monkeypatch):
+    import io
+    import json
+    from botocore.exceptions import ClientError
+    frame = synthetic().assign(dataset_id='d')
+    monkeypatch.setattr(service, 'require_gpu', lambda: None)
+    monkeypatch.setattr(service, 'load_frame', lambda *args: ({'enough_groups_for_grouped_oof': True}, frame))
+    monkeypatch.setattr(service, 'saved', lambda *args: None)
+    monkeypatch.setattr(service, '_read_fold', lambda *args: None)
+    def stop_after_metadata(*args):
+        raise RuntimeError('stop after metadata')
+    monkeypatch.setattr(service, 'load_pages', stop_after_metadata)
+    class Storage:
+        def __init__(self):
+            self.objects = {}
+        def get_object(self, *, Bucket, Key):
+            if Key not in self.objects:
+                raise ClientError({'Error': {'Code': 'NoSuchKey'}}, 'GetObject')
+            raw = self.objects[Key]
+            return {'Body': io.BytesIO(raw), 'ContentLength': len(raw)}
+        def put_object(self, *, Bucket, Key, Body):
+            self.objects[Key] = Body
+    storage = Storage()
+    with pytest.raises(RuntimeError, match='stop after metadata'):
+        service.train_oof(storage, 'bucket', 'cohort', arm='t1', mixed_precision=True)
+    rid = service.run_id('cohort', 't1', mixed_precision=True)
+    started = json.loads(storage.objects[service.RUNS + rid + '/run_started.json'])
+    assert started['mixed_precision'] is True and started['run_id'] == rid
+
+
+def test_mixed_precision_rejected_for_b1():
+    with pytest.raises(ValueError, match='only supported for T1'):
+        service.start(None, None, 'cohort', mixed_precision=True)
+
+
+def test_training_route_passes_mixed_precision_to_start(monkeypatch):
+    from app.premove_training import premove_routes
+    monkeypatch.setattr(premove_routes, 'connection', lambda: ('s3', 'bucket'))
+    monkeypatch.setattr(premove_routes.cohorts, 'load',
+                        lambda *args: {'enough_groups_for_grouped_oof': True})
+    monkeypatch.setattr(service, 'start', lambda *args: args)
+    request = premove_routes.CohortRun(cohort_id='a' * 64, arm='t1', mixed_precision=True)
+    assert premove_routes.train_oof(request) == ('s3', 'bucket', 'a' * 64, 't1', None, None, True)
 
 
 def test_publish_stores_predictions_models_calibrators_and_manifest_before_result():

@@ -301,8 +301,10 @@ def evaluate(frame, probability, arm='b1'):
             'headline_threshold': INCUMBENT_THRESHOLD, 'thresholds_frozen': False}
 
 
-def run_id(cohort_id, arm='b1', train_cap=None, epochs=None):
+def run_id(cohort_id, arm='b1', train_cap=None, epochs=None, mixed_precision=False):
     budget = f'|{train_cap or T1_TRAIN_CAP}|{epochs or T1_EPOCHS}' if arm == 't1' else ''
+    if arm == 't1' and mixed_precision:
+        budget += '|cuda-amp-fp16'
     return hashlib.sha256(f'{cohort_id}|{spec.spec_lock_id()}|{MODEL_IDS[arm]}{budget}'.encode()).hexdigest()
 
 
@@ -450,13 +452,15 @@ def t1_batch_progress(report, epoch, batches):
 
 
 def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=None, models=None,
-                   timing=None):
+                   timing=None, mixed_precision=False):
     import torch
     from torch import nn
     train_cap = train_cap or T1_TRAIN_CAP
     views = patch_views(page_stacks(frame, pages))
     y = (frame.label.to_numpy() == 0).astype(np.float32)
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
+    if mixed_precision and device != 'cuda':
+        raise ValueError('T1 mixed precision requires a CUDA GPU')
     if report:
         report(device=torch.cuda.get_device_name(0) if device == 'cuda' else 'cpu', epochs_total=epochs or T1_EPOCHS,
                train_cap=train_cap)
@@ -474,10 +478,13 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=No
         positive = float(y[train].mean())
         loss_fn = nn.BCEWithLogitsLoss(pos_weight=torch.tensor((1 - positive) / max(positive, 1e-6), device=device))
         optimiser = torch.optim.AdamW(net.parameters(), lr=2e-3, weight_decay=1e-4)
+        scaler = torch.amp.GradScaler('cuda') if mixed_precision else None
         for epoch in range(epochs or T1_EPOCHS):
             epoch_started = time.perf_counter()
             prepare_seconds = wait_seconds = transfer_seconds = compute_seconds = loss_seconds = 0.0
             progress_seconds = 0.0
+            progress_loss_seconds = progress_status_seconds = 0.0
+            progress_loss_reads = 0
             forward_seconds = backward_seconds = optimizer_seconds = 0.0
             cuda_profile = _T1CudaProfile(torch.cuda, T1_CUDA_PROFILE_INTERVAL) if timing and device == 'cuda' else None
             net.train()
@@ -485,8 +492,15 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=No
             batch_losses = [] if device == 'cuda' else None
             order = rng.permutation(train)
             batches_total = (len(order) + T1_BATCH_SIZE - 1) // T1_BATCH_SIZE
+            def timed_report(**fields):
+                nonlocal progress_status_seconds
+                started = time.perf_counter()
+                try:
+                    report(**fields)
+                finally:
+                    progress_status_seconds += time.perf_counter() - started
             tick = time.perf_counter()
-            batch_progress = t1_batch_progress(report, epoch + 1, batches_total)
+            batch_progress = t1_batch_progress(timed_report if report else None, epoch + 1, batches_total)
             progress_seconds += time.perf_counter() - tick
             batches = t1_batches(frame, views, order, y, pin_memory=device == 'cuda')
             pipeline = prefetch_cpu_batches(batches, max_prefetch=1) if device == 'cuda' else contextlib.nullcontext(batches)
@@ -509,17 +523,25 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=No
                         cuda_profile.mark(2)
                         stage_started = time.perf_counter()
                     optimiser.zero_grad()
-                    loss = loss_fn(net(x).squeeze(1), labels)
+                    with torch.autocast(device_type='cuda', dtype=torch.float16) if mixed_precision else contextlib.nullcontext():
+                        loss = loss_fn(net(x).squeeze(1), labels)
                     if cuda_profile:
                         forward_seconds += time.perf_counter() - stage_started
                         cuda_profile.mark(3)
                         stage_started = time.perf_counter()
-                    loss.backward()
+                    if scaler:
+                        scaler.scale(loss).backward()
+                    else:
+                        loss.backward()
                     if cuda_profile:
                         backward_seconds += time.perf_counter() - stage_started
                         cuda_profile.mark(4)
                         stage_started = time.perf_counter()
-                    optimiser.step()
+                    if scaler:
+                        scaler.step(optimiser)
+                        scaler.update()
+                    else:
+                        optimiser.step()
                     if cuda_profile:
                         optimizer_seconds += time.perf_counter() - stage_started
                         cuda_profile.mark(5)
@@ -534,9 +556,15 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=No
                     loss_seconds += time.perf_counter() - tick
                     tick = time.perf_counter()
                     def current_loss():
-                        if batch_losses is not None:
-                            return float(torch.stack(batch_losses).to(dtype=torch.float64).mean())
-                        return total / min(number * T1_BATCH_SIZE, len(order))
+                        nonlocal progress_loss_seconds, progress_loss_reads
+                        started = time.perf_counter()
+                        try:
+                            if batch_losses is not None:
+                                return float(torch.stack(batch_losses).to(dtype=torch.float64).mean())
+                            return total / min(number * T1_BATCH_SIZE, len(order))
+                        finally:
+                            progress_loss_seconds += time.perf_counter() - started
+                            progress_loss_reads += 1
                     batch_progress(number, current_loss)
                     progress_seconds += time.perf_counter() - tick
                     previous = time.perf_counter()
@@ -556,6 +584,10 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=No
                           'cuda_compute_host_seconds' if device == 'cuda' else 'cpu_compute_seconds': round(compute_seconds, 3),
                           'loss_reporting_seconds': round(loss_seconds, 3),
                           'progress_callback_seconds': round(progress_seconds, 3),
+                          'progress_loss_readback_seconds': round(progress_loss_seconds, 3),
+                          'progress_status_callback_seconds': round(progress_status_seconds, 3),
+                          'progress_loss_readbacks': progress_loss_reads,
+                          'mixed_precision': mixed_precision,
                           'timings_overlap': device == 'cuda'}
                 if device == 'cuda':
                     fields['batch_wait_seconds'] = round(wait_seconds, 3)
@@ -591,7 +623,10 @@ def require_gpu():
         raise RuntimeError('T1 training requires a CUDA GPU')
 
 
-def train_oof(s3, bucket, cohort_id, arm='b1', cancelled=None, report=None, train_cap=None, epochs=None):
+def train_oof(s3, bucket, cohort_id, arm='b1', cancelled=None, report=None, train_cap=None, epochs=None,
+              mixed_precision=False):
+    if mixed_precision and arm != 't1':
+        raise ValueError('Mixed precision is only supported for T1')
     if arm == 't1':
         require_gpu()
     report = report or (lambda **fields: None)
@@ -602,7 +637,7 @@ def train_oof(s3, bucket, cohort_id, arm='b1', cancelled=None, report=None, trai
     if not cohort.get('enough_groups_for_grouped_oof'):
         raise ValueError(f"Grouped OOF needs at least {cohorts.OOF_GROUPS} source groups; cohort has "
                          f"{cohort['source_groups']}")
-    rid=run_id(cohort_id,arm,train_cap,epochs)
+    rid=run_id(cohort_id,arm,train_cap,epochs,mixed_precision)
     base=RUNS+rid+'/'
     attempt_id=uuid.uuid4().hex
     phase={'training_phase':'oof','fold':None}
@@ -627,6 +662,8 @@ def train_oof(s3, bucket, cohort_id, arm='b1', cancelled=None, report=None, trai
              'model':MODEL_IDS[arm],'spec_lock_id':spec.spec_lock_id(),
              'train_cap':train_cap or T1_TRAIN_CAP if arm=='t1' else None,
              'epochs':epochs or T1_EPOCHS if arm=='t1' else None,'state':'RUNNING'}
+    if mixed_precision:
+        started['mixed_precision'] = True
     try:
         old=json.loads(cohorts.get(s3,bucket,base+'run_started.json'))
     except Exception as exc:
@@ -645,7 +682,7 @@ def train_oof(s3, bucket, cohort_id, arm='b1', cancelled=None, report=None, trai
         pages = load_pages(s3, bucket, cohort)
         report(stage='building_patches', progress_percent=5)
         fit_predict = t1_fit_predict(frame, pages, epochs=epochs, train_cap=train_cap, report=report,
-                                     models=models,timing=timing)
+                                     models=models,timing=timing,mixed_precision=mixed_precision)
         from app.pprint_training.pprint_gpu_lane import gpu_lane
         report(stage='waiting_for_gpu')
         lane = gpu_lane(cancelled)
@@ -681,7 +718,7 @@ def train_oof(s3, bucket, cohort_id, arm='b1', cancelled=None, report=None, trai
         timing({'cpu_fit_seconds':round(time.perf_counter()-started,3),'timings_overlap':False})
     else:
         full_predict=t1_fit_predict(frame,pages,epochs=epochs,train_cap=train_cap,
-                                   report=report,models=full_models,timing=timing)
+                                   report=report,models=full_models,timing=timing,mixed_precision=mixed_precision)
         from app.pprint_training.pprint_gpu_lane import gpu_lane
         lane_started=time.perf_counter()
         with gpu_lane(cancelled=cancelled):
@@ -706,6 +743,8 @@ def train_oof(s3, bucket, cohort_id, arm='b1', cancelled=None, report=None, trai
               'target': 'REMOVE vs not REMOVE', 'decision_unit': 'page-global 8-connected run, minimum size 2',
               'oof_status':'COMPLETED','whole_model_status':'TRAINED',
               'evaluation': evaluation, 'gates': score_gates(evaluation), 'promotion': 'NOT_AUTHORISED'}
+    if mixed_precision:
+        result['mixed_precision'] = True
     report(stage='publishing', progress_percent=96)
     publish(s3,bucket,result,frame,folds,raw,calibrated,models,calibrators,arm,
             full_models[0],whole_calibrator)
@@ -795,12 +834,14 @@ class _StatusUploader(StatusUploader):
         super().__init__(write, on_error, f'Failed to upload p_remove training status for {rid}')
 
 
-def start(s3, bucket, cohort_id, arm='b1', train_cap=None, epochs=None):
+def start(s3, bucket, cohort_id, arm='b1', train_cap=None, epochs=None, mixed_precision=False):
     if arm not in MODEL_IDS:
         raise ValueError('Unknown arm')
+    if mixed_precision and arm != 't1':
+        raise ValueError('Mixed precision is only supported for T1')
     if arm == 't1':
         require_gpu()
-    rid = run_id(cohort_id, arm, train_cap, epochs)
+    rid = run_id(cohort_id, arm, train_cap, epochs, mixed_precision)
     completed=saved(s3,bucket,rid)
     if completed is not None:
         return {'run_id':rid,'state':'completed','result':completed}
@@ -808,6 +849,8 @@ def start(s3, bucket, cohort_id, arm='b1', train_cap=None, epochs=None):
         if any(j['state'] == 'running' for j in _jobs.values()):
             raise ValueError('A p_remove training job is already running')
         _jobs[rid] = {'run_id': rid, 'state': 'running','stage':'queued','started': time.time()}
+        if arm == 't1':
+            _jobs[rid]['mixed_precision'] = mixed_precision
         stop = _stops[rid] = threading.Event()
 
     uploader = _StatusUploader(s3, bucket, rid)
@@ -820,7 +863,7 @@ def start(s3, bucket, cohort_id, arm='b1', train_cap=None, epochs=None):
 
     def work():
         try:
-            result=train_oof(s3,bucket,cohort_id,arm,stop.is_set,report,train_cap,epochs)
+            result=train_oof(s3,bucket,cohort_id,arm,stop.is_set,report,train_cap,epochs,mixed_precision)
             state={'state':'completed','stage':'completed','whole_model_status':'TRAINED',
                    'run_id':rid,'result_status':result.get('gates',{}).get('overall')}
         except Exception as exc:
@@ -923,7 +966,7 @@ def recovery_metadata(s3,bucket,rid):
 def resume(s3,bucket,rid):
     metadata=recovery_metadata(s3,bucket,rid)
     return start(s3,bucket,metadata['cohort_id'],metadata['arm'],
-                 metadata.get('train_cap'),metadata.get('epochs'))
+                 metadata.get('train_cap'),metadata.get('epochs'),metadata.get('mixed_precision', False))
 
 
 def delete_partial_run(s3,bucket,rid,confirmation):
