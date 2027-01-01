@@ -45,6 +45,42 @@ def patches(arrays,ys,xs):
   out[:,i]=windows[ys,xs]
  if not np.isfinite(out).all():raise ValueError('Nonfinite patch')
  return torch.from_numpy(out)
+def gpu_patches(stack,ys,xs):
+ """Gather 33x33 windows from a page held on the GPU; values are exact copies of the CPU path."""
+ ys=np.asarray(ys,dtype=np.intp);xs=np.asarray(xs,dtype=np.intp)
+ if len(ys)==0:return torch.empty((0,11,33,33),dtype=torch.float32,device=stack.device)
+ if ys.min()<0 or xs.min()<0 or ys.max()+33>stack.shape[1] or xs.max()+33>stack.shape[2]:
+  raise ValueError('Patch coordinate outside padded page')
+ offsets=torch.arange(33,device=stack.device)
+ y=torch.from_numpy(ys).to(stack.device,non_blocking=True);x=torch.from_numpy(xs).to(stack.device,non_blocking=True)
+ rows=(y[:,None]+offsets)[:,:,None];cols=(x[:,None]+offsets)[:,None,:]
+ return stack[:,rows,cols].permute(1,0,2,3).contiguous()
+class PatchRequest:
+ """Batch of patch coordinates; .to(cuda) extracts them on the GPU from cached pages.
+
+ The CPU thread only loads and pads pages; no 33x33 windows are materialised on the host."""
+ def __init__(self,provider,parts,count):
+  self.provider=provider;self.parts=parts;self.count=count
+ def __len__(self):return self.count
+ def pin_memory(self):return self
+ def to(self,device,non_blocking=False):
+  started=time.perf_counter()
+  out=None
+  for pos,key,arrays,ys,xs in self.parts:
+   part=gpu_patches(self.provider.gpu_stack(key,arrays,device,CHANNELS),ys,xs)
+   if pos is None:out=part
+   else:
+    if out is None:out=torch.empty((self.count,11,33,33),dtype=torch.float32,device=part.device)
+    out[torch.from_numpy(pos).to(part.device)]=part
+  self.provider.add_extract_seconds(time.perf_counter()-started)
+  return out
+def use_gpu_patches(provider,device):
+ return str(device).startswith('cuda') and hasattr(provider,'gpu_stack') and os.getenv('PPRINT_GPU_PATCHES','1')!='0'
+def fetch_patches(provider,ds,page,ys,xs,device):
+ if use_gpu_patches(provider,device):
+  return gpu_patches(provider.gpu_stack((str(ds),str(page)),provider(ds,page),device,CHANNELS),ys,xs)
+ x=provider.get_patches(ds,page,ys,xs) if hasattr(provider,'get_patches') else patches(provider(ds,page),ys,xs)
+ return x.to(device)
 def seed():
  random.seed(42);np.random.seed(42);torch.manual_seed(42)
  torch.backends.cudnn.deterministic=True;torch.backends.cudnn.benchmark=False
@@ -57,13 +93,21 @@ class IndexDataset(Dataset):
  def __len__(self):return len(self.labels)
  def __getitem__(self,i):return int(i)
 
-def batch_collator(dataset,provider,cache_enabled=False,cache_upload=False,cache_event=None,diagnostics=None):
+def batch_collator(dataset,provider,cache_enabled=False,cache_upload=False,cache_event=None,diagnostics=None,device=None):
+ gpu=use_gpu_patches(provider,device)
  def collate(indices):
   started=time.perf_counter()
   indices=np.asarray(indices,dtype=np.intp)
   grouped={}
   for j,i in enumerate(indices):grouped.setdefault((dataset.ds[i],dataset.pg[i]),[]).append((j,i))
-  if len(grouped)==1:
+  if gpu:
+   parts=[]
+   for (ds,page),items in grouped.items():
+    src=np.asarray([i for j,i in items],dtype=np.intp)
+    pos=None if len(grouped)==1 else np.asarray([j for j,i in items],dtype=np.intp)
+    parts.append((pos,(str(ds),str(page)),provider(ds,page),dataset.ys[src],dataset.xs[src]))
+   out=PatchRequest(provider,parts,len(indices))
+  elif len(grouped)==1:
    ds,page=next(iter(grouped))
    out=provider.get_patches(ds,page,dataset.ys[indices],dataset.xs[indices]) if hasattr(provider,'get_patches') else patches(provider(ds,page),dataset.ys[indices],dataset.xs[indices])
   else:
@@ -121,7 +165,7 @@ def choose_fold_batch(frame,provider,device,maximum=512,gpu_guard=None,report=No
   model=None;opt=None;loss_fn=None
   try:
    sampler=PageBatchSampler(dataset,size,seed=42)
-   loader=DataLoader(dataset,batch_sampler=sampler,num_workers=0,collate_fn=batch_collator(dataset,provider))
+   loader=DataLoader(dataset,batch_sampler=sampler,num_workers=0,collate_fn=batch_collator(dataset,provider,device=device))
    with guarded_gpu(device,gpu_guard):
     model=TopologyCNN().to(device);model.train()
     opt=torch.optim.AdamW(model.parameters(),lr=.001,weight_decay=.0001)
@@ -176,7 +220,7 @@ def train_fold(
  bytes_required=int(len(dataset))*11*33*33*4
  if on_diagnostics:on_diagnostics({"phase":"memory_assessment","samples":len(dataset),"tensor_bytes_float32":bytes_required,"tensor_gib_float32":round(bytes_required/1073741824,3),"cache_implemented":False})
  loader=DataLoader(dataset,batch_sampler=sampler,num_workers=0,
-                   collate_fn=batch_collator(dataset,provider,cache_enabled,cache_upload,cache_event,diag),
+                   collate_fn=batch_collator(dataset,provider,cache_enabled,cache_upload,cache_event,diag,device=device),
                    pin_memory=str(device).startswith('cuda'))
  import time
  history=[]
@@ -277,9 +321,9 @@ def predict(model,frame,provider,device,batch,on_batch=None,gpu_guard=None,cache
   for start in range(0,len(frame),batch):
    q=frame.iloc[start:start+batch];result=np.empty(len(q),np.float64)
    for (ds,page),g in q.groupby(['dataset_id','page'],sort=False):
-    x=provider.get_patches(ds,page,g.y.to_numpy(),g.x.to_numpy()) if hasattr(provider,'get_patches') else patches(provider(ds,page),g.y.to_numpy(),g.x.to_numpy())
     with guarded_gpu(device,gpu_guard):
-     vals=torch.softmax(model(x.to(device)),1)[:,1].cpu().numpy()
+     x=fetch_patches(provider,ds,page,g.y.to_numpy(),g.x.to_numpy(),device)
+     vals=torch.softmax(model(x),1)[:,1].cpu().numpy()
     result[g.index.to_numpy()-start]=vals
    if not np.isfinite(result).all():raise RuntimeError('Non-finite model predictions')
    scores.extend(result.tolist())

@@ -13,7 +13,10 @@ class StreamingPageProvider:
         self.max_pages=max(1,int(os.getenv('PPRINT_MAX_RESIDENT_PAGES','64')))
         self.pages=OrderedDict();self.cache_bytes=0;self.downloads=0;self._verified_paths=set()
         self._stats={'page_cache_hits':0,'page_cache_misses':0,'page_cache_evictions':0,
+                     'gpu_page_hits':0,'gpu_page_uploads':0,'gpu_page_evictions':0,
                      'page_load_seconds':0.,'patch_extract_seconds':0.}
+        self.gpu_limit=int(os.getenv('PPRINT_GPU_PAGE_CACHE_MB','1024'))*1024*1024
+        self.gpu_pages=OrderedDict();self.gpu_bytes=0
         self.folder=Path(tempfile.mkdtemp(prefix='pprint-pages-'))
     def cache_stats(self):
         return dict(self._stats)
@@ -92,6 +95,28 @@ class StreamingPageProvider:
         result=self.patches(page,ys,xs)
         self._stats['patch_extract_seconds']+=time.perf_counter()-started
         return result
+    def add_extract_seconds(self,seconds):
+        self._stats['patch_extract_seconds']+=seconds
+    def gpu_stack(self,key,arrays,device,channels):
+        """Padded page as one (channels,H,W) float32 tensor kept on the GPU (LRU, byte-capped)."""
+        import torch
+        ident=(key,str(device),tuple(channels))
+        if ident in self.gpu_pages:
+            self._stats['gpu_page_hits']+=1
+            self.gpu_pages.move_to_end(ident);return self.gpu_pages[ident][0]
+        shape=arrays[channels[0]].shape
+        size=len(channels)*int(np.prod(shape))*4
+        while self.gpu_pages and self.gpu_bytes+size>self.gpu_limit:
+            _,(_,old)=self.gpu_pages.popitem(last=False);self.gpu_bytes-=old
+            self._stats['gpu_page_evictions']+=1
+        stack=torch.empty((len(channels),)+tuple(shape),dtype=torch.float32,device=device)
+        for i,k in enumerate(channels):
+            stack[i].copy_(torch.from_numpy(np.ascontiguousarray(arrays[k],dtype=np.float32)))
+        if not bool(torch.isfinite(stack).all()):raise ValueError('Nonfinite patch')
+        self.gpu_pages[ident]=(stack,size);self.gpu_bytes+=size
+        self._stats['gpu_page_uploads']+=1
+        return stack
     def close(self):
+        self.gpu_pages.clear();self.gpu_bytes=0
         self.pages.clear();self.cache_bytes=0
         shutil.rmtree(self.folder,ignore_errors=True)
