@@ -1,4 +1,4 @@
-"""Bounded CPU batch producer for P_PRINT. No CUDA calls on the producer thread.
+"""Bounded CPU batch producer for P_PRINT; no GPU compute on the producer thread.
 
 Usage: with prefetch_cpu_batches(loader, max_prefetch=2) as batches:
            for x,y in batches: ...  # GPU work in consumer

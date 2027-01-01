@@ -420,13 +420,16 @@ def gather(frame, views, index):
     return out
 
 
-def t1_batches(frame, views, order, y):
+def t1_batches(frame, views, order, y, pin_memory=False):
     import torch
     for start in range(0, len(order), T1_BATCH_SIZE):
         batch = order[start:start + T1_BATCH_SIZE]
         tick = time.perf_counter()
         x = torch.from_numpy(gather(frame, views, batch))
         labels = torch.from_numpy(y[batch])
+        if pin_memory:
+            x = x.pin_memory()
+            labels = labels.pin_memory()
         yield x, labels, time.perf_counter() - tick
 
 
@@ -485,7 +488,7 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=No
             tick = time.perf_counter()
             batch_progress = t1_batch_progress(report, epoch + 1, batches_total)
             progress_seconds += time.perf_counter() - tick
-            batches = t1_batches(frame, views, order, y)
+            batches = t1_batches(frame, views, order, y, pin_memory=device == 'cuda')
             pipeline = prefetch_cpu_batches(batches, max_prefetch=1) if device == 'cuda' else contextlib.nullcontext(batches)
             with pipeline as prepared:
                 previous = time.perf_counter()
@@ -496,8 +499,8 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=No
                     if cuda_profile:
                         cuda_profile.start(number)
                     # Stream ordering runs the copy before the compute, so no device-wide sync is needed here.
-                    x = x.to(device)
-                    labels = labels.to(device)
+                    x = x.to(device, non_blocking=device == 'cuda')
+                    labels = labels.to(device, non_blocking=device == 'cuda')
                     if cuda_profile:
                         cuda_profile.transfer_complete()
                     transfer_seconds += time.perf_counter() - tick

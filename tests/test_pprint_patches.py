@@ -77,6 +77,7 @@ def test_pprint_live_loss_keeps_gpu_work_inside_lock(trainer, monkeypatch):
             self.value = np.asarray(value)
         def to(self, device, **kwargs):
             assert calls['locked']
+            assert kwargs['non_blocking'] is True
             return self
         def __len__(self):
             return len(self.value)
@@ -138,7 +139,10 @@ def test_pprint_live_loss_keeps_gpu_work_inside_lock(trainer, monkeypatch):
     monkeypatch.setattr(trainer, 'prefetch_cpu_batches',
                         lambda loader, max_prefetch: contextlib.nullcontext(loader))
     batches = [(Tensor(np.zeros(size)), Tensor(np.zeros(size))) for size in (2, 2, 1)]
-    monkeypatch.setattr(trainer, 'DataLoader', lambda *args, **kwargs: batches)
+    def loader(*args, **kwargs):
+        assert kwargs['pin_memory'] is True
+        return batches
+    monkeypatch.setattr(trainer, 'DataLoader', loader)
     frame = pd.DataFrame({'dataset_id': ['d'] * 5, 'page': ['p'] * 5,
                           'y': [0] * 5, 'x': [0] * 5, 'label': [0, 1, 0, 1, 0]})
     updates, timings = [], []
