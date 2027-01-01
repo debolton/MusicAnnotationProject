@@ -563,6 +563,11 @@ app_port: 7860
 
 The README front matter already supplies those values.
 
+For Spaces DEV mode, the image includes the required development tools and
+places the writable application source in `/app` as UID 1000. `/code` remains
+an alias for existing model paths. Startup still requires the configured S3
+storage credentials.
+
 ### Repository deployment
 
 Commit the application code, Docker files and required frozen artefacts to the Space repository:
