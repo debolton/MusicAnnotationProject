@@ -30,3 +30,12 @@ test('trainer and comparison pages use consistent model names', () => {
     assert.ok(read(file).includes(text), `${file} should contain ${text}`);
   }
 });
+
+test('each application page uses the shared home-page hero and note', () => {
+  for (const file of fs.readdirSync('app/templates').filter(name => name.endsWith('.html'))) {
+    const html = read(file);
+    assert.match(html, /href=["']\/static\/style\.css["']/, `${file} should load shared styles`);
+    assert.match(html, /class=["'][^"']*\bhero-panel\b/, `${file} should use the shared hero`);
+    assert.match(html, /class=["'][^"']*\bhero-note\b/, `${file} should include a hero note`);
+  }
+});

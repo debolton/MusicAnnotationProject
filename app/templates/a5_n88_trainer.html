@@ -7,22 +7,25 @@
   <link href="/static/icons/favicon.ico" rel="icon" type="image/x-icon">
   <link href="/static/style.css" rel="stylesheet">
   <link href="/static/control-centre/suite-nav.css" rel="stylesheet">
-  <link href="/static/paired-scan-ingestion/paired-scan-ingestion.css" rel="stylesheet">
+  <link href="/static/control-centre/workflow-page.css" rel="stylesheet">
   <link href="/static/pprint-training/pprint_training.css" rel="stylesheet">
   <link href="/static/a5-n88-training.css" rel="stylesheet">
 </head>
-<body>
+<body class="workflow-page">
   {% include 'partials/header.html' %}
   <main>
     {% include 'partials/control_centre_nav.html' %}
-    <header>
-      <h1>Contextual Cleanup CNN Trainer · Page 4D</h1>
-      <p>Source-grouped, development-only training on post-lock paired-scan labels. No model is promoted automatically.</p>
+    <section class="hero-panel">
+      <div><p class="eyebrow">STAGE 04 · TRAIN</p><h1>Contextual Cleanup CNN Trainer · Page 4D</h1>
+      <p class="intro">Source-grouped, development-only training on post-lock paired-scan labels.</p>
       <p>The <a href="/a5-native">Paired Scan Dataset Centre</a> creates contextual cleanup observable-channel datasets from N87 evidence. Those datasets do not include training labels. This trainer uses a separate provisional-label release built from the same N87 evidence and approved paired scans; it does not require the existing contextual cleanup dataset to be rebuilt.</p>
-    </header>
+      </div>
+      <div class="hero-note"><span class="hero-note__icon" aria-hidden="true">♪</span><div><strong>Development only</strong><span>No model is promoted automatically.</span></div></div>
+    </section>
 
-    <section>
-      <h2>1. Create post-lock labels from paired-scan evidence</h2>
+    <section class="panel">
+      <div class="panel-heading"><div class="panel-number">01</div><div><h2>Create post-lock labels from paired-scan evidence</h2></div></div>
+      <div class="workflow-panel-body">
       <p>Choose a committed N87 observable-only release. The builder verifies the published batch lock, mask approval, original scans and exact homography replay before reading clean truth, and records the registration-approval status. Pages with no supervised candidates are skipped and reported. A separate development-only label and channel-cache release is created only when at least one page has supervised candidates.</p>
       <label for="n87-source">Committed N87 release</label>
       <select id="n87-source">
@@ -32,19 +35,23 @@
       <button id="refresh-sources" type="button">Refresh N87 releases</button>
       <p id="source-status" role="status"></p>
       <pre id="label-report"></pre>
+      </div>
     </section>
 
-    <section>
-      <h2>2. Labelled paired-scan releases</h2>
+    <section class="panel">
+      <div class="panel-heading"><div class="panel-number">02</div><div><h2>Labelled paired-scan releases</h2></div></div>
+      <div class="workflow-panel-body">
       <button id="refresh" type="button">Refresh releases</button>
       <div id="release-list" role="group" aria-label="Provisional contextual cleanup label releases"></div>
       <p id="release-status" role="status"></p>
       <button id="create-cohort" type="button" disabled>Create source-group cohort</button>
       <pre id="cohort-report"></pre>
+      </div>
     </section>
 
-    <section>
-      <h2>3. Train contextual cleanup grouped folds and whole-development model</h2>
+    <section class="panel">
+      <div class="panel-heading"><div class="panel-number">03</div><div><h2>Train contextual cleanup grouped folds and whole-development model</h2></div></div>
+      <div class="workflow-panel-body">
       <p>Uses the Notebook 88 12-channel, 33×33 CNN (AdamW, 12 epochs, batch 512) and source-group held-out folds. A CUDA GPU is required. The cohort must include at least three source groups and both PRINT and ANNOTATION samples.</p>
       <label for="cohort-id">Select development cohort</label>
       <select id="cohort-id"><option value="">Select a cohort</option></select>
@@ -63,6 +70,7 @@
       <pre id="run-log" aria-live="polite"></pre>
       <h3>Run result</h3>
       <pre id="result-report"></pre>
+      </div>
     </section>
   </main>
   {% include 'partials/footer.html' %}

@@ -50,22 +50,20 @@
         <!-- ==================================================
              Page introduction
              ================================================== -->
-<section aria-labelledby="psi-page-title" class="psi-header">
+<section aria-labelledby="psi-page-title" class="hero-panel">
 <div>
-<p class="psi-kicker">
+<p class="eyebrow">
                     {{ 'STAGE 02 · PAIRED EVIDENCE REVIEW' if review else 'STAGE 01 · ALTERNATIVE EVIDENCE INGESTION' }}
                 </p>
 <h1 id="psi-page-title">
                     Paired Scan {{ 'Review' if review else 'Ingestion' }}
                 </h1>
-<p>
+<p class="intro">
                     {% if review %}Review registration and masks, then finish the batch.
                     {% else %}Import and match clean and returned scans for contextual cleanup dataset preparation.{% endif %}
                 </p>
 </div>
-<span class="psi-tag">
-                REVIEW REQUIRED
-            </span>
+<div class="hero-note"><span class="hero-note__icon" aria-hidden="true">♪</span><div><strong>Review required</strong><span>Review the paired scans and masks before publishing.</span></div></div>
 </section>
 {% if not review %}
 <!-- ==================================================

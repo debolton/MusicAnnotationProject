@@ -10,11 +10,12 @@
 <link href="/static/style.css" rel="stylesheet"/>
 <!-- Shared Control Centre navigation -->
 <link href="/static/control-centre/suite-nav.css" rel="stylesheet"/>
+<link href="/static/control-centre/workflow-page.css" rel="stylesheet"/>
 
 <link rel="stylesheet" href="/static/a5-native-ui/a5-native.css">
 </head>
 
-<body>
+<body class="workflow-page">
 <!-- ======================================================
          Shared application header
          ====================================================== -->
@@ -29,17 +30,21 @@
 
         {% include 'partials/control_centre_nav.html' %}
 
-<h1>A5 Native Dataset Centre</h1>
-
-<p>
+<section class="hero-panel">
+<div><p class="eyebrow">DATASET CREATION</p><h1>A5 Native Dataset Centre</h1>
+<p class="intro">
 Build N87, contextual cleanup, print detection and residual removal evidence directly from eligible published
 paired-scan releases.
 All processing and storage are handled by Hugging Face
 and S3.
 </p>
+</div>
+<div class="hero-note"><span class="hero-note__icon" aria-hidden="true">♪</span><div><strong>Reviewed evidence</strong><span>Dataset creation does not itself authorise model training.</span></div></div>
+</section>
 
-<section>
-  <h2>1. Select dataset creation stage</h2>
+<section class="panel">
+  <div class="panel-heading"><div class="panel-number">01</div><div><h2>Select dataset creation stage</h2></div></div>
+  <div class="workflow-panel-body">
   <label for="release">Ready for N87: published paired-scan releases</label>
   <select id="release"><option value="">Loading...</option></select>
   <label for="stage-n88">Ready for contextual cleanup: saved N87 releases</label>
@@ -50,10 +55,12 @@ and S3.
   <select id="stage-premove"><option value="">Loading...</option></select>
   <button type="button" id="refresh">Refresh all lists</button>
   <p id="release-status" class="status" role="status"></p>
+  </div>
 </section>
 
-<section>
-<h2>2. Select approved pages</h2>
+<section class="panel">
+<div class="panel-heading"><div class="panel-number">02</div><div><h2>Select approved pages</h2></div></div>
+<div class="workflow-panel-body">
 
 <div class="scroll">
 <table>
@@ -76,14 +83,17 @@ and S3.
 Only pages with approved masks and accepted registration are selectable. Dataset creation does not itself authorise model training.
 </small>
 </p>
+</div>
 </section>
 
-  <section id="dataset-runner">
-    <h2>3. Build datasets</h2>
+  <section id="dataset-runner" class="panel">
+    <div class="panel-heading"><div class="panel-number">03</div><div><h2>Build datasets</h2></div></div>
+    <div class="workflow-panel-body">
     <p>Run N87 evidence, contextual cleanup observable channels, print detection and residual removal dataset creation for the selected approved pages.</p>
     <button type="button" id="build-all" disabled>Build datasets</button>
     <p id="build-all-status" class="status" role="status" aria-live="polite">Select an item from one of the lists.</p>
     <ol id="build-all-progress" aria-label="Dataset build stages"></ol>
+    </div>
 </section>
 </main>
 

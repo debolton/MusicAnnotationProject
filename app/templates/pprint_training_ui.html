@@ -9,10 +9,11 @@
         <link href="/static/style.css" rel="stylesheet"/>
         <!-- Shared Control Centre navigation -->
         <link href="/static/control-centre/suite-nav.css" rel="stylesheet"/>
+        <link href="/static/control-centre/workflow-page.css" rel="stylesheet"/>
         <link rel="stylesheet" href="/static/pprint-training/pprint_training.css">
     </head>
     
-    <body class="pprint-page">
+    <body class="workflow-page">
         <!-- ======================================================
             Shared application header
             ====================================================== -->
@@ -39,7 +40,7 @@
             </section>
             <section class="panel">
                 <div class="panel-heading"><div class="panel-number">01</div><div><h2>Dataset releases</h2></div></div>
-                <div class="pprint-panel-body">
+                <div class="workflow-panel-body">
                 <button id="refresh" type="button">Refresh datasets</button>
                   <button id="select-all" type="button" disabled>Select all eligible</button>
                   <button id="clear-selection" type="button" disabled>Clear selection</button>
@@ -54,7 +55,7 @@
             
             <section class="panel">
                 <div class="panel-heading"><div class="panel-number">02</div><div><h2>Create a multi-release cohort</h2></div></div>
-                <div class="pprint-panel-body">
+                <div class="workflow-panel-body">
                 <p>Uses S3 references, without copying the page arrays. Select at least two datasets containing stable samples from at least three distinct source groups and both classes. Different datasets may share a source group; inspect each dataset to see its groups. Identical observed page images are rejected, even when their names differ.</p>
                 <button id="create-cohort" type="button" disabled>Create cohort from selected releases</button>
                 <p id="cohort-status" role="status"></p>
@@ -67,7 +68,7 @@
             
             <section class="panel">
                 <div class="panel-heading"><div class="panel-number">03</div><div><h2>Prepare print detection data (CPU)</h2></div></div>
-                <div class="pprint-panel-body">
+                <div class="workflow-panel-body">
                 <p>Run on a CPU-only Space. Publishes verified V3 channels and a cohort readiness record to S3.</p>
                 <button id="prepare" type="button">Prepare cohort on CPU</button>
                 <button id="check-prepare" type="button">Check preparation</button>
@@ -79,7 +80,7 @@
             
             <section class="panel">
                 <div class="panel-heading"><div class="panel-number">04</div><div><h2>Combined OOF + whole-model training (GPU)</h2></div></div>
-                <div class="pprint-panel-body">
+                <div class="workflow-panel-body">
                 <p>One job runs ten source-group-held-out CNN folds, evaluates OOF predictions, then fits the whole-cohort CNN. It requires a separate prepared cohort for calibration and threshold selection. Independent validation remains required.</p>
                 <div class="training-cohort-panel"><label for="training-cohort">Select prepared development cohort</label><div class="training-cohort-picker"><select id="training-cohort"><option value="">Select prepared cohort</option></select><button id="refresh-cohorts" type="button">Refresh cohorts</button></div><div id="cohort-summary" class="cohort-summary" aria-live="polite">Choose a cohort to see its details.</div></div>
                 <p id="cohort-list-status" role="status"></p>
@@ -116,7 +117,7 @@
 
             <section class="panel">
                 <div class="panel-heading"><div class="panel-number">05</div><div><h2>Saved runs</h2></div></div>
-                <div class="pprint-panel-body">
+                <div class="workflow-panel-body">
                   <h3>Interrupted training</h3>
                   <p>Resume training from verified committed folds, or delete an incomplete run and its saved evidence. Completed runs cannot be deleted here.</p>
                   <button id="refresh-recovery" type="button">Find interrupted training</button>
@@ -127,7 +128,7 @@
 
             <section id="pprint-final-assessment" class="panel">
                 <div class="panel-heading"><div class="panel-number">06</div><div><h2>Final development CNN versus frozen V8.2f</h2></div></div>
-                <div class="pprint-panel-body">
+                <div class="workflow-panel-body">
                 <p>Compare the frozen final model and policy with V8.2f on a separate development cohort. This is not independent validation or a whole-page safety assessment and cannot authorise promotion.</p>
                 <label for="final-assess-run">Completed final run</label>
                 <select id="final-assess-run"><option value="">Select completed final run</option></select>
