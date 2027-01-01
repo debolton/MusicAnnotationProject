@@ -147,6 +147,35 @@
         </section>
 
 
+        <section class="panel source-page-panel">
+            <div class="panel-heading">
+                <div class="panel-number">01</div>
+                <div>
+                    <p class="eyebrow">WHOLE-PAGE QUALITY ASSURANCE</p>
+                    <h2>Review source pages</h2>
+                    <p>
+                        Training tiles are combined into their original page layout for review.
+                        Approving or quarantining a page updates all of its training tiles in
+                        one save; protected holdouts cannot be changed.
+                    </p>
+                </div>
+            </div>
+            <div class="library-controls">
+                <label>
+                    Page status
+                    <select id="page-filter" aria-label="Whole-page review status">
+                        <option value="all">All pages</option>
+                        <option value="needs_review" selected>Needs review</option>
+                        <option value="approved">Approved</option>
+                        <option value="quarantined">Quarantined</option>
+                        <option value="protected">Protected</option>
+                    </select>
+                </label>
+            </div>
+            <div id="source-page-grid" class="library-grid"></div>
+        </section>
+
+
         <!-- ==================================================
              Review library
              ================================================== -->
@@ -165,14 +194,14 @@
                     </p>
 
                     <h2>
-                        Review training evidence
+                        Tile records and corrections
                     </h2>
 
                     <p>
-                        Red shows the authoritative mask over the
-                        annotated training image. Quick approve stages
-                        decisions locally; Save commits the staged
-                        batch.
+                        Use whole-page QA above for approval decisions.
+                        Open a tile only when a specific tile mask needs
+                        correction; editing a tile sends its page back
+                        to whole-page review.
                     </p>
                 </div>
 
@@ -592,6 +621,29 @@
 
         </div>
 
+    </dialog>
+
+
+    <dialog id="source-page-dialog" class="source-page-dialog" aria-labelledby="source-page-title">
+        <header>
+            <div>
+                <p class="mask-editor-kicker">Whole-page quality assurance</p>
+                <h2 id="source-page-title">Source page</h2>
+            </div>
+            <button type="button" onclick="document.getElementById('source-page-dialog').close()">Close</button>
+        </header>
+        <p id="source-page-details" role="status" aria-live="polite">Loading composed page…</p>
+        <div class="source-page-dialog__preview">
+            <img id="source-page-preview" alt="Whole-page image and mask preview">
+        </div>
+        <p>
+            Confirm the complete annotation on this page. Your decision replaces the
+            individual tile decisions when the staged batch is saved.
+        </p>
+        <footer>
+            <button type="button" onclick="stagePageDisposition('quarantined')">Quarantine page</button>
+            <button type="button" class="button button--primary" onclick="stagePageDisposition('approved')">Approve whole page</button>
+        </footer>
     </dialog>
 
 

@@ -21,6 +21,8 @@ MASK_HINTS = ('mask', 'masks', 'corrected')
 ALLOWED_LIMITS = {50, 100, 250, 500}
 MAX_BATCH_ITEMS = 500
 MAX_CORRECTED_MASKS = 100
+MAX_PAGE_TILES = 2_000
+MAX_PAGE_PIXELS = 100_000_000
 logger = logging.getLogger(__name__)
 
 
@@ -209,6 +211,11 @@ class HFTrainingStore:
                         'manifest_path': manifest_path,
                         'mask_path': self._manifest_path_value(row, 'mask_path', 'mask'),
                         'label_path': self._manifest_path_value(row, 'label_path', 'label'),
+                        'tile': {
+                            key: row.get(key)
+                            for key in ('x', 'y', 'width', 'height')
+                            if row.get(key) is not None
+                        },
                     }
                     existing = by_image.get(image_path)
                     if existing and existing.get('source_group') and group and existing['source_group'] != group:
@@ -262,6 +269,7 @@ class HFTrainingStore:
                 'source_group': item_provenance.get('source_group'),
                 'source_group_origin': item_provenance.get('source_group_origin'),
                 'manifest_path': item_provenance.get('manifest_path'),
+                'tile': item_provenance.get('tile') or {},
             }
 
         return {
@@ -353,6 +361,7 @@ class HFTrainingStore:
                 'source_group': provenance.get('source_group') or '',
                 'source_group_origin': provenance.get('source_group_origin'),
                 'manifest_path': provenance.get('manifest_path'),
+                'tile': inferred.get('tile') or {},
                 'issue': record.get('reason', 'Unreviewed'),
                 'updated_utc': record.get('updated_utc'),
                 'protected': protected,
@@ -370,6 +379,111 @@ class HFTrainingStore:
             'ingestion_manifests': inventory.get('ingestion_manifests', 0),
             'manifest_failures': inventory.get('manifest_failures', []),
         }
+
+    def _source_page_groups(self) -> dict[str, dict[str, Any]]:
+        inventory = self.inventory()
+        records = self.records()
+        item_records = records.get('items', {})
+        page_reviews = records.get('pages', {})
+        if not isinstance(item_records, dict):
+            item_records = {}
+        if not isinstance(page_reviews, dict):
+            page_reviews = {}
+
+        groups: dict[str, dict[str, Any]] = {}
+        for image_path in inventory['images']:
+            iid = item_id(image_path)
+            record = item_records.get(iid, {})
+            if not isinstance(record, dict):
+                record = {}
+            inferred = inventory['pairs'].get(image_path, {})
+            sample_id = _text(record.get('sample_id')) or _text(inferred.get('sample_id'))
+            page_id = sample_id or f'image:{iid}'
+            role = record.get('role', 'train')
+            protected = role in {'regression', 'independent'}
+            group = groups.setdefault(page_id, {
+                'id': page_id,
+                'sample_id': sample_id or None,
+                'source_group': _text(record.get('source_group')) or _text(inferred.get('source_group')),
+                'manifest_path': _text(record.get('manifest_path')) or _text(inferred.get('manifest_path')),
+                'status': 'needs_review',
+                'items': [],
+                'protected': False,
+            })
+            group['protected'] = group['protected'] or protected
+            group['items'].append({
+                'id': iid,
+                'image_path': image_path,
+                'mask_path': record.get('mask_path') or inferred.get('mask_path'),
+                'label_path': record.get('label_path') or inferred.get('label_path'),
+                'tile': inferred.get('tile') or {},
+                'protected': protected,
+            })
+
+        for page_id, group in groups.items():
+            review = page_reviews.get(page_id, {})
+            if isinstance(review, dict) and review.get('status') in {'approved', 'quarantined'}:
+                group['status'] = review['status']
+            group['items'].sort(key=lambda item: (
+                int(item['tile'].get('y', 0) or 0),
+                int(item['tile'].get('x', 0) or 0),
+                item['image_path'],
+            ))
+            group['tile_count'] = len(group['items'])
+            group['preview_ready'] = all(
+                isinstance(item['tile'], dict)
+                and all(key in item['tile'] for key in ('x', 'y'))
+                for item in group['items']
+            ) or len(group['items']) == 1
+            group['item_paths'] = [item['image_path'] for item in group['items']]
+        return groups
+
+    def source_pages(
+        self,
+        limit: int = 50,
+        status_filter: str = 'all',
+        query: str = '',
+    ) -> dict[str, Any]:
+        limit = _normalise_limit(limit)
+        if status_filter not in {'all', 'approved', 'needs_review', 'quarantined', 'protected'}:
+            raise ValueError(f'invalid page status filter: {status_filter}')
+        query = (query or '').strip().lower()
+        groups = self._source_page_groups()
+        output = []
+        totals = {'all': len(groups), 'needs_review': 0, 'approved': 0, 'quarantined': 0, 'protected': 0}
+        for page in groups.values():
+            status = 'protected' if page['protected'] else page['status']
+            totals[status] += 1
+            searchable = ' '.join([
+                page['id'],
+                page.get('source_group') or '',
+                page.get('manifest_path') or '',
+                *page['item_paths'],
+            ]).lower()
+            if status_filter not in {'all', status} or (query and query not in searchable):
+                continue
+            if len(output) < limit:
+                output.append({
+                    key: value for key, value in page.items()
+                    if key not in {'items', 'item_paths'}
+                } | {'items': page['items']})
+        return {
+            'revision': self.inventory()['revision'],
+            'pages': output,
+            'returned': len(output),
+            'total_pages': totals['all'],
+            'totals': totals,
+        }
+
+    def source_page(self, page_id: str) -> dict[str, Any]:
+        if not page_id or len(page_id) > 200:
+            raise AtomicBatchValidation('Invalid source page ID.')
+        page = self._source_page_groups().get(page_id)
+        if page is None:
+            raise AtomicBatchValidation(f'Unknown source page: {page_id}')
+        if len(page['items']) > MAX_PAGE_TILES:
+            raise AtomicBatchValidation('Source page contains too many tiles to compose.')
+        return page
 
     @staticmethod
     def _records_bytes(records: dict[str, Any]) -> bytes:
@@ -629,6 +743,8 @@ class HFTrainingStore:
         *,
         approve_ids: list[str],
         quarantine_ids: list[str],
+        approve_pages: list[str],
+        quarantine_pages: list[str],
         corrected_masks: list[dict[str, Any]],
         expected_revision: Optional[str],
         note: str,
@@ -637,14 +753,25 @@ class HFTrainingStore:
         """Persist staged reviews and corrected masks in one HF commit."""
         approve_ids = list(dict.fromkeys(str(value) for value in approve_ids))
         quarantine_ids = list(dict.fromkeys(str(value) for value in quarantine_ids))
-        if len(approve_ids) > MAX_BATCH_ITEMS or len(quarantine_ids) > MAX_BATCH_ITEMS:
+        approve_pages = list(dict.fromkeys(str(value) for value in approve_pages))
+        quarantine_pages = list(dict.fromkeys(str(value) for value in quarantine_pages))
+        if (
+            len(approve_ids) > MAX_BATCH_ITEMS
+            or len(quarantine_ids) > MAX_BATCH_ITEMS
+            or len(approve_pages) > MAX_BATCH_ITEMS
+            or len(quarantine_pages) > MAX_BATCH_ITEMS
+        ):
             raise AtomicBatchValidation('A batch may contain at most 500 approvals or quarantines.')
         if len(corrected_masks) > MAX_CORRECTED_MASKS:
             raise AtomicBatchValidation('A batch may contain at most 100 corrected masks.')
         if set(approve_ids) & set(quarantine_ids):
             raise AtomicBatchValidation('Items cannot be both approved and quarantined.')
-        if not approve_ids and not quarantine_ids and not corrected_masks:
+        if not approve_ids and not quarantine_ids and not approve_pages and not quarantine_pages and not corrected_masks:
             raise AtomicBatchValidation('Batch is empty.')
+        if set(approve_ids) & set(quarantine_ids):
+            raise AtomicBatchValidation('Items cannot be both approved and quarantined.')
+        if set(approve_pages) & set(quarantine_pages):
+            raise AtomicBatchValidation('Pages cannot be both approved and quarantined.')
         if not request_id or len(request_id) < 8:
             raise AtomicBatchValidation('A stable request_id is required.')
 
@@ -656,12 +783,53 @@ class HFTrainingStore:
         by_id = {item_id(image_path): image_path for image_path in inventory['images']}
         records = self.records()
         items = records.setdefault('items', {})
+        page_reviews = records.setdefault('pages', {})
         if not isinstance(items, dict):
             raise AtomicBatchValidation('Stored records.json items value is invalid.')
+        if not isinstance(page_reviews, dict):
+            raise AtomicBatchValidation('Stored records.json pages value is invalid.')
+
+        page_groups = self._source_page_groups()
+        selected_pages = set(approve_pages) | set(quarantine_pages)
+        if selected_pages & set(approve_ids + quarantine_ids):
+            raise AtomicBatchValidation('A page cannot be combined with tile decisions in the same Save.')
+        if selected_pages & {str(item.get('item_id') or '') for item in corrected_masks}:
+            raise AtomicBatchValidation('A page cannot be combined with tile corrections in the same Save.')
+        unknown_pages = selected_pages - page_groups.keys()
+        if unknown_pages:
+            raise AtomicBatchValidation(f'Unknown source page(s): {sorted(unknown_pages)}')
+        page_item_ids = {
+            item['id']
+            for page_id in selected_pages
+            for item in page_groups[page_id]['items']
+        }
+        if page_item_ids & (set(approve_ids) | set(quarantine_ids) | {
+            str(item.get('item_id') or '') for item in corrected_masks
+        }):
+            raise AtomicBatchValidation('Page review conflicts with a tile decision in the same Save.')
+        if any(page_groups[page_id]['protected'] for page_id in selected_pages):
+            raise AtomicBatchValidation('Protected regression/independent pages cannot be batch-disposed.')
 
         now = utcnow()
         operations: list[CommitOperationAdd] = []
         changed = 0
+        changed_pages = 0
+
+        def invalidate_page_review(iid: str) -> None:
+            image_path = by_id.get(iid)
+            if not image_path:
+                return
+            inferred = inventory['pairs'].get(image_path, {})
+            record = items.get(iid, {})
+            sample_id = _text(record.get('sample_id')) or _text(inferred.get('sample_id'))
+            page_id = sample_id or f'image:{iid}'
+            existing = page_reviews.get(page_id)
+            if isinstance(existing, dict):
+                existing.update({
+                    'status': 'needs_review',
+                    'invalidated_utc': now,
+                    'invalidation_reason': 'A child tile changed after whole-page review.',
+                })
 
         for iid in approve_ids:
             record = self._hydrate_record(items, iid, by_id, inventory['pairs'])
@@ -671,6 +839,7 @@ class HFTrainingStore:
             record['updated_utc'] = now
             record['review_request_id'] = request_id
             record['role'] = record.get('role', 'train')
+            invalidate_page_review(iid)
             changed += 1
 
         for iid in quarantine_ids:
@@ -681,7 +850,36 @@ class HFTrainingStore:
             record['updated_utc'] = now
             record['review_request_id'] = request_id
             record['role'] = record.get('role', 'train')
+            invalidate_page_review(iid)
             changed += 1
+
+        for page_id, status in [
+            *((page_id, 'approved') for page_id in approve_pages),
+            *((page_id, 'quarantined') for page_id in quarantine_pages),
+        ]:
+            page = page_groups[page_id]
+            page_reviews[page_id] = {
+                'status': status,
+                'sample_id': page.get('sample_id'),
+                'source_group': page.get('source_group'),
+                'item_ids': [item['id'] for item in page['items']],
+                'reason': note or 'Whole-page quality assurance',
+                'note': note or '',
+                'updated_utc': now,
+                'review_request_id': request_id,
+            }
+            for page_item in page['items']:
+                record = self._hydrate_record(items, page_item['id'], by_id, inventory['pairs'])
+                record.update({
+                    'status': status,
+                    'reason': note or 'Whole-page quality assurance',
+                    'note': note or '',
+                    'updated_utc': now,
+                    'review_request_id': request_id,
+                    'role': record.get('role', 'train'),
+                })
+                changed += 1
+            changed_pages += 1
 
         corrected_ids: set[str] = set()
         for correction in corrected_masks:
@@ -711,6 +909,7 @@ class HFTrainingStore:
             record['role'] = record.get('role', 'train')
             record['corrected_mask_sha256'] = sha256_bytes(raw)
             record['corrected_mask_updated_utc'] = now
+            invalidate_page_review(iid)
             changed += 1
 
         operations.append(CommitOperationAdd(
@@ -729,6 +928,8 @@ class HFTrainingStore:
                 'expected_parent': parent_commit,
                 'approved': len(approve_ids),
                 'quarantined': len(quarantine_ids),
+                'approved_pages': len(approve_pages),
+                'quarantined_pages': len(quarantine_pages),
                 'corrected_masks': len(corrected_masks),
             }, sort_keys=True),
             parent_commit=parent_commit,
@@ -745,6 +946,9 @@ class HFTrainingStore:
             'approved': len(approve_ids),
             'quarantined': len(quarantine_ids),
             'corrected_masks': len(corrected_masks),
+            'approved_pages': len(approve_pages),
+            'quarantined_pages': len(quarantine_pages),
+            'changed_pages': changed_pages,
             'operations': len(operations),
         }
 
