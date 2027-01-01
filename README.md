@@ -28,19 +28,23 @@ are coalesced and the final status is written after earlier uploads finish.
 Upload failures are logged and exposed in the local job's `status_upload_error`
 until a later status upload succeeds. Held-out scoring remains serial.
 
-T1 timing records also include progress callback and other serial wall time,
-plus CUDA stream intervals sampled on the first batch and every 64 batches
-thereafter. The `cuda_profile_*_stream_seconds` fields are totals for those
-sampled batches, not the whole epoch; stream intervals may include idle time
-and add a synchronization for each sampled transfer.
-`cuda_profile_transfer_sync_wait_seconds` measures the host wait for those
-sampled transfer synchronizations. The `cuda_host_forward_seconds`,
-`cuda_host_backward_seconds`, and `cuda_host_optimizer_seconds` fields measure
-host elapsed time in those calls for the entire epoch; these can include
-implicit waits, not just CPU execution. `cuda_host_compute_sync_wait_seconds`
-measures the host wait in the explicit per-batch device synchronization.
-These host measurements are components of `gpu_compute_seconds`, not additional
-time to add to it. Transfer calls may also block and are in `transfer_seconds`.
+T1 training keeps detached batch losses on the GPU and reads their weighted
+mean once per epoch. CUDA timing records include progress callback and other
+serial wall time, plus stream intervals sampled on the first batch and every
+64 batches thereafter. The `cuda_profile_*_stream_seconds` fields are totals
+for those sampled batches, not the whole epoch; stream intervals may include
+idle time. Samples are read after the epoch loss readback rather than
+synchronizing each sampled batch.
+
+`cuda_compute_host_seconds` measures host time submitting compute work and
+replaces the old synchronized `gpu_compute_seconds`. The
+`cuda_host_forward_seconds`, `cuda_host_backward_seconds`, and
+`cuda_host_optimizer_seconds` fields measure host time in those calls and are
+components of `cuda_compute_host_seconds`. These values can include implicit
+waits, not just CPU execution. `cuda_loss_readback_seconds` is part of
+`loss_reporting_seconds` and includes waiting for pending GPU work at the end
+of the epoch. Transfers may also wait for earlier GPU work, so neither the
+host compute nor transfer timings are directly comparable with older records.
 
 The print detection trainer also gathers patches from sliding-window views.
 The contextual cleanup trainer uses views for interior patches and retains

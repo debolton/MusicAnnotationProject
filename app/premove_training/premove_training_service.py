@@ -444,13 +444,11 @@ def t1_batch_progress(report, epoch, batches):
 
 
 class _T1CudaProfile:
-    """Sample CUDA stream intervals without retaining per-batch events."""
+    """Sample CUDA stream intervals until the epoch's loss readback completes."""
     def __init__(self, cuda):
         self.cuda = cuda
         self.events = None
-        self.batches = 0
-        self.transfer = self.forward = self.backward = self.optimizer = 0.0
-        self.transfer_sync_wait = 0.0
+        self.samples = []
 
     def start(self, batch):
         if (batch - 1) % T1_CUDA_PROFILE_INTERVAL:
@@ -466,29 +464,22 @@ class _T1CudaProfile:
     def transfer_complete(self):
         if self.events is not None:
             self.events[1].record()
-            started = time.perf_counter()
-            self.events[1].synchronize()
-            self.transfer_sync_wait += time.perf_counter() - started
 
     def finish(self):
-        if self.events is None:
-            return
-        events = self.events
-        self.transfer += events[0].elapsed_time(events[1]) / 1000
-        self.forward += events[2].elapsed_time(events[3]) / 1000
-        self.backward += events[3].elapsed_time(events[4]) / 1000
-        self.optimizer += events[4].elapsed_time(events[5]) / 1000
-        self.batches += 1
+        if self.events is not None:
+            self.samples.append(self.events)
         self.events = None
 
     def fields(self):
-        return {'cuda_profile_batches': self.batches,
+        def seconds(start, end):
+            return round(sum(events[start].elapsed_time(events[end]) for events in self.samples) / 1000, 3)
+
+        return {'cuda_profile_batches': len(self.samples),
                 'cuda_profile_interval_batches': T1_CUDA_PROFILE_INTERVAL,
-                'cuda_profile_transfer_stream_seconds': round(self.transfer, 3),
-                'cuda_profile_transfer_sync_wait_seconds': round(self.transfer_sync_wait, 3),
-                'cuda_profile_forward_stream_seconds': round(self.forward, 3),
-                'cuda_profile_backward_stream_seconds': round(self.backward, 3),
-                'cuda_profile_optimizer_stream_seconds': round(self.optimizer, 3)}
+                'cuda_profile_transfer_stream_seconds': seconds(0, 1),
+                'cuda_profile_forward_stream_seconds': seconds(2, 3),
+                'cuda_profile_backward_stream_seconds': seconds(3, 4),
+                'cuda_profile_optimizer_stream_seconds': seconds(4, 5)}
 
 
 def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=None, models=None,
@@ -520,10 +511,11 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=No
             epoch_started = time.perf_counter()
             prepare_seconds = wait_seconds = transfer_seconds = compute_seconds = loss_seconds = 0.0
             progress_seconds = 0.0
-            forward_seconds = backward_seconds = optimizer_seconds = sync_seconds = 0.0
+            forward_seconds = backward_seconds = optimizer_seconds = 0.0
             cuda_profile = _T1CudaProfile(torch.cuda) if timing and device == 'cuda' else None
             net.train()
             total = 0.0
+            batch_losses = [] if device == 'cuda' else None
             order = rng.permutation(train)
             batches_total = (len(order) + T1_BATCH_SIZE - 1) // T1_BATCH_SIZE
             tick = time.perf_counter()
@@ -564,27 +556,33 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=No
                     if cuda_profile:
                         optimizer_seconds += time.perf_counter() - stage_started
                         cuda_profile.mark(5)
-                    if timing and device == 'cuda':
-                        stage_started = time.perf_counter()
-                        torch.cuda.synchronize()
-                        sync_seconds += time.perf_counter() - stage_started
                     compute_seconds += time.perf_counter() - tick
                     if cuda_profile:
                         cuda_profile.finish()
                     tick = time.perf_counter()
-                    total += float(loss) * len(labels)
+                    if batch_losses is not None:
+                        batch_losses.append(loss.detach())
+                    else:
+                        total += float(loss) * len(labels)
                     loss_seconds += time.perf_counter() - tick
                     tick = time.perf_counter()
                     batch_progress(number)
                     progress_seconds += time.perf_counter() - tick
                     previous = time.perf_counter()
+            if batch_losses is not None:
+                tick = time.perf_counter()
+                losses = torch.stack(batch_losses).to(dtype=torch.float64)
+                total = float(losses[:-1].sum() * T1_BATCH_SIZE
+                              + losses[-1] * (len(order) - (batches_total - 1) * T1_BATCH_SIZE))
+                readback_seconds = time.perf_counter() - tick
+                loss_seconds += readback_seconds
             if timing:
                 wall_seconds = time.perf_counter() - epoch_started
                 fields = {'epoch': epoch + 1, 'device': device,
                           'wall_seconds': round(wall_seconds, 3),
                           'patch_cpu_seconds': round(prepare_seconds, 3),
                           'transfer_seconds': round(transfer_seconds, 3),
-                          'gpu_compute_seconds' if device == 'cuda' else 'cpu_compute_seconds': round(compute_seconds, 3),
+                          'cuda_compute_host_seconds' if device == 'cuda' else 'cpu_compute_seconds': round(compute_seconds, 3),
                           'loss_reporting_seconds': round(loss_seconds, 3),
                           'progress_callback_seconds': round(progress_seconds, 3),
                           'timings_overlap': device == 'cuda'}
@@ -593,7 +591,7 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=No
                     fields.update(cuda_host_forward_seconds=round(forward_seconds, 3),
                                   cuda_host_backward_seconds=round(backward_seconds, 3),
                                   cuda_host_optimizer_seconds=round(optimizer_seconds, 3),
-                                  cuda_host_compute_sync_wait_seconds=round(sync_seconds, 3))
+                                  cuda_loss_readback_seconds=round(readback_seconds, 3))
                     fields['other_serial_seconds'] = round(
                         wall_seconds - wait_seconds - transfer_seconds - compute_seconds
                         - loss_seconds - progress_seconds, 3)
