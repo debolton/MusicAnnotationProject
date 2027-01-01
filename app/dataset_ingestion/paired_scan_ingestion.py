@@ -101,6 +101,13 @@ MAX_FILE = 35 * 1024 * 1024
 MAX_PAGES = 100
 MAX_PIXELS = 28_000_000
 ALLOWED = {'.png', '.jpg', '.jpeg', '.tif', '.tiff', '.bmp'}
+INTENDED_USES = {
+    'model_training',
+    'pprint_final_cnn',
+    'pprint_calibration',
+    'pprint_threshold',
+    'pprint_comparison',
+}
 PREFIX = 'paired_scan_evidence/v1'
 REG = {'max_feature_dimension': 1800, 'sift_features': 6000,
        'ratio_test': .75, 'ransac_threshold': 3.0,
@@ -222,6 +229,13 @@ def canonical(value) -> bytes:
 def ident(value: str) -> str:
     if not re.fullmatch(r'[a-f0-9]{32}', value):
         raise HTTPException(400, 'Invalid batch identifier')
+    return value
+
+
+def validate_intended_use(value: str) -> str:
+    value = str(value or '').strip()
+    if value not in INTENDED_USES:
+        raise HTTPException(422, 'Select a valid intended use')
     return value
 
 
@@ -460,12 +474,14 @@ async def preview_uploads(clean: Annotated[list[UploadFile], File()],
 
 @router.post('/batches')
 async def create_batch(name: Annotated[str, Form()], source_group: Annotated[str, Form()],
+                       intended_use: Annotated[str, Form()],
                        clean: Annotated[list[UploadFile], File()],
                        returned: Annotated[list[UploadFile], File()],
                        edition: Annotated[str, Form()] = '',
                        pairs: Annotated[str, Form()] = ''):
     if not (1 <= len(name.strip()) <= 120 and 1 <= len(source_group.strip()) <= 120):
         raise HTTPException(422, 'Batch name and source group required')
+    intended_use = validate_intended_use(intended_use)
     if not clean or not returned or len(clean) > MAX_PAGES or len(returned) > MAX_PAGES:
         raise HTTPException(422, 'Each set must contain 1 to 100 scans')
     sets = {}
@@ -518,6 +534,7 @@ async def create_batch(name: Annotated[str, Form()], source_group: Annotated[str
             record['files'][role].update({k: source[k] for k in ('source_name', 'source_page', 'source_sha256') if k in source})
         pages[stem] = record
     m = {'batch_id': batch_id, 'name': name.strip(), 'source_group': source_group.strip(),
+         'intended_use': intended_use,
          'edition': edition.strip()[:200], 'created_utc': utc(), 'state': 'DRAFT',
          'pages': pages, 'lock_id': None, 'storage_schema': 'paired-scans-s3-v1',
          'training_eligibility': 'NOT_REVIEWED'}
@@ -538,7 +555,8 @@ def list_batches():
         try:
             m = json.loads(read_obj(path))
             results.append({k: m[k] for k in ('batch_id', 'name', 'source_group',
-                                               'state', 'created_utc')} | {'pages': len(m['pages'])})
+                                               'state', 'created_utc')} |
+                           {'intended_use': m.get('intended_use'), 'pages': len(m['pages'])})
         except (ValueError, KeyError):
             continue
     return {'batches': sorted(results, key=lambda x: x['created_utc'], reverse=True)}
@@ -548,6 +566,7 @@ def list_batches():
 def get_batch(batch_id: str):
     m, _ = load_manifest(batch_id)
     return {k: m[k] for k in ('batch_id', 'name', 'source_group', 'edition', 'state', 'lock_id')} | {
+        'intended_use': m.get('intended_use'),
         'processing_state': m.get('processing_state','DRAFT'), 'statistics': batch_statistics(m), 'pages': [{'page': p, **{k: r[k] for k in ('status', 'registration', 'review', 'pair_id')},
                    'candidate_version': r.get('candidate_version'), 'failure': r.get('failure'), 'files': r.get('files'),
                      'registration_review': r.get('registration_review'), 'mask_revision': r.get('mask_revision'),
@@ -820,6 +839,7 @@ def review_page(batch_id: str, page: str, decision: Review):
 
 
 def lock_payload(batch_id, m):
+    intended_use = validate_intended_use(m.get('intended_use'))
     entries = []
     for page, r in sorted(m['pages'].items()):
         if r['status'] != 'REVIEWED' or not r['review'] or not r['review']['approved'] or not registration_accepted(r):
@@ -838,7 +858,8 @@ def lock_payload(batch_id, m):
                         'registration_review': r['registration_review'], 'mask_revision': r['mask_revision'],
                         'review': r['review']})
     return {'schema': 'paired-scans-v1', 'batch_id': batch_id,
-            'source_group': m['source_group'], 'edition': m['edition'],
+            'source_group': m['source_group'], 'intended_use': intended_use,
+            'edition': m['edition'],
             'pages': entries, 'registration_settings': REG}
 
 
@@ -897,6 +918,7 @@ def publish_batch(batch_id: str, request: Publish):
                     write_verified(dest, source, if_none=True)
             pair_id = digest(canonical({'page': page, 'files': files}))
             meta = {'pair_id': pair_id, 'page': page, 'source_group': m['source_group'],
+                    'intended_use': m['intended_use'],
                     'edition': m['edition'], 'registration': entry['registration'],
                     'review': entry['review'],
                     'registration_review': entry.get('registration_review'),
@@ -916,6 +938,7 @@ def publish_batch(batch_id: str, request: Publish):
                 write_verified(dest, metadata, if_none=True)
             m['pages'][page]['pair_id'] = pair_id
         marker = canonical({'lock_id': request.lock_id, 'pages': len(payload['pages']),
+                            'intended_use': m['intended_use'],
                             'dataset_release': False, 'model_training': False,
                             'schema': 'paired-scans-v1'})
         commit = f'{release}/COMMIT.json'
@@ -937,11 +960,12 @@ def publish_batch(batch_id: str, request: Publish):
 # Simplified workflow orchestration. Existing S3 objects and release contracts are retained.
 @router.post('/batches/process')
 async def import_and_process(name: Annotated[str, Form()], source_group: Annotated[str, Form()],
+                             intended_use: Annotated[str, Form()],
                              clean: Annotated[list[UploadFile], File()],
                              returned: Annotated[list[UploadFile], File()],
                              edition: Annotated[str, Form()] = '',
                              pairs: Annotated[str, Form()] = ''):
-    created = await create_batch(name, source_group, clean, returned, edition, pairs)
+    created = await create_batch(name, source_group, intended_use, clean, returned, edition, pairs)
     return request_processing(created['batch_id'])
 
 @router.post('/batches/{batch_id}/pages/{page}/retry-alignment')

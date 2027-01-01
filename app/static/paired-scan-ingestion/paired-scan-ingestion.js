@@ -3,6 +3,13 @@
 (() => {
   const BASE = '/api/paired-scan-ingestion';
   const $ = id => document.getElementById(id);
+  const INTENDED_USE_LABELS = {
+    model_training: 'General model training',
+    pprint_final_cnn: 'P-print Final CNN',
+    pprint_calibration: 'P-print calibration',
+    pprint_threshold: 'P-print threshold selection',
+    pprint_comparison: 'P-print incumbent comparison'
+  };
 
   const state = {
     batch: null,
@@ -158,7 +165,7 @@
     for (const batch of activeBatches) {
       select.add(
         new Option(
-          `${batch.name} (${batch.pages} pages, ${batch.state})`,
+          `${batch.name} · ${INTENDED_USE_LABELS[batch.intended_use] || 'Unspecified'} (${batch.pages} pages, ${batch.state})`,
           batch.batch_id
         )
       );
@@ -224,7 +231,7 @@
     ).length;
 
     $('psi-summary').textContent =
-      `${batch.name} · ${batch.source_group} · ` +
+      `${batch.name} · ${batch.source_group} · ${INTENDED_USE_LABELS[batch.intended_use] || 'Unspecified'} · ` +
       `${batch.pages.length} page(s) · ` +
       `${batch.state} · ${reviewedCount}/${batch.pages.length} reviewed · ` +
       `Processing: ${(batch.processing_state || 'DRAFT').replaceAll('_', ' ').toLowerCase()}` +

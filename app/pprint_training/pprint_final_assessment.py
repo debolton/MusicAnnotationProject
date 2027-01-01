@@ -322,8 +322,15 @@ def inspect_inputs(s3, bucket, run_id, evaluation_cohort_id):
     if any(c.get('role') != 'DEVELOPMENT_ONLY' for c in (dev, aux, evaluation)):
         raise ValueError('Only development-role cohorts may be used')
     groups = [set(frame.source_group.astype(str)) for frame in (dev_rows, aux_rows, rows)]
+    dev_uses = dev.get('source_group_intended_uses', {})
+    aux_uses = aux.get('source_group_intended_uses', {})
+    evaluation_uses = evaluation.get('source_group_intended_uses', {})
     if any(groups[i] & groups[j] for i, j in ((0, 1), (0, 2), (1, 2))):
         raise ValueError('Evaluation, training and auxiliary source groups must not overlap')
+    if any(dev_uses.get(group) not in cohorts.TRAINING_USES for group in groups[0]):
+        raise ValueError('Training cohort contains a source not designated for model training')
+    if any(evaluation_uses.get(group) != 'pprint_comparison' for group in groups[2]):
+        raise ValueError('Evaluation sources must be designated for P-print incumbent comparison')
     release_ids = [{r['dataset_id'] for r in group} for group in (dev_releases, aux_releases, releases)]
     if any(release_ids[i] & release_ids[j] for i, j in ((0, 1), (0, 2), (1, 2))):
         raise ValueError('Evaluation, training and auxiliary dataset releases must not overlap')
@@ -338,6 +345,9 @@ def inspect_inputs(s3, bucket, run_id, evaluation_cohort_id):
     selection = final._group_set(summary.get('threshold_groups'), 'threshold_groups')
     if calibration & selection or calibration | selection != groups[1]:
         raise ValueError('Final auxiliary group roster differs from its cohort')
+    if (any(aux_uses.get(group) != 'pprint_calibration' for group in calibration)
+            or any(aux_uses.get(group) != 'pprint_threshold' for group in selection)):
+        raise ValueError('Auxiliary sources do not match their calibration/threshold designations')
     return summary, commit, hashlib.sha256(commit_bytes).hexdigest(), aux_releases, aux_rows, releases, rows
 
 

@@ -54,8 +54,10 @@ def releases(monkeypatch):
             'commit_sha256': f'commit-{letter}', 'lock_sha256': f'lock-{letter}',
             'observable_lock': {'pages': [{
                 'page': 'page-0001', 'source_group': group,
+                'intended_use': 'model_training',
                 'observable_semantic_hashes': {'obs': image_digest(index)},
             }]},
+            'source_group_purposes': {group: 'model_training'},
         }
     monkeypatch.setattr(cohorts, 'committed', lambda s3, bucket, dataset_id: result[dataset_id])
     return result
@@ -65,6 +67,7 @@ def test_same_page_names_with_different_contents_create_and_reload(releases):
     s3 = Storage()
     result = cohorts.create(s3, 'bucket', list(releases))
     assert result['pages'] == 3
+    assert set(result['source_group_intended_uses'].values()) == {'model_training'}
     definition, _, stable, eligible = cohorts.load(s3, 'bucket', result['cohort_id'])
     assert definition['pages'] == 3
     assert len(stable[['dataset_id', 'page']].drop_duplicates()) == 3
@@ -136,6 +139,7 @@ def test_cohort_reads_and_verifies_committed_content_identities(monkeypatch):
         ])
         lock = {'patch': 33, 'channels': ['obs'], 'pages': [{
             'page': 'page-0001', 'source_group': group,
+            'intended_use': 'model_training',
             'observable_semantic_hashes': {'obs': image_digest(index)},
         }]}
         manifest = {'status': 'BUILD_COMPLETE_TRAINING_BLOCKED', 'eligible': 2, 'development_only': True}

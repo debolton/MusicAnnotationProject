@@ -144,7 +144,8 @@ def generate(roster_json, checkpoint, operator_path, print_bundle,
             if ('/' in page or '\\' in page or page in ('', '.', '..')
                     or row.get('role') != 'PAIRED_HITL_DEVELOPMENT'
                     or row.get('review_approved') is not True
-                    or not row.get('source_group')):
+                    or not row.get('source_group')
+                    or row.get('intended_use') != 'model_training'):
                 raise RuntimeError(f'{page}: invalid reviewed-page roster')
             if sha256_file(row['reviewed_mask']) != row.get('reviewed_mask_sha256'):
                 raise RuntimeError(f'{page}: reviewed mask hash mismatch')
@@ -168,6 +169,7 @@ def generate(roster_json, checkpoint, operator_path, print_bundle,
             audit.append({
                 'page': page,
                 'source_group': row['source_group'],
+                'intended_use': row['intended_use'],
                 'observed_sha256': sha256_file(row['observed']),
                 'reviewed_mask_sha256': row['reviewed_mask_sha256'],
                 'outputs': {p.name: sha256_file(p) for p in sorted(target.iterdir())},

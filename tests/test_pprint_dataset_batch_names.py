@@ -83,13 +83,14 @@ def test_dataset_listing_uses_verified_batch_provenance_and_preserves_legacy(mon
             return {'Body': io.BytesIO(raw), 'ContentLength': len(raw)}
 
     monkeypatch.setattr(trainer_routes, 'connection', lambda: (S3(), 'bucket'))
-    monkeypatch.setattr(cohorts, 'discoverable_details', lambda s3, bucket, dataset_id: {'pages': ['Page Alpha']})
+    monkeypatch.setattr(cohorts, 'discoverable_details', lambda s3, bucket, dataset_id: {
+        'pages': ['Page Alpha'], 'source_group_intended_uses': {}})
     result = trainer_routes.datasets()
 
     assert result['datasets'] == [direct, reconciled, legacy, unverified]
     assert result['dataset_details'] == [
-        {'dataset_id': direct, 'pages': ['Page Alpha'], 'batch_name': 'Winter scans'},
-        {'dataset_id': reconciled, 'pages': ['Page Alpha'], 'batch_name': 'Summer scans'},
-        {'dataset_id': legacy, 'pages': ['Page Alpha'], 'batch_name': None},
-        {'dataset_id': unverified, 'pages': ['Page Alpha'], 'batch_name': None},
+        {'dataset_id': direct, 'pages': ['Page Alpha'], 'source_group_intended_uses': {}, 'batch_name': 'Winter scans'},
+        {'dataset_id': reconciled, 'pages': ['Page Alpha'], 'source_group_intended_uses': {}, 'batch_name': 'Summer scans'},
+        {'dataset_id': legacy, 'pages': ['Page Alpha'], 'source_group_intended_uses': {}, 'batch_name': None},
+        {'dataset_id': unverified, 'pages': ['Page Alpha'], 'source_group_intended_uses': {}, 'batch_name': None},
     ]

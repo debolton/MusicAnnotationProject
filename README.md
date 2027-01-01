@@ -142,6 +142,13 @@ Tiled proposals require explicit visual acceptance; if unsuccessful or rejected,
 manual registration rescue remains available. Existing failed draft pages can
 be queued for the tiled attempt from the review page.
 
+When creating a batch, select its intended use rather than encoding it in the
+batch name. General model training sources can feed the other training paths;
+P-print sources can be marked for Final CNN training, calibration, threshold
+selection, or incumbent comparison. Calibration, threshold, and comparison
+sources are recorded in the immutable release and blocked from training
+cohorts; P-print final assessments require comparison-designated sources.
+
 # Music Annotation Removal Tool - HF-06.1 Alpha
 
 Bug fixes. 

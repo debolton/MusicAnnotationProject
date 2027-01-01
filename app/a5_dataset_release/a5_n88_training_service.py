@@ -66,7 +66,8 @@ def _label_release(s3, bucket, release_id):
     manifest = json.loads(_get(s3, bucket, base + 'manifest.json', files['manifest.json']))
     if (manifest.get('schema') != 'a5-n88-provisional-labels-v1'
             or manifest.get('training_ready') is not False
-            or manifest.get('labels_are_provisional') is not True):
+            or manifest.get('labels_are_provisional') is not True
+            or manifest.get('intended_use') != 'model_training'):
         raise ValueError(f'{release_id}: not a provisional N88 label release')
     channel_schema = json.loads(_get(s3, bucket, base + 'channel_schema.json',
                                     files['channel_schema.json']))

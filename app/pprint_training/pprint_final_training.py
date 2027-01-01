@@ -63,10 +63,19 @@ def inspect_inputs(s3, bucket, development_cohort_id, auxiliary_cohort_id,
         raise ValueError('Only development-role cohorts may be used for final training')
     dev_groups = set(dev_eligible.source_group.astype(str))
     aux_groups = set(aux_eligible.source_group.astype(str))
+    dev_uses = dev.get('source_group_intended_uses', {})
+    aux_uses = aux.get('source_group_intended_uses', {})
+    if any(not isinstance(dev_uses.get(group), str)
+           or dev_uses.get(group) not in cohort.TRAINING_USES for group in dev_groups):
+        raise ValueError('Final CNN cohort includes sources not designated for model training')
     if dev_groups & aux_groups:
         raise ValueError('Development and auxiliary source groups overlap')
     if calibration_set | threshold_set != aux_groups:
         raise ValueError('Assign every auxiliary source group to exactly one role')
+    if any(aux_uses.get(group) != 'pprint_calibration' for group in calibration_set):
+        raise ValueError('Calibration groups must be designated for P-print calibration')
+    if any(aux_uses.get(group) != 'pprint_threshold' for group in threshold_set):
+        raise ValueError('Threshold groups must be designated for P-print threshold selection')
     if set(stable.source_group.astype(str)) != dev_groups:
         raise ValueError('Every development source group must have stable training samples')
     if set(stable.label.unique()) != {0, 1}:

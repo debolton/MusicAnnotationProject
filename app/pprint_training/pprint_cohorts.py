@@ -5,6 +5,9 @@ DATASETS='music_annotation_evidence/v89_p_print/datasets/'
 RUNS='music_annotation_evidence/v89_p_print/training_runs/'
 COHORTS='music_annotation_evidence/v89_p_print/cohorts/'
 HEX=re.compile('^[a-f0-9]{64}$')
+INTENDED_USES={'model_training','pprint_final_cnn','pprint_calibration',
+               'pprint_threshold','pprint_comparison'}
+TRAINING_USES={'model_training','pprint_final_cnn'}
 from app.common import canonical_json as canonical, sha256_bytes as sha
 def get(s3,bucket,key,expected=None):
     obj=s3.get_object(Bucket=bucket,Key=key)
@@ -35,6 +38,28 @@ def committed(s3,bucket,id):
         if not df.label.isin([0,1] if name.startswith('stable') else [0,1,2]).all():raise ValueError('Invalid label')
         frames.append(df)
     stable,eligible=frames
+    source_group_purposes={}
+    lock_pages=lock.get('pages')
+    if not isinstance(lock_pages,list) or not lock_pages:
+        raise ValueError(f'{id}: source-purpose provenance missing')
+    pages_by_name={}
+    for record in lock_pages:
+        if not isinstance(record,dict):
+            raise ValueError(f'{id}: invalid source-purpose provenance')
+        page=record.get('page')
+        group=record.get('source_group')
+        purpose=record.get('intended_use')
+        if (not isinstance(page,str) or not page or page in pages_by_name
+                or not isinstance(group,str) or not group
+                or not isinstance(purpose,str) or purpose not in INTENDED_USES):
+            raise ValueError(f'{id}: invalid source-purpose provenance')
+        pages_by_name[page]=(group,purpose)
+        previous=source_group_purposes.setdefault(group,purpose)
+        if previous!=purpose:
+            raise ValueError(f'{id}: source group has conflicting intended uses')
+    for page,group in eligible[['page','source_group']].drop_duplicates().itertuples(index=False,name=None):
+        if pages_by_name.get(str(page), (None,None))[0]!=str(group):
+            raise ValueError(f'{id}/{page}: source-purpose identity mismatch')
     if not set(zip(stable.page,stable.y,stable.x)).issubset(set(zip(eligible.page,eligible.y,eligible.x))):raise ValueError('Stable not eligible')
     columns=['page','y','x','source_group','label']
     matched=stable[columns].merge(eligible[columns],on=['page','y','x'],how='left',
@@ -45,7 +70,7 @@ def committed(s3,bucket,id):
         raise ValueError('Page belongs to multiple source groups')
     for page in eligible.page.unique():
         if f'observable_channel_cache/{page}/observable_channels.npz' not in files:raise ValueError('Missing page archive')
-    return {'dataset_id':id,'commit_sha256':sha(raw),'lock_sha256':files['observable_lock.json'],'manifest':manifest,'files':files,'stable':stable,'eligible':eligible,'observable_lock':lock}
+    return {'dataset_id':id,'commit_sha256':sha(raw),'lock_sha256':files['observable_lock.json'],'manifest':manifest,'files':files,'stable':stable,'eligible':eligible,'observable_lock':lock,'source_group_purposes':source_group_purposes}
 def discoverable(s3,bucket,id):
     return discoverable_details(s3,bucket,id) is not None
 
@@ -66,10 +91,18 @@ def discoverable_details(s3,bucket,id):
     if lock.get('patch')!=33 or tuple(lock.get('channels',[]))!=CHANNELS:return None
     pages=lock.get('pages')
     page_names=[]
+    source_group_purposes={}
     if isinstance(pages,list):
         page_names=[page['page'] for page in pages
                     if isinstance(page,dict) and isinstance(page.get('page'),str)]
-    return {'pages':page_names}
+        for page in pages:
+            if (not isinstance(page,dict) or not isinstance(page.get('source_group'),str)
+                    or not isinstance(page.get('intended_use'),str)):
+                continue
+            group,purpose=page['source_group'],page['intended_use']
+            if purpose in INTENDED_USES:
+                source_group_purposes[group]=purpose
+    return {'pages':page_names,'source_group_intended_uses':source_group_purposes}
 
 def observed_page_hashes(dataset_id, eligible, lock):
     pages=lock.get('pages') if isinstance(lock,dict) else None
@@ -95,8 +128,12 @@ def assemble(s3,bucket,ids,*,check_duplicate_content=True):
     if not isinstance(ids,list) or not 1<=len(ids)<=100 or len(ids)!=len(set(ids)):raise ValueError('Distinct releases required')
     releases=[committed(s3,bucket,id) for id in sorted(ids)]
     # Lock hashes identify different releases; compare schema above instead.
-    stable=[];eligible=[];pages=set();observations={}
+    stable=[];eligible=[];pages=set();observations={};source_group_purposes={}
     for r in releases:
+        for group,purpose in r['source_group_purposes'].items():
+            previous=source_group_purposes.setdefault(group,purpose)
+            if previous!=purpose:
+                raise ValueError(f'Conflicting intended uses for source group {group}')
         for name,target in [('stable',stable),('eligible',eligible)]:
             df=r[name].copy();df['dataset_id']=r['dataset_id'];target.append(df)
         for page in r['eligible'].page.unique():
@@ -111,7 +148,7 @@ def assemble(s3,bucket,ids,*,check_duplicate_content=True):
     groups=s.source_group.nunique()
     if groups<3:raise ValueError(f'At least 3 distinct source groups with stable training samples are required; selected datasets contain {groups}. Different datasets can share a source group. Inspect each dataset and add releases from independent source groups.')
     if set(s.label.unique())!={0,1}:raise ValueError('Both classes required')
-    definition={'schema':'pprint-cohort-v1','datasets':[{'dataset_id':r['dataset_id'],'commit_sha256':r['commit_sha256'],'observable_lock_sha256':r['lock_sha256']} for r in releases], 'pages':len(pages),'source_groups':int(s.source_group.nunique()),'stable_samples':len(s),'eligible_pixels':len(e),'role':'DEVELOPMENT_ONLY','no_array_copy':True}
+    definition={'schema':'pprint-cohort-v1','datasets':[{'dataset_id':r['dataset_id'],'commit_sha256':r['commit_sha256'],'observable_lock_sha256':r['lock_sha256']} for r in releases], 'pages':len(pages),'source_groups':int(s.source_group.nunique()),'source_group_intended_uses':dict(sorted(source_group_purposes.items())),'stable_samples':len(s),'eligible_pixels':len(e),'role':'DEVELOPMENT_ONLY','no_array_copy':True}
     return sha(canonical(definition)),definition,releases,s,e
 def create(s3,bucket,ids):
     cid,definition,*_=assemble(s3,bucket,ids);key=COHORTS+cid+'/cohort.json';raw=canonical(definition)
@@ -129,3 +166,10 @@ def load(s3,bucket,cid):
     got,rebuilt,releases,s,e=assemble(s3,bucket,[x['dataset_id'] for x in d['datasets']],check_duplicate_content=False)
     if got!=cid or rebuilt!=d:raise ValueError('Cohort changed')
     return d,releases,s,e
+
+def assert_training_purposes(definition):
+    uses=definition.get('source_group_intended_uses',{})
+    if (not isinstance(uses,dict) or not uses
+            or any(not isinstance(purpose,str) or purpose not in TRAINING_USES
+                   for purpose in uses.values())):
+        raise ValueError('Training cohort contains sources reserved for calibration, threshold selection, or comparison')

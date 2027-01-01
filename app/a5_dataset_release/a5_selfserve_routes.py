@@ -139,6 +139,7 @@ def publish_n87(req: Pages):
         for page_index, page in enumerate(sorted(req.pages)):
             m = native.metadata(s3, bucket, req.lock_id, page)
             native.approved(m, page)
+            native.require_intended_use(m, {'model_training'})
             registration = locked_pages[page].get('registration_review') or {}
             if (registration.get('accepted') is not True
                     or registration.get('aligned_sha256') != m['files'].get('returned_aligned.png')
@@ -156,7 +157,7 @@ def publish_n87(req: Pages):
                 'page': page, 'observed': str(observed),
                 'reviewed_mask': str(seed),
                 'reviewed_mask_sha256': m['files']['authoritative_mask.png'],
-                'source_group': m['source_group'],
+                'source_group': m['source_group'], 'intended_use': m['intended_use'],
                 'role': 'PAIRED_HITL_DEVELOPMENT', 'review_approved': True,
             })
         rp = root / 'roster.json'
@@ -186,6 +187,7 @@ def publish_n87(req: Pages):
             (out / 'source_identity.json').write_text(json.dumps({
                 'source_lock': req.lock_id, 'selected_pages': sorted(req.pages), 'post_lock_truth': False,
                 'training_authorised': False, 'observable_only_inputs': True,
+                'intended_use': 'model_training',
             }))
             identity = sha((req.lock_id + uuid.uuid4().hex).encode())
             publish(s3, bucket, N87 + identity + '/', out)
@@ -212,6 +214,13 @@ def build_n88(req: Release):
         root = Path(tmp)
         src = root / 'source'
         restore(s3, bucket, N87 + req.release_id + '/', src)
+        source_manifest = json.loads((src / 'manifest.json').read_text())
+        source_pages = source_manifest.get('pages')
+        if (not isinstance(source_pages, list) or not source_pages
+                or any(not isinstance(row, dict)
+                       or row.get('intended_use') != 'model_training'
+                       for row in source_pages)):
+            raise HTTPException(409, 'N87 source is not designated for general model training')
         out = root / 'output'
         out.mkdir()
         cache = out / 'observable_channel_cache'
@@ -312,6 +321,12 @@ def build_n88_provisional_labels(req: Release):
         restore(s3, bucket, N87 + req.release_id + '/', src)
         identity = json.loads((src / 'source_identity.json').read_text())
         manifest = json.loads((src / 'manifest.json').read_text())
+        if (not isinstance(manifest.get('pages'), list)
+                or not manifest['pages']
+                or any(row.get('intended_use') != 'model_training'
+                       for row in manifest['pages'] if isinstance(row, dict))
+                or any(not isinstance(row, dict) for row in manifest['pages'])):
+            raise HTTPException(409, 'N87 source is not designated for general model training')
         lock, pages = identity.get('source_lock'), identity.get('selected_pages')
         records = manifest.get('pages')
         if 'selected_pages' not in identity and isinstance(records, list) and all(
@@ -350,6 +365,7 @@ def build_n88_provisional_labels(req: Release):
             page = record['page']
             m = native.metadata(s3, bucket, lock, page)
             native.approved(m, page)
+            native.require_intended_use(m, {'model_training'})
             locked = locked_by_page[page]
             if (m['files'] != locked.get('files')
                     or m['source_group'] != source_lock.get('source_group')
@@ -465,6 +481,7 @@ def build_n88_provisional_labels(req: Release):
             })
         if not training_rows:
             result = {'status': 'NO_SUPERVISED_PAGES', 'source_n87_release': req.release_id,
+                      'intended_use': 'model_training',
                       'pages': [], 'skipped_pages': skipped_pages, 'training_ready': False}
             s3.put_object(
                 Bucket=bucket, Key=N88_LABEL_OUTCOMES + req.release_id + '.json',
@@ -479,6 +496,7 @@ def build_n88_provisional_labels(req: Release):
         result = {
             'schema': 'a5-n88-provisional-labels-v1',
             'source_n87_release': req.release_id, 'source_lock': lock,
+            'intended_use': 'model_training',
             'n87_model_identity': {
                 'checkpoint_sha256': manifest.get('checkpoint_sha256'),
                 'v89_operator_sha256': manifest.get('v89_operator_sha256'),

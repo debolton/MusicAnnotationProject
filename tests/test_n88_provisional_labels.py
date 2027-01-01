@@ -102,7 +102,8 @@ def make_source(with_registration_review=False, page='page1', source_group='grou
     }
     files = {name: routes.sha(data) for name, data in inputs.items()}
     meta = {
-        'page': page, 'source_group': source_group, 'files': files,
+        'page': page, 'source_group': source_group,
+        'intended_use': 'model_training', 'files': files,
         'review': {'approved': True, 'mask_sha256': files['authoritative_mask.png']},
     }
     entry = {'page': page, 'files': files, 'review': meta['review']}
@@ -114,7 +115,8 @@ def make_source(with_registration_review=False, page='page1', source_group='grou
             'homography_sha256': files['homography.json'],
         }
     payload = {'schema': 'paired-scans-v1', 'batch_id': batch_id,
-               'source_group': source_group, 'pages': [entry]}
+               'source_group': source_group, 'intended_use': 'model_training',
+               'pages': [entry]}
     lock = routes.sha(json.dumps(payload, sort_keys=True, separators=(',', ':'),
                                   ensure_ascii=False).encode())
     batch_base = native.PREFIX.removesuffix('releases/') + 'batches/' + batch_id + '/'
@@ -127,6 +129,7 @@ def make_source(with_registration_review=False, page='page1', source_group='grou
     pair_base = native.release_prefix(lock)
     s3.objects[pair_base + 'COMMIT.json'] = json.dumps({
         'schema': 'paired-scans-v1', 'lock_id': lock, 'pages': 1,
+        'intended_use': 'model_training',
     }).encode()
     s3.objects[pair_base + 'pages/' + page + '/metadata.json'] = json.dumps(meta).encode()
     for name, data in inputs.items():
@@ -134,9 +137,11 @@ def make_source(with_registration_review=False, page='page1', source_group='grou
     a1 = png(observed)
     manifest = {
         'schema': 'a5-n87-a1-evidence-v3', 'clean_truth_read': False, 'model_training': False,
+        'intended_use': 'model_training',
         'checkpoint_sha256': 'd' * 64, 'v89_operator_sha256': 'e' * 64,
         'n87_settings': {'conf': 0.20},
         'pages': [{'page': page, 'source_group': source_group,
+                   'intended_use': 'model_training',
                    'observed_sha256': files['returned_aligned.png'],
                    'reviewed_mask_sha256': files['authoritative_mask.png'],
                    'outputs': {'arrays.npz': routes.sha(npz.getvalue()),
@@ -145,7 +150,8 @@ def make_source(with_registration_review=False, page='page1', source_group='grou
     source = {
         'source_identity.json': json.dumps({'source_lock': lock, 'selected_pages': [page],
                                              'post_lock_truth': False,
-                                             'training_authorised': False}).encode(),
+                                             'training_authorised': False,
+                                             'intended_use': 'model_training'}).encode(),
         'manifest.json': json.dumps(manifest).encode(),
         page + '/observed.png': inputs['returned_aligned.png'],
         page + '/reviewed_seed.png': inputs['authoritative_mask.png'],

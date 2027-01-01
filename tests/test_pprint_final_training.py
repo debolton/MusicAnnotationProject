@@ -50,8 +50,10 @@ def test_cohort_counts_source_groups_not_datasets(monkeypatch, groups, accepted)
                              for label in (0, 1)])
         releases[dataset_id] = {'dataset_id': dataset_id, 'stable': rows, 'eligible': rows,
                                 'commit_sha256': 'commit', 'lock_sha256': 'lock',
+                                'source_group_purposes': {group: 'model_training'},
                                 'observable_lock': {'pages': [{
                                     'page': f'p{index}', 'source_group': group,
+                                    'intended_use': 'model_training',
                                     'observable_semantic_hashes': {
                                         'obs': hashlib.sha256(f'p{index}'.encode()).hexdigest()
                                     }
@@ -88,7 +90,10 @@ def inputs(monkeypatch):
                 for group in groups for x, label in enumerate([1] * 32 + [0, 2])]
         eligible = pd.DataFrame(rows)
         stable = eligible[eligible.label.isin([0, 1])].copy()
-        pages = [{'page': group, 'source_group': group,
+        uses = ({group: 'pprint_final_cnn' for group in groups} if cid == DEV else
+                {group: ('pprint_calibration' if group.startswith('cal') else 'pprint_threshold')
+                 for group in groups})
+        pages = [{'page': group, 'source_group': group, 'intended_use': uses[group],
                   'observable_semantic_hashes': {'obs': hashlib.sha256(group.encode()).hexdigest()}}
                  for group in groups]
         lock = json.dumps({'pages': pages}).encode()
@@ -96,7 +101,8 @@ def inputs(monkeypatch):
         s3.objects[cohorts.DATASETS + ds + '/observable_lock.json'] = lock
         release = {'dataset_id': ds, 'files': files, 'eligible': eligible.drop(columns='dataset_id')}
         releases.append(release)
-        frames[cid] = ({'role': 'DEVELOPMENT_ONLY'}, [release], stable, eligible)
+        frames[cid] = ({'role': 'DEVELOPMENT_ONLY', 'source_group_intended_uses': uses},
+                       [release], stable, eligible)
     monkeypatch.setattr(cohorts, 'load', lambda s3, bucket, cid: frames[cid])
     monkeypatch.setattr(pprint_v82f_assessment, 'verify_oof_frame', lambda *args: args[-1])
     base = cohorts.RUNS + RUN + '/'
@@ -139,6 +145,14 @@ def test_preflight_rejects_overlaps_and_incomplete_assignment(inputs):
         final.inspect_inputs(s3, 'bucket', DEV, AUX, ['calA'], ['calA', 'select'], RUN)
     with pytest.raises(ValueError, match='Assign every'):
         final.inspect_inputs(s3, 'bucket', DEV, AUX, ['calA'], ['select'], RUN)
+
+
+def test_preflight_requires_calibration_and_threshold_ingestion_purposes(inputs):
+    s3, frames, _ = inputs
+    aux_definition = frames[AUX][0]
+    aux_definition['source_group_intended_uses']['calA'] = 'pprint_threshold'
+    with pytest.raises(ValueError, match='Calibration groups must be designated'):
+        final.inspect_inputs(s3, 'bucket', DEV, AUX, ['calA', 'calB'], ['select'], RUN)
 
 
 def test_preflight_rejects_same_observation_under_different_group(inputs):
@@ -246,12 +260,15 @@ def final_assessment(inputs):
     ])
     lock = json.dumps({'pages': [{
         'page': 'test', 'source_group': 'evaluation',
+        'intended_use': 'pprint_comparison',
         'observable_semantic_hashes': {'obs': hashlib.sha256(b'test').hexdigest()},
     }]}).encode()
     s3.objects[cohorts.DATASETS + dataset_id + '/observable_lock.json'] = lock
     release = {'dataset_id': dataset_id, 'files': {'observable_lock.json': hashlib.sha256(lock).hexdigest()},
                'eligible': rows.drop(columns='dataset_id')}
-    frames[EVALUATION] = ({'role': 'DEVELOPMENT_ONLY'}, [release], rows[rows.label != 2], rows)
+    frames[EVALUATION] = ({'role': 'DEVELOPMENT_ONLY',
+                           'source_group_intended_uses': {'evaluation': 'pprint_comparison'}},
+                          [release], rows[rows.label != 2], rows)
     summary = {'schema': 'pprint-final-development-v1', 'run_id': FINAL_RUN,
                'status': 'FINAL_DEVELOPMENT_SCORED', 'development_cohort_id': DEV,
                'auxiliary_cohort_id': AUX, 'training_groups': ['devA', 'devB', 'devC'],

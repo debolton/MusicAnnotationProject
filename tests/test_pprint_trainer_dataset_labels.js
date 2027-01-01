@@ -35,9 +35,12 @@ test('trainer shows batch and page names and preserves dataset IDs in checkbox v
   const fourthId = 'd'.repeat(64);
   const fifthId = 'e'.repeat(64);
   const datasetDetails = [
-    {dataset_id: firstId, batch_name: ' Winter scans ', pages: ['Page Alpha']},
-    {dataset_id: secondId, batch_name: 'Winter scans', pages: ['Page Alpha']},
-    {dataset_id: thirdId, batch_name: 'Summer scans', pages: ['Page Alpha', 'Page Beta', 'Page Gamma', 'Page Delta']},
+    {dataset_id: firstId, batch_name: ' Winter scans ', pages: ['Page Alpha'],
+      source_group_intended_uses: {alpha: 'pprint_final_cnn'}},
+    {dataset_id: secondId, batch_name: 'Winter scans', pages: ['Page Alpha'],
+      source_group_intended_uses: {beta: 'pprint_final_cnn'}},
+    {dataset_id: thirdId, batch_name: 'Summer scans', pages: ['Page Alpha', 'Page Beta', 'Page Gamma', 'Page Delta'],
+      source_group_intended_uses: {gamma: 'pprint_calibration'}},
     {dataset_id: fourthId, pages: ['Historical page']},
     {dataset_id: fifthId, batch_name: ' ', pages: []}
   ];
@@ -83,11 +86,11 @@ test('trainer shows batch and page names and preserves dataset IDs in checkbox v
   const labels = getElement('dataset-list').children;
   assert.deepEqual(
     labels.map(label => label.children[1].textContent),
-    [`Dataset ${fifthId.slice(0, 8)}`,
-      'Historical page',
-      'Summer scans · Page Alpha, Page Beta, Page Gamma +1 more',
-      `Winter scans · Page Alpha · ${firstId.slice(-8)}`,
-      `Winter scans · Page Alpha · ${secondId.slice(-8)}`,
+    [`Purpose unspecified · Dataset ${fifthId.slice(0, 8)}`,
+      'Purpose unspecified · Historical page',
+      'Summer scans · P-print calibration · Page Alpha, Page Beta, Page Gamma +1 more',
+      `Winter scans · P-print Final CNN · Page Alpha · ${firstId.slice(-8)}`,
+      `Winter scans · P-print Final CNN · Page Alpha · ${secondId.slice(-8)}`,
     ]
   );
   assert.deepEqual(
