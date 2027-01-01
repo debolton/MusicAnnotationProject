@@ -9,8 +9,8 @@ class StreamingPageProvider:
         self.s3=s3;self.bucket=bucket;self.prefix=prefix;self.lookup=lookup
         self.channels=tuple(channels);self.padded=padded;self.patches=patches
         self.cancel=should_cancel;self.progress=progress
-        self.memory_limit=int(os.getenv('PPRINT_PAGE_MEMORY_LIMIT_MB','1024'))*1024*1024
-        self.max_pages=max(1,int(os.getenv('PPRINT_MAX_RESIDENT_PAGES','10')))
+        self.memory_limit=int(os.getenv('PPRINT_PAGE_MEMORY_LIMIT_MB','2048'))*1024*1024
+        self.max_pages=max(1,int(os.getenv('PPRINT_MAX_RESIDENT_PAGES','64')))
         self.disk_limit=int(os.getenv('PPRINT_PADDED_DISK_LIMIT_MB','4096'))*1024*1024
         if self.disk_limit<=0:raise ValueError('PPRINT_PADDED_DISK_LIMIT_MB must be positive')
         self.disk_pages=OrderedDict();self.disk_bytes=0
