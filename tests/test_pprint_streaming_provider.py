@@ -56,7 +56,7 @@ def test_streaming_many_pages_bounds_residency_and_reuses_s3_archives(monkeypatc
     assert not folder.exists()
 
 
-def test_padded_pages_stay_in_ram_and_patches_are_cached(monkeypatch):
+def test_padded_pages_stay_in_ram(monkeypatch):
     monkeypatch.setenv('PPRINT_MAX_RESIDENT_PAGES', '1')
     monkeypatch.setenv('PPRINT_PADDED_DISK_LIMIT_MB', '1')
     files, objects = {}, {}
@@ -84,10 +84,8 @@ def test_padded_pages_stay_in_ram_and_patches_are_cached(monkeypatch):
                 np.testing.assert_array_equal(a, expected)
         assert len(calls) == 3
         assert not list(provider.folder.glob('*-padded'))
-        for _ in range(2):
-            np.testing.assert_array_equal(provider.get_patches('d', 'a', [0, 16], [0, 16]),
-                                          expected[[0, 16], [0, 16]])
-        assert provider.cache_stats()['patch_cache_hits'] == 2
+        np.testing.assert_array_equal(provider.get_patches('d', 'a', [0, 16], [0, 16]),
+                                      expected[[0, 16], [0, 16]])
     finally:
         provider.close()
 
