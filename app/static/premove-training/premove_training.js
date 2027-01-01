@@ -203,7 +203,9 @@
     if (d.fold) parts.push(`fold ${d.fold}/${d.folds_total}`);
     if (d.epochs_total && trainingEpoch) parts.push(`epoch ${d.epoch}/${d.epochs_total}`);
     if (trainingEpoch && d.batches) parts.push(`batch ${d.batch || 0}/${d.batches}`);
-    if (trainingEpoch && d.latest_loss != null && d.epoch) parts.push('loss ' + Number(d.latest_loss).toFixed(4));
+    if (trainingEpoch && d.latest_loss != null && d.epoch) {
+      parts.push((d.stage === 'training_batch' ? 'last epoch loss ' : 'loss ') + Number(d.latest_loss).toFixed(4));
+    }
     if (d.progress_percent !== undefined) parts.push(d.progress_percent + '%');
     if (d.candidates) parts.push(`${d.candidates.toLocaleString()} candidates, ${d.source_groups} groups`);
     if (d.warning) parts.push('WARNING: ' + d.warning);

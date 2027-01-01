@@ -395,36 +395,41 @@ def page_stacks(frame, pages):
     return stacks
 
 
-def gather(frame, stacks, index):
+def patch_views(stacks):
+    return {key: np.lib.stride_tricks.sliding_window_view(stack, (PATCH, PATCH), axis=(1, 2))
+            for key, stack in stacks.items()}
+
+
+def gather(frame, views, index):
     """Float32 patches (n, 3, 33, 33) for the candidates at `index`, in order."""
-    offsets = np.arange(PATCH)
     out = np.empty((len(index), 3, PATCH, PATCH), np.float32)
     keys = list(zip(frame.dataset_id.to_numpy()[index], frame.page.to_numpy()[index]))
     ys, xs = frame.y.to_numpy()[index], frame.x.to_numpy()[index]
+    if np.any(ys < 0) or np.any(xs < 0):
+        raise ValueError('Patch coordinates must be nonnegative')
     groups = {}
     for position, key in enumerate(keys):
         groups.setdefault(key, []).append(position)
     for key, positions in groups.items():
         positions = np.array(positions)
-        rows = ys[positions][:, None, None] + offsets[None, :, None]
-        cols = xs[positions][:, None, None] + offsets[None, None, :]
-        out[positions] = stacks[key][:, rows, cols].transpose(1, 0, 2, 3) / 255.0
+        patches = views[key][:, ys[positions], xs[positions]].transpose(1, 0, 2, 3)
+        out[positions] = np.divide(patches, np.float32(255), dtype=np.float32)
     return out
 
 
-def t1_batches(frame, stacks, order, y):
+def t1_batches(frame, views, order, y):
     import torch
     for start in range(0, len(order), T1_BATCH_SIZE):
         batch = order[start:start + T1_BATCH_SIZE]
         tick = time.perf_counter()
-        x = torch.from_numpy(gather(frame, stacks, batch))
+        x = torch.from_numpy(gather(frame, views, batch))
         labels = torch.from_numpy(y[batch])
         yield x, labels, time.perf_counter() - tick
 
 
 def t1_batch_progress(report, epoch, batches):
     if report:
-        report(stage='training_batch', epoch=epoch, batch=0, batches=batches, latest_loss=None)
+        report(stage='training_batch', epoch=epoch, batch=0, batches=batches)
     last_report = time.monotonic()
 
     def update(batch):
@@ -440,7 +445,7 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=No
     import torch
     from torch import nn
     train_cap = train_cap or T1_TRAIN_CAP
-    stacks = page_stacks(frame, pages)
+    views = patch_views(page_stacks(frame, pages))
     y = (frame.label.to_numpy() == 0).astype(np.float32)
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
     if report:
@@ -468,7 +473,7 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=No
             order = rng.permutation(train)
             batches_total = (len(order) + T1_BATCH_SIZE - 1) // T1_BATCH_SIZE
             batch_progress = t1_batch_progress(report, epoch + 1, batches_total)
-            batches = t1_batches(frame, stacks, order, y)
+            batches = t1_batches(frame, views, order, y)
             pipeline = prefetch_cpu_batches(batches, max_prefetch=1) if device == 'cuda' else contextlib.nullcontext(batches)
             with pipeline as prepared:
                 previous = time.perf_counter()
@@ -516,7 +521,7 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=No
         scores = []
         with torch.no_grad():
             for start in range(0, len(test), 2048):
-                x = torch.from_numpy(gather(frame, stacks, test[start:start + 2048])).to(device)
+                x = torch.from_numpy(gather(frame, views, test[start:start + 2048])).to(device)
                 scores.append(torch.sigmoid(net(x).squeeze(1)).cpu().numpy())
         return np.concatenate(scores)
     return fit_predict
