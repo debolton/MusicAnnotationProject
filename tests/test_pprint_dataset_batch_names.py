@@ -94,3 +94,19 @@ def test_dataset_listing_uses_verified_batch_provenance_and_preserves_legacy(mon
         {'dataset_id': legacy, 'pages': ['Page Alpha'], 'source_group_intended_uses': {}, 'batch_name': None},
         {'dataset_id': unverified, 'pages': ['Page Alpha'], 'source_group_intended_uses': {}, 'batch_name': None},
     ]
+
+
+def test_source_designation_route_validates_and_passes_through(monkeypatch, trainer_routes):
+    dataset_id = 'a' * 64
+    uses = {'historic': 'pprint_comparison'}
+    calls = []
+    monkeypatch.setattr(trainer_routes, 'connection', lambda: ('storage', 'bucket'))
+    monkeypatch.setattr(cohorts, 'designate', lambda *args: calls.append(args) or {'saved': True})
+    result = trainer_routes.designate_source(
+        dataset_id, trainer_routes.SourceDesignation(source_group_intended_uses=uses))
+    assert result == {'saved': True}
+    assert calls == [('storage', 'bucket', dataset_id, uses)]
+    with pytest.raises(trainer_routes.HTTPException) as error:
+        trainer_routes.designate_source(
+            'invalid', trainer_routes.SourceDesignation(source_group_intended_uses=uses))
+    assert error.value.status_code == 422

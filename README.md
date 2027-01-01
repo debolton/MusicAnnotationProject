@@ -154,6 +154,11 @@ P-print sources can be marked for Final CNN training, calibration, threshold
 selection, or incumbent comparison. Calibration, threshold, and comparison
 sources are recorded in the immutable release and blocked from training
 cohorts; P-print final assessments require comparison-designated sources.
+For historical P-print datasets with unspecified purposes, open the P-print
+trainer dataset list, select an intended use for each source group, and save
+the designation. Review the selections carefully: they are permanent, tied to
+the dataset's committed observable lock, and do not alter the original release.
+The same source group must have the same purpose across selected datasets.
 
 # Music Annotation Removal Tool - HF-06.1 Alpha
 
