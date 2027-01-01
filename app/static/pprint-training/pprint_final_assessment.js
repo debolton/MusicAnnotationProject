@@ -236,7 +236,7 @@ get('final-assess-refresh').addEventListener('click',refresh);
 start.addEventListener('click',async()=>{
  const finalRun=picker.value,cohort=get('final-assess-cohort').value.trim();
  if(!/^[a-f0-9]{64}$/.test(finalRun)||!/^[a-f0-9]{64}$/.test(cohort)){
-  status.textContent='Select a final run and enter a valid evaluation cohort ID.';return;
+  status.textContent='Select a final run and an evaluation cohort.';return;
  }
  start.disabled=true;download.disabled=true;result=null;report.textContent='';summary.textContent='';context.replaceChildren();
  try{
