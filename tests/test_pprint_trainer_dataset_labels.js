@@ -19,6 +19,8 @@ class Element {
     this.textContent = '';
   }
   addEventListener(name, handler) { this.handlers[name] = handler; }
+  add(item) { this.children.push(item); }
+  setAttribute(name, value) { this[name] = value; }
   append(...items) { this.children.push(...items); }
   replaceChildren(...items) { this.children = items; }
 }
@@ -97,6 +99,43 @@ test('trainer shows batch and page names and preserves dataset IDs in checkbox v
     labels.map(label => label.children[0].value),
     [fifthId, fourthId, thirdId, firstId, secondId]
   );
+});
+
+test('historical source groups require explicit confirmation before saving', async () => {
+  const elements = new Map(), requests = [];
+  const get = id => {
+    if (!elements.has(id)) elements.set(id, new Element());
+    return elements.get(id);
+  };
+  const id = 'a'.repeat(64);
+  runWithCommon(fs.readFileSync('app/static/pprint-training/pprint_training.js', 'utf8'), {
+    document: {
+      getElementById: get, createElement: tag => new Element(tag),
+      createTextNode: text => ({textContent: text}), querySelectorAll: () => []
+    },
+    window: {dispatchEvent() {}}, Event,
+    Option: class { constructor(text, value) { this.text = text; this.value = value; } },
+    fetch: async (url, options) => {
+      requests.push([url, options]);
+      return {ok: true, json: async () => url.endsWith('/datasets')
+        ? {datasets: [id], dataset_details: [{dataset_id: id, pages: ['Page'],
+            undesignated_source_groups: ['historic']}]}
+        : {cohorts: [], runs: []}};
+    },
+    localStorage: {getItem: () => null, setItem() {}},
+    setInterval: () => 1, clearInterval() {}, confirm: () => true, prompt: () => ''
+  });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const container = get('dataset-list').children[1];
+  const select = container.children[1], button = container.children[2];
+  await button.handlers.click();
+  assert.match(get('dataset-status').textContent, /Select an intended use/);
+  select.value = 'pprint_comparison';
+  await button.handlers.click();
+  const request = requests.find(([url]) => url.endsWith('/source-designation'));
+  assert.deepEqual(JSON.parse(request[1].body), {
+    source_group_intended_uses: {historic: 'pprint_comparison'}
+  });
 });
 
 test('p_print resumes an interrupted final model directly from saved runs', async () => {

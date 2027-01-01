@@ -4,6 +4,7 @@ import pandas as pd
 DATASETS='music_annotation_evidence/v89_p_print/datasets/'
 RUNS='music_annotation_evidence/v89_p_print/training_runs/'
 COHORTS='music_annotation_evidence/v89_p_print/cohorts/'
+DESIGNATIONS='music_annotation_evidence/v89_p_print/source_designations/v1/'
 HEX=re.compile('^[a-f0-9]{64}$')
 INTENDED_USES={'model_training','pprint_final_cnn','pprint_calibration',
                'pprint_threshold','pprint_comparison'}
@@ -15,6 +16,77 @@ def get(s3,bucket,key,expected=None):
     raw=obj['Body'].read(250_000_001)
     if len(raw)>250_000_000 or expected and sha(raw)!=expected:raise ValueError('SHA mismatch '+key)
     return raw
+
+def missing_purposes(lock):
+    pages=lock.get('pages')
+    if not isinstance(pages,list) or not pages:
+        raise ValueError('Source-purpose provenance missing')
+    missing=set()
+    existing={}
+    seen=set()
+    for row in pages:
+        if not isinstance(row,dict):
+            raise ValueError('Invalid source-purpose provenance')
+        page,group,purpose=row.get('page'),row.get('source_group'),row.get('intended_use')
+        if not isinstance(page,str) or not page or page in seen or not isinstance(group,str) or not group:
+            raise ValueError('Invalid source-purpose provenance')
+        seen.add(page)
+        if not isinstance(purpose,str) or purpose not in INTENDED_USES:
+            missing.add(group)
+        else:
+            previous=existing.setdefault(group,purpose)
+            if previous!=purpose:
+                raise ValueError('Source group has conflicting intended uses')
+    return missing,existing
+
+def designation_lock(s3,bucket,id):
+    if not HEX.fullmatch(id):raise ValueError('Invalid dataset ID')
+    base=DATASETS+id+'/'
+    commit=json.loads(get(s3,bucket,base+'COMMIT.json'))
+    digest=commit.get('files',{}).get('observable_lock.json')
+    if commit.get('schema')!='a5-build-only-v1' or not isinstance(digest,str) or not HEX.fullmatch(digest):
+        raise ValueError('Invalid committed observable lock')
+    return digest,json.loads(get(s3,bucket,base+'observable_lock.json',digest))
+
+def designate(s3,bucket,id,uses):
+    digest,lock=designation_lock(s3,bucket,id)
+    missing,existing=missing_purposes(lock)
+    if (not missing or not isinstance(uses,dict) or set(uses)!=missing
+            or any(not isinstance(value,str) or value not in INTENDED_USES for value in uses.values())
+            or any(group in existing and existing[group]!=value for group,value in uses.items())):
+        raise ValueError('Select a valid, consistent intended use for each undesignated source group')
+    payload={'schema':'pprint-source-designation-v1','dataset_id':id,
+             'observable_lock_sha256':digest,'source_group_intended_uses':uses}
+    raw=canonical(payload)
+    key=DESIGNATIONS+id+'.json'
+    try:
+        s3.put_object(Bucket=bucket,Key=key,Body=raw,IfNoneMatch='*')
+    except Exception as exc:
+        if getattr(exc,'response',{}).get('Error',{}).get('Code') not in ('PreconditionFailed','412','ConditionalRequestConflict','409'):
+            raise
+        if get(s3,bucket,key)!=raw:
+            raise ValueError('A different designation already exists') from exc
+    return payload
+
+def resolve_purposes(s3,bucket,id,lock,digest):
+    missing,existing=missing_purposes(lock)
+    if not missing:return {},None
+    try:
+        raw=get(s3,bucket,DESIGNATIONS+id+'.json')
+    except Exception as exc:
+        if getattr(exc,'response',{}).get('Error',{}).get('Code') in ('NoSuchKey','404'):
+            return {},None
+        raise
+    payload=json.loads(raw)
+    uses=payload.get('source_group_intended_uses')
+    if (payload.get('schema')!='pprint-source-designation-v1' or payload.get('dataset_id')!=id
+            or payload.get('observable_lock_sha256')!=digest or not isinstance(uses,dict)
+            or set(uses)!=missing
+            or any(not isinstance(value,str) or value not in INTENDED_USES for value in uses.values())
+            or any(group in existing and existing[group]!=value for group,value in uses.items())):
+        raise ValueError('Invalid source designation')
+    return uses,sha(raw)
+
 def committed(s3,bucket,id):
     if not HEX.fullmatch(id):raise ValueError('Invalid dataset ID')
     base=DATASETS+id+'/';raw=get(s3,bucket,base+'COMMIT.json');c=json.loads(raw)
@@ -42,6 +114,7 @@ def committed(s3,bucket,id):
     lock_pages=lock.get('pages')
     if not isinstance(lock_pages,list) or not lock_pages:
         raise ValueError(f'{id}: source-purpose provenance missing')
+    designated,designation_sha=resolve_purposes(s3,bucket,id,lock,files['observable_lock.json'])
     pages_by_name={}
     for record in lock_pages:
         if not isinstance(record,dict):
@@ -49,6 +122,8 @@ def committed(s3,bucket,id):
         page=record.get('page')
         group=record.get('source_group')
         purpose=record.get('intended_use')
+        if not isinstance(purpose,str) or purpose not in INTENDED_USES:
+            purpose=designated.get(group)
         if (not isinstance(page,str) or not page or page in pages_by_name
                 or not isinstance(group,str) or not group
                 or not isinstance(purpose,str) or purpose not in INTENDED_USES):
@@ -70,7 +145,7 @@ def committed(s3,bucket,id):
         raise ValueError('Page belongs to multiple source groups')
     for page in eligible.page.unique():
         if f'observable_channel_cache/{page}/observable_channels.npz' not in files:raise ValueError('Missing page archive')
-    return {'dataset_id':id,'commit_sha256':sha(raw),'lock_sha256':files['observable_lock.json'],'manifest':manifest,'files':files,'stable':stable,'eligible':eligible,'observable_lock':lock,'source_group_purposes':source_group_purposes}
+    return {'dataset_id':id,'commit_sha256':sha(raw),'lock_sha256':files['observable_lock.json'],'manifest':manifest,'files':files,'stable':stable,'eligible':eligible,'observable_lock':lock,'source_group_purposes':source_group_purposes,'designation_sha256':designation_sha}
 def discoverable(s3,bucket,id):
     return discoverable_details(s3,bucket,id) is not None
 
@@ -93,16 +168,28 @@ def discoverable_details(s3,bucket,id):
     page_names=[]
     source_group_purposes={}
     if isinstance(pages,list):
+        try:
+            missing,_=missing_purposes(lock)
+        except ValueError:
+            missing=set()
+            designated={}
+        else:
+            designated,_=resolve_purposes(s3,bucket,id,lock,files['observable_lock.json'])
         page_names=[page['page'] for page in pages
                     if isinstance(page,dict) and isinstance(page.get('page'),str)]
         for page in pages:
-            if (not isinstance(page,dict) or not isinstance(page.get('source_group'),str)
-                    or not isinstance(page.get('intended_use'),str)):
+            if not isinstance(page,dict) or not isinstance(page.get('source_group'),str):
                 continue
-            group,purpose=page['source_group'],page['intended_use']
+            group,purpose=page['source_group'],page.get('intended_use')
+            if not isinstance(purpose,str) or purpose not in INTENDED_USES:
+                purpose=designated.get(group)
             if purpose in INTENDED_USES:
                 source_group_purposes[group]=purpose
-    return {'pages':page_names,'source_group_intended_uses':source_group_purposes}
+        missing-=set(designated)
+    else:missing=set()
+    result={'pages':page_names,'source_group_intended_uses':source_group_purposes}
+    if missing:result['undesignated_source_groups']=sorted(missing)
+    return result
 
 def observed_page_hashes(dataset_id, eligible, lock):
     pages=lock.get('pages') if isinstance(lock,dict) else None
@@ -149,6 +236,9 @@ def assemble(s3,bucket,ids,*,check_duplicate_content=True):
     if groups<3:raise ValueError(f'At least 3 distinct source groups with stable training samples are required; selected datasets contain {groups}. Different datasets can share a source group. Inspect each dataset and add releases from independent source groups.')
     if set(s.label.unique())!={0,1}:raise ValueError('Both classes required')
     definition={'schema':'pprint-cohort-v1','datasets':[{'dataset_id':r['dataset_id'],'commit_sha256':r['commit_sha256'],'observable_lock_sha256':r['lock_sha256']} for r in releases], 'pages':len(pages),'source_groups':int(s.source_group.nunique()),'source_group_intended_uses':dict(sorted(source_group_purposes.items())),'stable_samples':len(s),'eligible_pixels':len(e),'role':'DEVELOPMENT_ONLY','no_array_copy':True}
+    for entry,release in zip(definition['datasets'],releases):
+        if release.get('designation_sha256'):
+            entry['source_designation_sha256']=release['designation_sha256']
     return sha(canonical(definition)),definition,releases,s,e
 def create(s3,bucket,ids):
     cid,definition,*_=assemble(s3,bucket,ids);key=COHORTS+cid+'/cohort.json';raw=canonical(definition)

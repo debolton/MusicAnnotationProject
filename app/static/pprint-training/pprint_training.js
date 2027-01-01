@@ -33,6 +33,27 @@ async function refresh(){
         counts.get(name)>1?`${name} · ${id.slice(-8)}`:name
       ));
       $('dataset-list').append(label);
+      const groups=details.get(id)?.undesignated_source_groups||[];
+      if(groups.length){
+        const container=document.createElement('div'),selects=[];
+        for(const group of groups){
+          const text=document.createElement('span'),select=document.createElement('select');
+          text.textContent=`${group}: `;
+          select.setAttribute('aria-label',`Intended use for ${group}`);
+          select.add(new Option('Select intended use',''));
+          for(const [value,title] of Object.entries(intendedUseLabels))select.add(new Option(title,value));
+          container.append(text,select);selects.push([group,select]);
+        }
+        const button=document.createElement('button');button.type='button';button.textContent='Save intended uses';
+        button.addEventListener('click',async()=>{
+          const uses=Object.fromEntries(selects.map(([group,select])=>[group,select.value]));
+          if(Object.values(uses).some(value=>!value)){$('dataset-status').textContent='Select an intended use for each source group.';return}
+          if(!confirm('Save these intended uses permanently for this dataset?'))return;
+          const result=await execute('refresh','dataset-status',null,()=>api(`datasets/${id}/source-designation`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source_group_intended_uses:uses})}));
+          if(result)await refresh();
+        });
+        container.append(button);$('dataset-list').append(container);
+      }
     }
     $('dataset-status').textContent=d.datasets.length+' eligible dataset(s) found; '+(d.excluded||0)+' excluded.';
     return d;

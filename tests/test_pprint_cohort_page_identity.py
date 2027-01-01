@@ -15,6 +15,10 @@ class MissingKey(Exception):
     response = {'Error': {'Code': 'NoSuchKey'}}
 
 
+class PreconditionFailed(Exception):
+    response = {'Error': {'Code': 'PreconditionFailed'}}
+
+
 class Storage:
     def __init__(self):
         self.objects = {}
@@ -26,7 +30,9 @@ class Storage:
         return {'Body': io.BytesIO(raw), 'ContentLength': len(raw)}
 
     def put_object(self, *, Bucket, Key, Body, IfNoneMatch):
-        assert IfNoneMatch == '*' and Key not in self.objects
+        assert IfNoneMatch == '*'
+        if Key in self.objects:
+            raise PreconditionFailed(Key)
         self.objects[Key] = Body
 
 
@@ -139,9 +145,10 @@ def test_cohort_reads_and_verifies_committed_content_identities(monkeypatch):
         ])
         lock = {'patch': 33, 'channels': ['obs'], 'pages': [{
             'page': 'page-0001', 'source_group': group,
-            'intended_use': 'model_training',
             'observable_semantic_hashes': {'obs': image_digest(index)},
         }]}
+        if index:
+            lock['pages'][0]['intended_use'] = 'model_training'
         manifest = {'status': 'BUILD_COMPLETE_TRAINING_BLOCKED', 'eligible': 2, 'development_only': True}
         buffer = io.BytesIO()
         rows.to_parquet(buffer)
@@ -158,9 +165,53 @@ def test_cohort_reads_and_verifies_committed_content_identities(monkeypatch):
                   'files': {name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()}}
         s3.objects[base + 'COMMIT.json'] = json.dumps(commit).encode()
 
+    with pytest.raises(ValueError, match='invalid source-purpose provenance'):
+        cohorts.create(s3, 'bucket', ids)
+    assert cohorts.discoverable_details(s3, 'bucket', ids[0])['undesignated_source_groups'] == ['group-0']
+    with pytest.raises(ValueError, match='valid, consistent'):
+        cohorts.designate(s3, 'bucket', ids[0], {'group-0': 'unknown'})
+    with pytest.raises(ValueError, match='valid, consistent'):
+        cohorts.designate(s3, 'bucket', ids[0], {'other': 'model_training'})
+    uses = {'group-0': 'model_training'}
+    cohorts.designate(s3, 'bucket', ids[0], uses)
+    cohorts.designate(s3, 'bucket', ids[0], uses)
+    with pytest.raises(ValueError, match='different designation'):
+        cohorts.designate(s3, 'bucket', ids[0], {'group-0': 'pprint_comparison'})
+    assert cohorts.discoverable_details(s3, 'bucket', ids[0])['source_group_intended_uses'] == uses
     created = cohorts.create(s3, 'bucket', ids)
+    assert created['datasets'][0]['source_designation_sha256'] == hashlib.sha256(
+        s3.objects[cohorts.DESIGNATIONS + ids[0] + '.json']).hexdigest()
     assert cohorts.load(s3, 'bucket', created['cohort_id'])[0]['pages'] == 3
+    designation_key = cohorts.DESIGNATIONS + ids[0] + '.json'
+    original = s3.objects[designation_key]
+    changed = json.loads(original)
+    changed['observable_lock_sha256'] = '0' * 64
+    s3.objects[designation_key] = json.dumps(changed).encode()
+    with pytest.raises(ValueError, match='Invalid source designation'):
+        cohorts.load(s3, 'bucket', created['cohort_id'])
+    s3.objects[designation_key] = original
     lock_key = cohorts.DATASETS + ids[0] + '/observable_lock.json'
     s3.objects[lock_key] += b' '
     with pytest.raises(ValueError, match='SHA mismatch'):
         cohorts.create(s3, 'bucket', ids)
+
+
+def test_designation_cannot_override_existing_source_purpose():
+    lock = {'pages': [
+        {'page': 'one', 'source_group': 'group', 'intended_use': 'pprint_comparison'},
+        {'page': 'two', 'source_group': 'group'},
+    ]}
+    s3 = Storage()
+    dataset_id = 'a' * 64
+    base = cohorts.DATASETS + dataset_id + '/'
+    raw = json.dumps(lock).encode()
+    s3.objects[base + 'observable_lock.json'] = raw
+    s3.objects[base + 'COMMIT.json'] = json.dumps({
+        'schema': 'a5-build-only-v1',
+        'files': {'observable_lock.json': hashlib.sha256(raw).hexdigest()},
+    }).encode()
+    with pytest.raises(ValueError, match='valid, consistent'):
+        cohorts.designate(s3, 'bucket', dataset_id, {'group': 'model_training'})
+    cohorts.designate(s3, 'bucket', dataset_id, {'group': 'pprint_comparison'})
+    with pytest.raises(ValueError, match='reserved'):
+        cohorts.assert_training_purposes({'source_group_intended_uses': {'group': 'pprint_comparison'}})

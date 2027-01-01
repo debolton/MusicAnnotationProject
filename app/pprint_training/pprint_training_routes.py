@@ -76,6 +76,20 @@ def datasets():
     return {'datasets':eligible,'dataset_details':details,'excluded':excluded}
 @router.get('/inspect')
 def inspect(dataset_id:str):check(dataset_id);return invoke(service.inspect,dataset_id)
+
+class SourceDesignation(BaseModel):
+    source_group_intended_uses: dict[str,str]
+
+@router.post('/datasets/{dataset_id}/source-designation')
+def designate_source(dataset_id:str,req:SourceDesignation):
+    check(dataset_id)
+    from . import pprint_cohorts as cohorts
+    s3,bucket=connection()
+    try:
+        return cohorts.designate(s3,bucket,dataset_id,req.source_group_intended_uses)
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from exc
+
 @router.post('/smoke-test')
 def smoke_test(req:Dataset):check(req.dataset_id);return invoke(service.smoke_run,req.dataset_id)
 @router.get('/runs')
