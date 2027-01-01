@@ -198,6 +198,128 @@ def test_t1_batch_progress_is_throttled_and_resets_each_epoch(monkeypatch):
     assert state['latest_loss'] == 0.123
 
 
+def test_t1_cuda_profile_samples_and_aggregates_stream_intervals():
+    class Event:
+        def __init__(self, number):
+            self.number = number
+            self.recorded = False
+            self.synchronized = False
+        def record(self):
+            self.recorded = True
+        def synchronize(self):
+            assert self.recorded
+            self.synchronized = True
+        def elapsed_time(self, other):
+            assert self.recorded and other.recorded
+            return (other.number - self.number) * 10
+
+    class Cuda:
+        def __init__(self):
+            self.events = []
+        def Event(self, enable_timing):
+            assert enable_timing
+            event = Event(len(self.events))
+            self.events.append(event)
+            return event
+
+    cuda = Cuda()
+    profile = service._T1CudaProfile(cuda)
+    for batch in (1, 2, 65):
+        profile.start(batch)
+        profile.transfer_complete()
+        for index in (2, 3, 4, 5):
+            profile.mark(index)
+        profile.finish()
+    assert len(cuda.events) == 12
+    assert cuda.events[1].synchronized and cuda.events[7].synchronized
+    assert profile.fields() == {
+        'cuda_profile_batches': 2, 'cuda_profile_interval_batches': 64,
+        'cuda_profile_transfer_stream_seconds': .02, 'cuda_profile_forward_stream_seconds': .02,
+        'cuda_profile_backward_stream_seconds': .02, 'cuda_profile_optimizer_stream_seconds': .02,
+    }
+
+
+def test_t1_cuda_training_profiles_and_only_synchronizes_compute(monkeypatch):
+    import contextlib
+    import sys
+    import types
+
+    calls = {'device_sync': 0, 'event_sync': 0, 'steps': 0}
+    class Tensor:
+        def __init__(self, value):
+            self.value = np.asarray(value)
+        def to(self, device):
+            assert device == 'cuda'
+            return self
+        def squeeze(self, axis):
+            return Tensor(self.value.squeeze(axis))
+        def backward(self):
+            pass
+        def cpu(self):
+            return self
+        def numpy(self):
+            return self.value
+        def __len__(self):
+            return len(self.value)
+        def __float__(self):
+            return float(self.value)
+    class Model:
+        def __init__(self, *args):
+            pass
+        def to(self, device):
+            return self
+        def train(self):
+            pass
+        def eval(self):
+            pass
+        def parameters(self):
+            return []
+        def __call__(self, x):
+            return Tensor(np.zeros((len(x), 1), np.float32))
+    class Optimizer:
+        def __init__(self, *args, **kwargs):
+            pass
+        def zero_grad(self):
+            pass
+        def step(self):
+            calls['steps'] += 1
+    class Event:
+        def __init__(self, enable_timing):
+            assert enable_timing
+        def record(self):
+            pass
+        def synchronize(self):
+            calls['event_sync'] += 1
+        def elapsed_time(self, other):
+            return 1.0
+    def synchronize():
+        calls['device_sync'] += 1
+    cuda = types.SimpleNamespace(is_available=lambda: True, synchronize=synchronize, Event=Event)
+    nn = types.SimpleNamespace(
+        Sequential=Model, Conv2d=lambda *a, **k: None, BatchNorm2d=lambda *a: None,
+        ReLU=lambda: None, MaxPool2d=lambda *a: None, AdaptiveAvgPool2d=lambda *a: None,
+        Flatten=lambda: None, Linear=lambda *a: None,
+        BCEWithLogitsLoss=lambda **k: lambda *a: Tensor(.25))
+    torch = types.ModuleType('torch')
+    torch.nn, torch.cuda = nn, cuda
+    torch.optim = types.SimpleNamespace(AdamW=Optimizer)
+    torch.manual_seed = lambda seed: None
+    torch.tensor = lambda value, device: Tensor(value)
+    torch.from_numpy = Tensor
+    torch.no_grad = contextlib.nullcontext
+    torch.sigmoid = lambda tensor: Tensor(1 / (1 + np.exp(-tensor.value)))
+    monkeypatch.setitem(sys.modules, 'torch', torch)
+    frame = synthetic(groups=2, per_group=260).assign(dataset_id='d')
+    pages = {('d', f'p{g}'): np.full((50, 10), 255, np.uint8) for g in range(2)}
+    timings = []
+    scores = service.t1_fit_predict(frame, pages, epochs=1, timing=timings.append)(
+        np.arange(513), np.arange(513, 520))
+    np.testing.assert_array_equal(scores, np.full(7, .5))
+    assert calls == {'device_sync': 2, 'event_sync': 1, 'steps': 2}
+    assert timings[0]['cuda_profile_batches'] == 1
+    assert timings[0]['cuda_profile_transfer_stream_seconds'] == .001
+
+
 def test_t1_prefetch_prepares_next_batch_during_consumer_work(monkeypatch):
     import sys
     import threading
@@ -260,6 +382,10 @@ def test_t1_cuda_prefetch_matches_serial_training(monkeypatch):
     np.testing.assert_allclose(prefetched, serial, rtol=1e-5, atol=1e-6)
     assert timings[0]['timings_overlap'] is True
     assert timings[0]['batch_wait_seconds'] >= 0
+    assert timings[0]['cuda_profile_batches'] == 1
+    assert all(timings[0][field] >= 0 for field in (
+        'cuda_profile_transfer_stream_seconds', 'cuda_profile_forward_stream_seconds',
+        'cuda_profile_backward_stream_seconds', 'cuda_profile_optimizer_stream_seconds'))
     assert next(u for u in updates if u.get('stage') == 'training_batch')['batches'] == 2
     assert next(u for u in updates if u.get('stage') == 'epoch_complete')['batch'] == 2
 
