@@ -510,25 +510,6 @@ def _train_model_locked(frame, pages, train_idx, epochs, cancelled, report, tag,
             tick = time.perf_counter()
             losses.add(loss, len(batch))
             loss_seconds += time.perf_counter() - tick
-            if done - last_report >= LIVE_INTERVAL and number < batches:
-                last_report = done
-                epochs_done = epoch + number / batches
-                elapsed = done - run_started
-                tick = time.perf_counter()
-                live_loss = losses.mean()
-                elapsed_loss = time.perf_counter() - tick
-                loss_seconds += elapsed_loss
-                readback_seconds += elapsed_loss
-                tick = time.perf_counter()
-                report(stage='training', model=tag, epoch=epoch + 1, epochs=epochs,
-                       batch=number, batches=batches, epochs_done=epochs_done,
-                       batch_data_seconds=round(wait_seconds + transfer_seconds, 1),
-                       batch_compute_host_seconds=round(compute_seconds, 1),
-                       samples_per_second=round(number * BATCH_SIZE / max(done - epoch_started, 1e-9)),
-                       model_eta_seconds=round(elapsed / epochs_done * (epochs - epochs_done)),
-                       page_fetches=pages.fetches, page_fetch_seconds=round(pages.fetch_seconds, 1),
-                       loss=live_loss, loss_is_live=True)
-                callback_seconds += time.perf_counter() - tick
             finished = time.perf_counter()
         tick = time.perf_counter()
         mean_loss = losses.mean()

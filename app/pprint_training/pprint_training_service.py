@@ -217,8 +217,6 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
                        epoch_completed=int(epoch-1),batch_completed=int(done),batches_total=int(total),
                        **({'loss_is_live':False} if done==0 else {}),
                        progress_percent=int(75*((fold-1)+(epoch-1+done/max(total,1))/epochs)/total_folds))
-            def on_loss(epoch,loss):
-                report(latest_loss=float(loss),loss_is_live=True)
             def on_diagnostics(diagnostic):
                 if diagnostic.get('phase') != 'epoch_profile':return
                 from app import training_timing
@@ -229,7 +227,7 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
             model,history=train_fold(
                 tr,training_provider,'cuda',epochs,batch,on_epoch=on_epoch,on_batch=on_batch,
                 gpu_guard=lambda:gpu_lane(cancelled=should_cancel),cache_enabled=False,
-                cache_upload=False,cache_event=None,on_diagnostics=on_diagnostics,on_loss=on_loss)
+                cache_upload=False,cache_event=None,on_diagnostics=on_diagnostics)
             check_cancel()
             report(stage='scoring_heldout',phase='scoring_heldout',fold=fold,epoch=epochs,
                    batch_completed=0,batches_total=0)

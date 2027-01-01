@@ -137,7 +137,7 @@ test('p_remove trainer sorts displayed dataset names and keeps IDs', async () =>
   ]);
 });
 
-test('p_print displays live loss and final-model batch progress', async () => {
+test('p_print displays final epoch loss and final-model batch progress', async () => {
   const elements = new Map();
   const getElement = id => {
     if (!elements.has(id)) elements.set(id, new Element());
@@ -154,9 +154,9 @@ test('p_print displays live loss and final-model batch progress', async () => {
     fetch: async url => ({
       ok: true,
       json: async () => url.endsWith('/jobs/' + id)
-        ? {state: 'RUNNING', job_kind: 'final', stage: 'gpu_training', epoch: 2,
+        ? {state: 'RUNNING', job_kind: 'final', stage: 'epoch_complete', epoch: 2,
            epochs_total: 12, batch_completed: 3, batches_total: 10,
-           latest_loss: .123456, loss_is_live: true}
+           latest_loss: .123456, loss_is_live: false}
         : url.endsWith('/datasets') ? {datasets: [], dataset_details: []} : {cohorts: [], runs: []}
     }),
     localStorage: {getItem: () => null, setItem() {}},
