@@ -56,7 +56,7 @@ def test_streaming_many_pages_bounds_residency_and_reuses_s3_archives(monkeypatc
     assert not folder.exists()
 
 
-def test_padded_pages_stay_in_ram_and_patches_are_cached(monkeypatch):
+def test_padded_pages_stay_in_ram(monkeypatch):
     monkeypatch.setenv('PPRINT_MAX_RESIDENT_PAGES', '1')
     monkeypatch.setenv('PPRINT_PADDED_DISK_LIMIT_MB', '1')
     files, objects = {}, {}
@@ -84,10 +84,8 @@ def test_padded_pages_stay_in_ram_and_patches_are_cached(monkeypatch):
                 np.testing.assert_array_equal(a, expected)
         assert len(calls) == 3
         assert not list(provider.folder.glob('*-padded'))
-        for _ in range(2):
-            np.testing.assert_array_equal(provider.get_patches('d', 'a', [0, 16], [0, 16]),
-                                          expected[[0, 16], [0, 16]])
-        assert provider.cache_stats()['patch_cache_hits'] == 2
+        np.testing.assert_array_equal(provider.get_patches('d', 'a', [0, 16], [0, 16]),
+                                      expected[[0, 16], [0, 16]])
     finally:
         provider.close()
 
@@ -102,5 +100,25 @@ def test_streaming_rejects_corrupt_s3_archive_and_cleans_partial():
         with pytest.raises(RuntimeError, match='SHA-256 mismatch'):
             provider('dataset', 'page')
         assert not list(provider.folder.iterdir())
+    finally:
+        provider.close()
+
+
+def test_gpu_patch_gather_matches_cpu_extraction():
+    torch = pytest.importorskip('torch')
+    from app.pprint_training import pprint_trainer as t
+    rng = np.random.default_rng(0)
+    page = t.padded({k: rng.random((60, 70)).astype(np.float32) * 255 for k in t.CHANNELS})
+    ys, xs = rng.integers(0, 60, 40), rng.integers(0, 70, 40)
+    provider = StreamingPageProvider(None, 'b', 'p', {}, t.CHANNELS, t.padded, t.patches)
+    try:
+        stack = provider.gpu_stack(('d', 'a'), page, 'cpu', t.CHANNELS)
+        assert provider.gpu_stack(('d', 'a'), page, 'cpu', t.CHANNELS) is stack
+        assert torch.equal(t.gpu_patches(stack, ys, xs), t.patches(page, ys, xs))
+        request = t.PatchRequest(provider, [(np.arange(0, 40, 2), ('d', 'a'), page, ys[::2], xs[::2]),
+                                            (np.arange(1, 40, 2), ('d', 'a'), page, ys[1::2], xs[1::2])], 40)
+        assert torch.equal(request.to('cpu'), t.patches(page, ys, xs))
+        with pytest.raises(ValueError, match='outside padded page'):
+            t.gpu_patches(stack, [100], [0])
     finally:
         provider.close()
