@@ -30,8 +30,8 @@ def patches(arrays,ys,xs):
   a=arrays[k]
   if np.any(ys<0) or np.any(xs<0) or np.any(ys+33>a.shape[0]) or np.any(xs+33>a.shape[1]):
    raise ValueError('Patch coordinate outside padded page')
-  # Vectorised gather over the bounded batch; avoids Python's per-pixel-centre loop.
-  out[:,i]=a[ys[:,None,None]+np.arange(33)[None,:,None],xs[:,None,None]+np.arange(33)[None,None,:]]
+  windows=np.lib.stride_tricks.sliding_window_view(a,(33,33))
+  out[:,i]=windows[ys,xs]
  if not np.isfinite(out).all():raise ValueError('Nonfinite patch')
  return torch.from_numpy(out)
 def seed():

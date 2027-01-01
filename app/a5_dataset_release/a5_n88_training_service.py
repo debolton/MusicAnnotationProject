@@ -313,6 +313,7 @@ class _PageCache:
     def __init__(self, s3, bucket, refs):
         self.s3, self.bucket, self.refs = s3, bucket, refs
         self.data = OrderedDict()
+        self.views = {}
         self.fetches = 0
         self.fetch_seconds = 0.0
 
@@ -361,7 +362,8 @@ class _PageCache:
             self.data[key] = {name: np.load(folder / f'{name}.npy', mmap_mode='r')
                               for name in builder.CHANNELS}
             if len(self.data) > MEMMAPPED_PAGES:
-                self.data.popitem(last=False)
+                evicted, _ = self.data.popitem(last=False)
+                self.views.pop(evicted, None)
         return self.data[key]
 
     def patches(self, rows):
@@ -371,15 +373,30 @@ class _PageCache:
             ys = rows.iloc[indices].y.to_numpy(int)
             xs = rows.iloc[indices].x.to_numpy(int)
             h, w = arrays['observed'].shape
-            yi = builder.reflected_indices(ys, h)
-            xi = builder.reflected_indices(xs, w)
+            interior_mask = (ys >= 16) & (ys < h - 16) & (xs >= 16) & (xs < w - 16)
+            interior = np.flatnonzero(interior_mask)
+            edges = np.flatnonzero(~interior_mask)
+            if len(interior):
+                key = (dataset_id, page)
+                if key not in self.views:
+                    self.views[key] = {name: np.lib.stride_tricks.sliding_window_view(arrays[name], (33, 33))
+                                       for name in builder.CHANNELS}
+            if len(edges):
+                yi = builder.reflected_indices(ys[edges], h)
+                xi = builder.reflected_indices(xs[edges], w)
             for channel, name in enumerate(builder.CHANNELS):
-                values = np.asarray(arrays[name][yi[:, :, None], xi[:, None, :]], dtype=np.float32)
-                if name in ('observed', 'local_normalised'):
-                    values /= np.float32(255)
-                elif name == 'mask_depth':
-                    values = np.clip(values / np.float32(16), 0, 1)
-                out[indices, channel] = values
+                groups = []
+                if len(interior):
+                    groups.append((interior, self.views[key][name][ys[interior] - 16, xs[interior] - 16]))
+                if len(edges):
+                    groups.append((edges, arrays[name][yi[:, :, None], xi[:, None, :]]))
+                for positions, patches in groups:
+                    values = np.asarray(patches, dtype=np.float32)
+                    if name in ('observed', 'local_normalised'):
+                        values /= np.float32(255)
+                    elif name == 'mask_depth':
+                        values = np.clip(values / np.float32(16), 0, 1)
+                    out[indices[positions], channel] = values
         if not np.isfinite(out).all():
             raise ValueError('Non-finite N88 patch tensor')
         return out
