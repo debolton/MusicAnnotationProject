@@ -437,17 +437,11 @@ def t1_batches(frame, views, order, y, pin_memory=False):
 
 def t1_batch_progress(report, epoch, batches):
     if report:
-        report(stage='training_batch', epoch=epoch, batch=0, batches=batches, loss_is_live=False)
-    last_report = time.monotonic()
+        report(stage='training_batch', epoch=epoch, batch=0, batches=batches)
 
-    def update(batch, get_loss=None):
-        nonlocal last_report
-        if report and batch < batches and time.monotonic() - last_report >= T1_PROGRESS_INTERVAL:
-            fields = {'stage': 'training_batch', 'epoch': epoch, 'batch': batch, 'batches': batches}
-            if get_loss is not None:
-                fields.update(latest_loss=get_loss(), loss_is_live=True)
-            report(**fields)
-            last_report = time.monotonic()
+    def update(batch):
+        if report and batch < batches:
+            report(stage='training_batch', epoch=epoch, batch=batch, batches=batches)
     return update
 
 
@@ -483,8 +477,7 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=No
             epoch_started = time.perf_counter()
             prepare_seconds = wait_seconds = transfer_seconds = compute_seconds = loss_seconds = 0.0
             progress_seconds = 0.0
-            progress_loss_seconds = progress_status_seconds = 0.0
-            progress_loss_reads = 0
+            progress_status_seconds = 0.0
             forward_seconds = backward_seconds = optimizer_seconds = 0.0
             cuda_profile = _T1CudaProfile(torch.cuda, T1_CUDA_PROFILE_INTERVAL) if timing and device == 'cuda' else None
             net.train()
@@ -555,17 +548,7 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=No
                         total += float(loss) * len(labels)
                     loss_seconds += time.perf_counter() - tick
                     tick = time.perf_counter()
-                    def current_loss():
-                        nonlocal progress_loss_seconds, progress_loss_reads
-                        started = time.perf_counter()
-                        try:
-                            if batch_losses is not None:
-                                return float(torch.stack(batch_losses).to(dtype=torch.float64).mean())
-                            return total / min(number * T1_BATCH_SIZE, len(order))
-                        finally:
-                            progress_loss_seconds += time.perf_counter() - started
-                            progress_loss_reads += 1
-                    batch_progress(number, current_loss)
+                    batch_progress(number)
                     progress_seconds += time.perf_counter() - tick
                     previous = time.perf_counter()
             if batch_losses is not None:
@@ -584,9 +567,7 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=No
                           'cuda_compute_host_seconds' if device == 'cuda' else 'cpu_compute_seconds': round(compute_seconds, 3),
                           'loss_reporting_seconds': round(loss_seconds, 3),
                           'progress_callback_seconds': round(progress_seconds, 3),
-                          'progress_loss_readback_seconds': round(progress_loss_seconds, 3),
                           'progress_status_callback_seconds': round(progress_status_seconds, 3),
-                          'progress_loss_readbacks': progress_loss_reads,
                           'mixed_precision': mixed_precision,
                           'timings_overlap': device == 'cuda'}
                 if device == 'cuda':

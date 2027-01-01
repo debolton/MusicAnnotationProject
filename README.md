@@ -56,12 +56,11 @@ replaces the old synchronized `gpu_compute_seconds`. The
 components of `cuda_compute_host_seconds`. These values can include implicit
 waits, not just CPU execution. `cuda_loss_readback_seconds` is part of `loss_reporting_seconds` and includes
 waiting for pending GPU work. For T1 it measures the final epoch readback;
-live-loss readbacks are included in `progress_callback_seconds`. T1 additionally
-reports `progress_loss_readback_seconds`,
-`progress_loss_readbacks`, and `progress_status_callback_seconds` as
-components of `progress_callback_seconds`; a live readback may wait for queued
-GPU work, while status uploads run in the background. For p_print
-and N88 it includes live and final readbacks. p_print also reports
+live-loss reporting has been removed so progress updates do not read CUDA
+losses during batches. `cuda_loss_readback_seconds` includes only the final
+epoch readback. T1 reports `progress_status_callback_seconds` as part of
+`progress_callback_seconds`; status uploads run in the background. p_print
+also reports
 `cuda_host_guard_sync_wait_seconds` for the synchronization needed to release
 its GPU lock. Transfers may also wait for earlier GPU work, so neither the
 host compute nor transfer timings are directly comparable with older records.

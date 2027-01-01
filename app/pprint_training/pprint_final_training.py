@@ -191,9 +191,6 @@ def train_final(s3, bucket, cohort_id, *, auxiliary_cohort_id, calibration_group
                    **({'loss_is_live': False} if done == 0 else {}),
                    progress_percent=int(65 * (epoch-1 + done/max(total, 1)) / epochs))
 
-        def on_loss(epoch, loss):
-            report(latest_loss=float(loss), loss_is_live=True)
-
         guard = lambda: gpu_lane(cancelled=should_cancel)
         def on_diagnostics(diagnostic):
             if diagnostic.get('phase') != 'epoch_profile':
@@ -207,7 +204,7 @@ def train_final(s3, bucket, cohort_id, *, auxiliary_cohort_id, calibration_group
 
         model, history = train_fold(stable, provider, 'cuda', epochs, batch,
                                     on_epoch=on_epoch, on_batch=on_batch, gpu_guard=guard,
-                                    on_diagnostics=on_diagnostics, on_loss=on_loss)
+                                    on_diagnostics=on_diagnostics)
         check_cancel()
         with guard():
             checkpoint = save_model(model)

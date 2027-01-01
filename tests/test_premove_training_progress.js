@@ -45,14 +45,10 @@ test('T1 batch progress is shown only during the current training epoch', async 
 
   status = {...status, latest_loss: 0.123456};
   await tick();
-  assert.match(element('train-status').textContent, /last epoch loss 0\.1235/);
+  assert.doesNotMatch(element('train-status').textContent, /loss 0\.1235/);
   status = {...status, mixed_precision: true};
   await tick();
   assert.match(element('train-status').textContent, /FP16 mixed precision/);
-  status = {...status, loss_is_live: true};
-  await tick();
-  assert.match(element('train-status').textContent, /· loss 0\.1235/);
-  assert.doesNotMatch(element('train-status').textContent, /last epoch/);
   status = {...status, stage: 'epoch_complete'};
   await tick();
   assert.match(element('train-status').textContent, /· loss 0\.1235/);

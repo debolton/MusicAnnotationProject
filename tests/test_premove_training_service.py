@@ -193,43 +193,16 @@ def test_t1_mixed_precision_runs_on_cuda():
     assert timings[0]['mixed_precision'] is True
 
 
-def test_t1_batch_progress_is_throttled_and_resets_each_epoch(monkeypatch):
-    now = [0.0]
-    monkeypatch.setattr(service.time, 'monotonic', lambda: now[0])
+def test_t1_batch_progress_tracks_batches_without_loss(monkeypatch):
     updates = []
     progress = service.t1_batch_progress(lambda **fields: updates.append(fields), 1, 3)
-    now[0] = 1.0
     progress(1)
-    now[0] = 2.0
     progress(2)
-    now[0] = 4.0
     progress(3)
     service.t1_batch_progress(lambda **fields: updates.append(fields), 2, 3)
     assert [(u['epoch'], u['batch'], u['batches']) for u in updates] == [
-        (1, 0, 3), (1, 2, 3), (2, 0, 3)]
-    state = {'latest_loss': 0.123}
-    for update in updates:
-        state.update(update)
-    assert state['latest_loss'] == 0.123
-
-
-def test_t1_live_loss_is_read_only_when_progress_is_reported(monkeypatch):
-    now = [0.0]
-    monkeypatch.setattr(service.time, 'monotonic', lambda: now[0])
-    updates, reads = [], []
-    progress = service.t1_batch_progress(lambda **fields: updates.append(fields), 1, 4)
-    def loss():
-        reads.append(True)
-        return .25
-    progress(1, loss)
-    assert not reads
-    now[0] = 2.0
-    progress(2, loss)
-    assert reads == [True]
-    assert updates[-1]['latest_loss'] == .25 and updates[-1]['loss_is_live'] is True
-    now[0] = 4.0
-    progress(4, loss)
-    assert len(reads) == 1
+        (1, 0, 3), (1, 1, 3), (1, 2, 3), (2, 0, 3)]
+    assert all('latest_loss' not in update and 'loss_is_live' not in update for update in updates)
 
 
 def test_t1_cuda_profile_samples_and_aggregates_stream_intervals():
@@ -273,8 +246,7 @@ def test_t1_cuda_profile_samples_and_aggregates_stream_intervals():
 
 @pytest.mark.parametrize('with_timing', [False, True])
 @pytest.mark.parametrize('mixed_precision', [False, True])
-@pytest.mark.parametrize('live_progress', [False, True])
-def test_t1_cuda_training_reads_weighted_loss_once_per_epoch(monkeypatch, with_timing, mixed_precision, live_progress):
+def test_t1_cuda_training_reads_weighted_loss_once_per_epoch(monkeypatch, with_timing, mixed_precision):
     import contextlib
     import sys
     import types
@@ -283,8 +255,6 @@ def test_t1_cuda_training_reads_weighted_loss_once_per_epoch(monkeypatch, with_t
     amp_calls = []
     clock = [0.0]
     monkeypatch.setattr(service.time, 'perf_counter', lambda: clock[0])
-    if live_progress:
-        monkeypatch.setattr(service, 'T1_PROGRESS_INTERVAL', 0)
     class Tensor:
         def __init__(self, value):
             self.value = np.asarray(value)
@@ -321,7 +291,7 @@ def test_t1_cuda_training_reads_weighted_loss_once_per_epoch(monkeypatch, with_t
         def __len__(self):
             return len(self.value)
         def __float__(self):
-            assert calls['steps'] >= 1 if live_progress else calls['steps'] == 2
+            assert calls['steps'] == 2
             calls['readbacks'] += 1
             clock[0] += .006
             return float(self.value)
@@ -356,7 +326,7 @@ def test_t1_cuda_training_reads_weighted_loss_once_per_epoch(monkeypatch, with_t
             calls['event_sync'] += 1
             clock[0] += .007
         def elapsed_time(self, other):
-            assert calls['readbacks'] == (2 if live_progress else 1)
+            assert calls['readbacks'] == 1
             return 1.0
     class Scaler:
         def __init__(self, device):
@@ -409,7 +379,7 @@ def test_t1_cuda_training_reads_weighted_loss_once_per_epoch(monkeypatch, with_t
                                     report=report, mixed_precision=mixed_precision)(
         np.arange(513), np.arange(513, 520))
     np.testing.assert_array_equal(scores, np.full(7, .5))
-    assert calls == {'device_sync': 0, 'event_sync': 0, 'steps': 2, 'readbacks': 2 if live_progress else 1}
+    assert calls == {'device_sync': 0, 'event_sync': 0, 'steps': 2, 'readbacks': 1}
     assert amp_calls == (['create'] + ['autocast', 'scale', 'step', 'update'] * 2 if mixed_precision else [])
     assert next(u['latest_loss'] for u in updates if u.get('stage') == 'epoch_complete') == (512 * .25 + .75) / 513
     if not with_timing:
@@ -422,9 +392,7 @@ def test_t1_cuda_training_reads_weighted_loss_once_per_epoch(monkeypatch, with_t
     assert timings[0]['cuda_host_optimizer_seconds'] == .01
     assert timings[0]['cuda_loss_readback_seconds'] == .006
     assert timings[0]['mixed_precision'] is mixed_precision
-    assert timings[0]['progress_loss_readbacks'] == (1 if live_progress else 0)
-    assert timings[0]['progress_loss_readback_seconds'] == (.006 if live_progress else 0)
-    assert timings[0]['progress_status_callback_seconds'] == (.004 if live_progress else .002)
+    assert timings[0]['progress_status_callback_seconds'] == .004
     assert 'gpu_compute_seconds' not in timings[0]
     assert 'cuda_host_compute_sync_wait_seconds' not in timings[0]
 

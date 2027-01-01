@@ -113,8 +113,7 @@ def test_n88_window_patches_reject_nonfinite_values(pages, y, x):
         cache.patches(rows)
 
 
-@pytest.mark.parametrize('live_interval,expected_reads', [(float('inf'), 1), (0, 3)])
-def test_n88_live_loss_and_gpu_lock(monkeypatch, live_interval, expected_reads):
+def test_n88_final_loss_only_and_gpu_lock(monkeypatch):
     import contextlib
     import sys
     import types
@@ -198,7 +197,7 @@ def test_n88_live_loss_and_gpu_lock(monkeypatch, live_interval, expected_reads):
     monkeypatch.setattr(training, 'gpu_lane', lane)
     monkeypatch.setattr(training, 'CudaLossAccumulator', Losses)
     monkeypatch.setattr(training, 'BATCH_SIZE', 2)
-    monkeypatch.setattr(training, 'LIVE_INTERVAL', live_interval)
+    monkeypatch.setattr(training, 'LIVE_INTERVAL', 0)
     monkeypatch.setattr(training, '_prefetched', lambda pages, frame, order: (
         (start, (Tensor(np.zeros(min(2, len(order) - start))),
                  Tensor(frame.label.to_numpy()[order[start:start + 2]])))
@@ -208,10 +207,9 @@ def test_n88_live_loss_and_gpu_lock(monkeypatch, live_interval, expected_reads):
     updates, timings = [], []
     training._train_model(frame, pages, np.arange(5), 1, lambda: False,
                           lambda **fields: updates.append(fields), 'fold_1', timings.append)
-    assert calls == {'locked': False, 'syncs': 1, 'steps': 3, 'reads': expected_reads}
+    assert calls == {'locked': False, 'syncs': 1, 'steps': 3, 'reads': 1}
     assert updates[-1]['loss'] == pytest.approx((2 * 1 + 2 * 2 + 3) / 5)
     assert timings[0]['cuda_profile_batches'] == 1
-    assert len([update for update in updates if 0 < update['batch'] < 3]) == expected_reads - 1
 
 
 def test_n88_releases_gpu_lock_only_after_sync_on_failure(monkeypatch):

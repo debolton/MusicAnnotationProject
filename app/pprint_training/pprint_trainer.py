@@ -158,8 +158,7 @@ def train_fold(
     cache_enabled=False,
     cache_upload=False,
     cache_event=None,
- on_diagnostics=None,
- on_loss=None
+    on_diagnostics=None
 ):
  seed();dataset=IndexDataset(frame);counts=np.bincount(dataset.labels,minlength=2)
  if len(dataset)==0:raise ValueError('Empty training fold')
@@ -193,7 +192,6 @@ def train_fold(
    before=time.perf_counter()
    if on_batch:on_batch(epoch+1,0,len(loader),'preparing_batches')
    callback_seconds+=time.perf_counter()-before
-   last_loss_report=time.monotonic()
    previous=time.perf_counter()
    with prefetch_cpu_batches(loader,max_prefetch=1) as prepared:
     for step,(x,y) in enumerate(prepared,1):
@@ -230,19 +228,6 @@ def train_fold(
      loss_seconds+=time.perf_counter()-tick
      if on_batch and (step==1 or step%10==0 or step==len(loader)):
       tick=time.perf_counter();on_batch(epoch+1,step,len(loader),'gpu_training');callback_seconds+=time.perf_counter()-tick
-      now=time.monotonic()
-      if on_loss and step<len(loader) and now-last_loss_report>=2.0:
-       if batch_losses is not None:
-        tick=time.perf_counter()
-        with guarded_gpu(device,gpu_guard,record_sync):
-         guard_seconds+=time.perf_counter()-tick
-         if gpu_guard:
-          tick=time.perf_counter();torch.cuda.synchronize(device);sync_seconds+=time.perf_counter()-tick
-         tick=time.perf_counter();live_loss=batch_losses.mean();elapsed=time.perf_counter()-tick
-         loss_seconds+=elapsed;readback_seconds+=elapsed
-       else:live_loss=total/done
-       tick=time.perf_counter();on_loss(epoch+1,live_loss);callback_seconds+=time.perf_counter()-tick
-       last_loss_report=time.monotonic()
      previous=time.perf_counter()
    if batch_losses is not None:
     tick=time.perf_counter()
