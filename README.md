@@ -16,13 +16,18 @@ The interface calls the YOLO annotation detector **annotation detection**,
 artifacts retain their technical names.
 
 The residual removal T1 trainer prepares the next batch of CPU patches while
-the current batch trains on CUDA. Its epoch timing records report
-`patch_cpu_seconds` as total preparation time and `batch_wait_seconds` as
+the current batch trains on CUDA. Patch extraction uses sliding-window views
+of padded pages rather than a full materialized patch cache. Its epoch timing
+records report `patch_cpu_seconds` as total preparation time and `batch_wait_seconds` as
 consumer time waiting for batches; preparation can overlap transfer and GPU
 compute, so these durations must not be added together. The bounded prefetch
 holds at most one prepared batch ahead. During training, the status shows
 completed batches out of the epoch total for both OOF folds and the whole
 model. Held-out scoring remains serial.
+
+The print detection trainer also gathers patches from sliding-window views.
+The contextual cleanup trainer uses views for interior patches and retains
+reflected extraction at page edges; its memory-mapped page cache remains bounded.
 
 # MART page comparison
 

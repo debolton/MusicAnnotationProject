@@ -123,11 +123,43 @@ def test_patches_are_centred_and_padded_with_paper():
                           'label': 0, 'source_group': 'g'})
     page = np.zeros((10, 10), np.uint8)
     stacks = service.page_stacks(frame, {('d', 'p'): page})
-    patches = service.gather(frame, stacks, np.array([0, 1]))
+    patches = service.gather(frame, service.patch_views(stacks), np.array([0, 1]))
     c = service.PATCH // 2
     assert patches.shape == (2, 3, 33, 33)
     assert patches[0, 1, c, c] == 1 and patches[0, 2, c, c] == 1 and patches[1, 1, c, c] == 1
     assert patches[0, 0, 0, 0] == 1 and patches[0, 0, c, c] == 0
+
+
+def test_window_gather_matches_reference_for_shuffled_repeated_and_edge_candidates():
+    rng = np.random.default_rng(42)
+    pages = {('a', 'p'): np.arange(256, dtype=np.uint8).reshape(16, 16),
+             ('b', 'p'): rng.integers(0, 256, (8, 12), dtype=np.uint8)}
+    frame = pd.DataFrame({
+        'dataset_id': ['a', 'b', 'a', 'b', 'a'],
+        'page': ['p'] * 5, 'y': [0, 7, 15, 0, 8], 'x': [0, 11, 15, 0, 7],
+        'p_print': [0, 1, .5, .25, .75],
+    })
+    stacks = service.page_stacks(frame, pages)
+    views = service.patch_views(stacks)
+    assert all(np.shares_memory(views[key], stacks[key]) and not views[key].flags.writeable for key in stacks)
+    index = np.array([3, 0, 4, 1, 0, 2])
+    expected = []
+    for i in index:
+        row = frame.iloc[i]
+        stack = stacks[(row.dataset_id, row.page)]
+        expected.append((stack[:, row.y:row.y + service.PATCH, row.x:row.x + service.PATCH] / 255.0)
+                        .astype(np.float32))
+    actual = service.gather(frame, views, index)
+    np.testing.assert_array_equal(actual, np.stack(expected))
+    assert actual.dtype == np.float32
+    assert service.gather(frame, views, np.array([], dtype=int)).shape == (0, 3, 33, 33)
+
+
+def test_window_gather_rejects_negative_coordinates():
+    import pytest
+    frame = pd.DataFrame({'dataset_id': ['d'], 'page': ['p'], 'y': [-1], 'x': [0]})
+    with pytest.raises(ValueError, match='nonnegative'):
+        service.gather(frame, {}, np.array([0]))
 
 
 def test_t1_runs_end_to_end(monkeypatch):
@@ -160,6 +192,10 @@ def test_t1_batch_progress_is_throttled_and_resets_each_epoch(monkeypatch):
     service.t1_batch_progress(lambda **fields: updates.append(fields), 2, 3)
     assert [(u['epoch'], u['batch'], u['batches']) for u in updates] == [
         (1, 0, 3), (1, 2, 3), (2, 0, 3)]
+    state = {'latest_loss': 0.123}
+    for update in updates:
+        state.update(update)
+    assert state['latest_loss'] == 0.123
 
 
 def test_t1_prefetch_prepares_next_batch_during_consumer_work(monkeypatch):
