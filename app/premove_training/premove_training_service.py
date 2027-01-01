@@ -19,12 +19,15 @@ from sklearn.impute import SimpleImputer
 from sklearn.isotonic import IsotonicRegression
 from sklearn.pipeline import make_pipeline
 
+from app.pprint_training.pprint_cpu_prefetch import prefetch_cpu_batches
 from . import premove_cohorts as cohorts
 from . import premove_spec as spec
 
 RUNS = 'music_annotation_evidence/v89_p_remove/runs/'
 MODEL_IDS = {'b1': 'premove-b1-hgb-isotonic-v2', 't1': 'premove-t1-cnn33-isotonic-v2'}
 PATCH = 33
+T1_BATCH_SIZE = 512
+T1_PROGRESS_INTERVAL = 2.0
 T1_TRAIN_CAP = 1_500_000
 T1_EPOCHS = 10
 # A region is catastrophic when it contains enough false-REMOVE pixels, absolutely or as a fraction of its size.
@@ -101,7 +104,8 @@ def grouped_oof(frame, n_folds=None, fit_predict=None, cancelled=None, report=No
         if cancelled and cancelled():
             raise RuntimeError('Cancelled')
         if report:
-            report(stage='training_fold', fold=f + 1, folds_total=k, epoch=0, progress_percent=int(90 * f / k))
+            report(stage='training_fold', fold=f + 1, folds_total=k, epoch=0, batch=0, batches=0,
+                   latest_loss=None, progress_percent=int(90 * f / k))
         test = folds == f
         if y[~test].min() == y[~test].max():
             raise ValueError('A training fold contains only one class')
@@ -408,6 +412,29 @@ def gather(frame, stacks, index):
     return out
 
 
+def t1_batches(frame, stacks, order, y):
+    import torch
+    for start in range(0, len(order), T1_BATCH_SIZE):
+        batch = order[start:start + T1_BATCH_SIZE]
+        tick = time.perf_counter()
+        x = torch.from_numpy(gather(frame, stacks, batch))
+        labels = torch.from_numpy(y[batch])
+        yield x, labels, time.perf_counter() - tick
+
+
+def t1_batch_progress(report, epoch, batches):
+    if report:
+        report(stage='training_batch', epoch=epoch, batch=0, batches=batches, latest_loss=None)
+    last_report = time.monotonic()
+
+    def update(batch):
+        nonlocal last_report
+        if report and batch < batches and time.monotonic() - last_report >= T1_PROGRESS_INTERVAL:
+            report(stage='training_batch', epoch=epoch, batch=batch, batches=batches)
+            last_report = time.monotonic()
+    return update
+
+
 def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=None, models=None,
                    timing=None):
     import torch
@@ -435,43 +462,52 @@ def t1_fit_predict(frame, pages, seed=42, epochs=None, train_cap=None, report=No
         optimiser = torch.optim.AdamW(net.parameters(), lr=2e-3, weight_decay=1e-4)
         for epoch in range(epochs or T1_EPOCHS):
             epoch_started = time.perf_counter()
-            prepare_seconds = transfer_seconds = compute_seconds = loss_seconds = 0.0
+            prepare_seconds = wait_seconds = transfer_seconds = compute_seconds = loss_seconds = 0.0
             net.train()
             total = 0.0
             order = rng.permutation(train)
-            for start in range(0, len(order), 512):
-                batch = order[start:start + 512]
-                tick = time.perf_counter()
-                x = torch.from_numpy(gather(frame, stacks, batch))
-                labels = torch.from_numpy(y[batch])
-                prepare_seconds += time.perf_counter() - tick
-                tick = time.perf_counter()
-                x = x.to(device)
-                labels = labels.to(device)
-                if timing and device == 'cuda':
-                    torch.cuda.synchronize()
-                transfer_seconds += time.perf_counter() - tick
-                tick = time.perf_counter()
-                optimiser.zero_grad()
-                loss = loss_fn(net(x).squeeze(1), labels)
-                loss.backward()
-                optimiser.step()
-                if timing and device == 'cuda':
-                    torch.cuda.synchronize()
-                compute_seconds += time.perf_counter() - tick
-                tick = time.perf_counter()
-                total += float(loss) * len(batch)
-                loss_seconds += time.perf_counter() - tick
+            batches_total = (len(order) + T1_BATCH_SIZE - 1) // T1_BATCH_SIZE
+            batch_progress = t1_batch_progress(report, epoch + 1, batches_total)
+            batches = t1_batches(frame, stacks, order, y)
+            pipeline = prefetch_cpu_batches(batches, max_prefetch=1) if device == 'cuda' else contextlib.nullcontext(batches)
+            with pipeline as prepared:
+                previous = time.perf_counter()
+                for number, (x, labels, prepare_time) in enumerate(prepared, 1):
+                    wait_seconds += time.perf_counter() - previous
+                    prepare_seconds += prepare_time
+                    tick = time.perf_counter()
+                    x = x.to(device)
+                    labels = labels.to(device)
+                    if timing and device == 'cuda':
+                        torch.cuda.synchronize()
+                    transfer_seconds += time.perf_counter() - tick
+                    tick = time.perf_counter()
+                    optimiser.zero_grad()
+                    loss = loss_fn(net(x).squeeze(1), labels)
+                    loss.backward()
+                    optimiser.step()
+                    if timing and device == 'cuda':
+                        torch.cuda.synchronize()
+                    compute_seconds += time.perf_counter() - tick
+                    tick = time.perf_counter()
+                    total += float(loss) * len(labels)
+                    loss_seconds += time.perf_counter() - tick
+                    batch_progress(number)
+                    previous = time.perf_counter()
             if timing:
-                timing({'epoch': epoch + 1, 'device': device,
-                        'wall_seconds': round(time.perf_counter() - epoch_started, 3),
-                        'patch_cpu_seconds': round(prepare_seconds, 3),
-                        'transfer_seconds': round(transfer_seconds, 3),
-                        'gpu_compute_seconds' if device == 'cuda' else 'cpu_compute_seconds': round(compute_seconds, 3),
-                        'loss_reporting_seconds': round(loss_seconds, 3),
-                        'timings_overlap': False})
+                fields = {'epoch': epoch + 1, 'device': device,
+                          'wall_seconds': round(time.perf_counter() - epoch_started, 3),
+                          'patch_cpu_seconds': round(prepare_seconds, 3),
+                          'transfer_seconds': round(transfer_seconds, 3),
+                          'gpu_compute_seconds' if device == 'cuda' else 'cpu_compute_seconds': round(compute_seconds, 3),
+                          'loss_reporting_seconds': round(loss_seconds, 3),
+                          'timings_overlap': device == 'cuda'}
+                if device == 'cuda':
+                    fields['batch_wait_seconds'] = round(wait_seconds, 3)
+                timing(fields)
             if report:
-                report(stage='epoch_complete', epoch=epoch + 1, latest_loss=total / len(order))
+                report(stage='epoch_complete', epoch=epoch + 1, batch=batches_total, batches=batches_total,
+                       latest_loss=total / len(order))
         net.eval()
         if models is not None:
             models.append({k: v.detach().cpu() for k, v in net.state_dict().items()})
@@ -496,7 +532,7 @@ def train_oof(s3, bucket, cohort_id, arm='b1', cancelled=None, report=None, trai
     if arm == 't1':
         require_gpu()
     report = report or (lambda **fields: None)
-    report(stage='loading_cohort', arm=arm, progress_percent=1)
+    report(stage='loading_cohort', arm=arm, training_phase='oof', progress_percent=1)
     cohort, frame = load_frame(s3, bucket, cohort_id)
     frame.attrs['cohort_id']=cohort_id
     report(candidates=len(frame), source_groups=int(frame.source_group.nunique()), pages=int(frame.page.nunique()))
@@ -565,7 +601,8 @@ def train_oof(s3, bucket, cohort_id, arm='b1', cancelled=None, report=None, trai
             calibrators=calibrators,resume_raw=resume_raw,fold_complete=save_fold,models=models,
             fit_timing=(lambda fold,seconds:timing({'fold':fold+1,'cpu_fit_and_score_seconds':round(seconds,3),
                                                     'timings_overlap':False})) if arm=='b1' else None)
-    report(stage='training_whole_model',progress_percent=91)
+    report(stage='training_whole_model', training_phase='whole_model', fold=None, epoch=0,
+           batch=0, batches=0, latest_loss=None, progress_percent=91)
     phase.update(training_phase='whole_model',fold=None)
     full_models=[]
     if arm=='b1':

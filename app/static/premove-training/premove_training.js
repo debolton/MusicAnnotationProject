@@ -191,16 +191,19 @@
   $('refresh-runs').addEventListener('click', refreshRuns);
   $('cancel-run').addEventListener('click', () => execute('train-status', null, () => api('runs/' + currentRun + '/cancel', { method: 'POST' })));
   const STAGES = { loading_cohort: 'Loading cohort', loading_pages: 'Loading observed pages', building_patches: 'Preparing patches',
-    waiting_for_gpu: 'Waiting for GPU', training_fold: 'Training', epoch_complete: 'Training', scoring_heldout: 'Scoring held-out groups',
+    waiting_for_gpu: 'Waiting for GPU', training_fold: 'Training', training_batch: 'Training', epoch_complete: 'Training', scoring_heldout: 'Scoring held-out groups',
     verified_fold_saved: 'Saving verified fold', training_whole_model: 'Training whole-cohort model',
     calibrating: 'Calibrating (cross-fitted)', evaluating: 'Evaluating policy and gates', publishing: 'Saving result' };
   function describe(d) {
     if (d.state !== 'running') return 'Job ' + d.state + (d.error ? ': ' + d.error : '');
     const parts = [STAGES[d.stage] || 'Working'];
+    const trainingEpoch = d.stage === 'training_batch' || d.stage === 'epoch_complete';
+    if (trainingEpoch && d.training_phase === 'whole_model') parts[0] = STAGES.training_whole_model;
     if (d.device) parts[0] += ' on ' + (d.device === 'cpu' ? 'CPU' : 'GPU (' + d.device + ')');
     if (d.fold) parts.push(`fold ${d.fold}/${d.folds_total}`);
-    if (d.epochs_total && d.epoch !== undefined && d.fold) parts.push(`epoch ${d.epoch}/${d.epochs_total}`);
-    if (d.latest_loss !== undefined && d.epoch) parts.push('loss ' + Number(d.latest_loss).toFixed(4));
+    if (d.epochs_total && trainingEpoch) parts.push(`epoch ${d.epoch}/${d.epochs_total}`);
+    if (trainingEpoch && d.batches) parts.push(`batch ${d.batch || 0}/${d.batches}`);
+    if (trainingEpoch && d.latest_loss != null && d.epoch) parts.push('loss ' + Number(d.latest_loss).toFixed(4));
     if (d.progress_percent !== undefined) parts.push(d.progress_percent + '%');
     if (d.candidates) parts.push(`${d.candidates.toLocaleString()} candidates, ${d.source_groups} groups`);
     if (d.warning) parts.push('WARNING: ' + d.warning);
