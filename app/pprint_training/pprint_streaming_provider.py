@@ -12,7 +12,11 @@ class StreamingPageProvider:
         self.memory_limit=int(os.getenv('PPRINT_PAGE_MEMORY_LIMIT_MB','1024'))*1024*1024
         self.max_pages=max(1,int(os.getenv('PPRINT_MAX_RESIDENT_PAGES','10')))
         self.pages=OrderedDict();self.cache_bytes=0;self.downloads=0;self._verified_paths=set()
+        self._stats={'page_cache_hits':0,'page_cache_misses':0,'page_cache_evictions':0,
+                     'page_load_seconds':0.,'patch_extract_seconds':0.}
         self.folder=Path(tempfile.mkdtemp(prefix='pprint-pages-'))
+    def cache_stats(self):
+        return dict(self._stats)
     def _check(self):
         if self.cancel and self.cancel():
             from .pprint_jobs import TrainingCancelled
@@ -57,7 +61,10 @@ class StreamingPageProvider:
     def _page(self,ds,page):
         ident=(str(ds),str(page))
         if ident in self.pages:
+            self._stats['page_cache_hits']+=1
             self.pages.move_to_end(ident);return self.pages[ident][0]
+        self._stats['page_cache_misses']+=1
+        started=time.perf_counter()
         self._check()
         path=self._disk(*ident)
         with np.load(path,allow_pickle=False) as z:
@@ -70,11 +77,17 @@ class StreamingPageProvider:
             raise MemoryError(f'Page needs {size} bytes, exceeding {self.memory_limit} byte memory cap')
         while self.pages and (len(self.pages)>=self.max_pages or self.cache_bytes+size>self.memory_limit):
             _,(_,old)=self.pages.popitem(last=False);self.cache_bytes-=old
+            self._stats['page_cache_evictions']+=1
         self.pages[ident]=(result,size);self.cache_bytes+=size
+        self._stats['page_load_seconds']+=time.perf_counter()-started
         return result
     def __call__(self,ds,page):return self._page(ds,page)
     def get_patches(self,ds,page,ys,xs):
-        return self.patches(self._page(ds,page),ys,xs)
+        page=self._page(ds,page)
+        started=time.perf_counter()
+        result=self.patches(page,ys,xs)
+        self._stats['patch_extract_seconds']+=time.perf_counter()-started
+        return result
     def close(self):
         self.pages.clear();self.cache_bytes=0
         shutil.rmtree(self.folder,ignore_errors=True)
