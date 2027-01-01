@@ -9,8 +9,8 @@ class StreamingPageProvider:
         self.s3=s3;self.bucket=bucket;self.prefix=prefix;self.lookup=lookup
         self.channels=tuple(channels);self.padded=padded;self.patches=patches
         self.cancel=should_cancel;self.progress=progress
-        self.memory_limit=int(os.getenv('PPRINT_PAGE_MEMORY_LIMIT_MB','8192'))*1024*1024
-        self.max_pages=max(1,int(os.getenv('PPRINT_MAX_RESIDENT_PAGES','1000')))
+        self.memory_limit=int(os.getenv('PPRINT_PAGE_MEMORY_LIMIT_MB','1024'))*1024*1024
+        self.max_pages=max(1,int(os.getenv('PPRINT_MAX_RESIDENT_PAGES','10')))
         self.pages=OrderedDict();self.cache_bytes=0;self.downloads=0;self._verified_paths=set()
         self.folder=Path(tempfile.mkdtemp(prefix='pprint-pages-'))
     def _check(self):
