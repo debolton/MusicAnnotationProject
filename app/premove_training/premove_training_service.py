@@ -25,7 +25,7 @@ from . import premove_spec as spec
 RUNS = 'music_annotation_evidence/v89_p_remove/runs/'
 MODEL_IDS = {'b1': 'premove-b1-hgb-isotonic-v2', 't1': 'premove-t1-cnn33-isotonic-v2'}
 PATCH = 33
-T1_TRAIN_CAP = 600_000
+T1_TRAIN_CAP = 1_500_000
 T1_EPOCHS = 10
 # A region is catastrophic when it contains enough false-REMOVE pixels, absolutely or as a fraction of its size.
 # Proposed development definition; not frozen.
