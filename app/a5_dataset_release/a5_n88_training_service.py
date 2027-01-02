@@ -15,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from fastapi import HTTPException
 from sklearn.isotonic import IsotonicRegression
 from sklearn.metrics import roc_auc_score
 from sklearn.model_selection import GroupKFold, LeaveOneGroupOut
@@ -106,9 +107,13 @@ def _label_release(s3, bucket, release_id):
 
 
 def list_datasets(s3, bucket):
-    result = []
+    result, excluded = [], 0
     for release_id in selfserve.list_commits(s3, bucket, LABELS_PREFIX):
-        release = _label_release(s3, bucket, release_id)
+        try:
+            release = _label_release(s3, bucket, release_id)
+        except (ValueError, KeyError):
+            excluded += 1
+            continue
         rows = release['rows']
         result.append({
             'release_id': release_id,
@@ -124,10 +129,24 @@ def list_datasets(s3, bucket):
             'training_ready': False,
             'role': 'DEVELOPMENT_ONLY',
         })
-    return {'datasets': result}
+    return {'datasets': result, 'excluded': excluded}
 
 
-def list_n87_sources(s3, bucket):
+def _passes_preflight(s3, bucket, identity, manifest):
+    try:
+        selfserve.preflight_n88_source(s3, bucket, identity, manifest)
+    except HTTPException as exc:
+        # A missing object rules out this release; other storage failures must surface.
+        code = getattr(exc.__cause__, 'response', {}).get('Error', {}).get('Code')
+        if exc.status_code not in (404, 409, 422) and code not in ('NoSuchKey', '404', 'NotFound'):
+            raise
+        return False
+    except (ValueError, KeyError):
+        return False
+    return True
+
+
+def list_n87_sources(s3, bucket, selectable_only=False):
     labelled_sources = set()
     for label_id in selfserve.list_commits(s3, bucket, LABELS_PREFIX):
         base = LABELS_PREFIX + label_id + '/'
@@ -137,7 +156,7 @@ def list_n87_sources(s3, bucket):
             manifest = json.loads(_get(s3, bucket, base + 'manifest.json', digest))
             if manifest.get('schema') == 'a5-n88-provisional-labels-v1':
                 labelled_sources.add(manifest.get('source_n87_release'))
-    result = []
+    result, excluded = [], 0
     for release_id in selfserve.list_commits(s3, bucket, selfserve.N87):
         base = selfserve.N87 + release_id + '/'
         commit = native.json_at(s3, bucket, base + 'COMMIT.json')
@@ -154,15 +173,21 @@ def list_n87_sources(s3, bucket):
                 or identity.get('post_lock_truth') is not False
                 or identity.get('training_authorised') is not False):
             continue
+        labels_built = release_id in labelled_sources
+        no_labels_exist = selfserve.no_labels_exist(s3, bucket, release_id)
+        if selectable_only and (labels_built or no_labels_exist
+                                or not _passes_preflight(s3, bucket, identity, manifest)):
+            excluded += 1
+            continue
         result.append({
             'release_id': release_id,
             'source_lock': identity.get('source_lock'),
             'pages': len(manifest.get('pages', [])),
             'status': manifest.get('status'),
-            'labels_built': release_id in labelled_sources,
-            'no_labels_exist': selfserve.no_labels_exist(s3, bucket, release_id),
+            'labels_built': labels_built,
+            'no_labels_exist': no_labels_exist,
         })
-    return {'sources': result}
+    return {'sources': result, 'excluded': excluded}
 
 
 def assemble(s3, bucket, release_ids):

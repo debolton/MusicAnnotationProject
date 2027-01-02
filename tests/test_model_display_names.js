@@ -9,7 +9,7 @@ test('model navigation uses descriptive labels without changing routes', () => {
   for (const [route, label] of [
     ['/pprint-training', 'Print detection trainer'],
     ['/premove-training', 'Residual removal trainer'],
-    ['/api/a5-n88-training/a5-n88-trainer', 'Contextual cleanup trainer']
+    ['/a5-n88-trainer', 'Contextual cleanup trainer']
   ]) {
     assert.ok(header.includes(`href="${route}"`));
     assert.ok(header.includes(`<b>${label}</b>`));

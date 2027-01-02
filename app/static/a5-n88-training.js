@@ -36,17 +36,14 @@
       const select = $('n87-source');
       select.replaceChildren(new Option('Select an N87 release', ''));
       for (const source of response.sources) {
-        const labelState = source.labels_built ? ' · labels already built'
-          : source.no_labels_exist ? ' · no labels exist' : '';
-        const option = new Option(
+        select.add(new Option(
           `${source.pages} page(s) · ${String(source.source_lock || '').slice(0, 12)} · ` +
-          `${source.release_id.slice(0, 12)}${labelState}`,
+          `${source.release_id.slice(0, 12)}`,
           source.release_id
-        );
-        option.disabled = source.labels_built || source.no_labels_exist;
-        select.add(option);
+        ));
       }
-      $('source-status').textContent = `${response.sources.length} committed N87 release(s).`;
+      $('source-status').textContent = `${response.sources.length} N87 release(s) ready for labelling.` +
+        (response.excluded ? ` ${response.excluded} hidden (already labelled, no labels exist or pre-flight failed).` : '');
     } catch (error) {
       $('source-status').textContent = 'Could not load N87 releases: ' + error.message;
       updateButtons();
@@ -80,7 +77,8 @@
         return label;
       }));
       $('release-status').textContent =
-        `${response.datasets.length} provisional release(s). Select releases spanning at least three source groups.`;
+        `${response.datasets.length} provisional release(s). Select releases spanning at least three source groups.` +
+        (response.excluded ? ` ${response.excluded} hidden (failed validation or not designated for model training).` : '');
     } catch (error) {
       $('release-status').textContent = 'Could not load releases: ' + error.message;
     }
