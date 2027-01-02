@@ -108,7 +108,7 @@ class StreamingPageProvider:
             size=sum(a.nbytes for a in result.values())
             with self._lock:
                 while self.pages and (len(self.pages)>=self.max_pages or self.cache_bytes+size>self.memory_limit):
-                    victim,(_,old)=self.pages.popitem(last=False);self.cache_bytes-=old
+                    victim=self._victim();_,old=self.pages.pop(victim);self.cache_bytes-=old
                     self._stats['page_cache_evictions']+=1
                     if self._pf_pos.get(victim,-1)>self._pf_consumed:self._stats['page_evicted_ahead']+=1
                 self.pages[ident]=(result,size);self.cache_bytes+=size
@@ -121,6 +121,14 @@ class StreamingPageProvider:
         pending.set_result(result)
         if not _prefetch:self._stats['page_wait_seconds']+=time.perf_counter()-waited
         return result
+    def _victim(self):
+        """Evict pages not needed this epoch first (LRU), then the one needed furthest in the future."""
+        consumed=self._pf_consumed;best=None;best_pos=-1
+        for ident in self.pages:
+            pos=self._pf_pos.get(ident)
+            if pos is None or pos<consumed:return ident
+            if pos>best_pos:best,best_pos=ident,pos
+        return best
     def _room_ahead(self):
         """True if one more page fits without evicting pages that are in use or still to come."""
         with self._lock:
