@@ -4,7 +4,7 @@ from __future__ import annotations
 import io
 import logging
 import mimetypes
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import numpy as np
 from fastapi import APIRouter, HTTPException, Query, Response
@@ -210,7 +210,10 @@ def source_pages(
 
 
 @router.get('/source-pages/{page_id}/preview')
-def source_page_preview(page_id: str) -> Response:
+def source_page_preview(
+    page_id: str,
+    view: Annotated[Literal['overlay', 'image', 'mask'], Query()] = 'overlay',
+) -> Response:
     storage = store()
     try:
         page = storage.source_page(page_id)
@@ -279,13 +282,20 @@ def source_page_preview(page_id: str) -> Response:
         page_image.save(output, format='PNG')
         mask_output = io.BytesIO()
         page_mask.save(mask_output, format='PNG')
-        overlay_bytes = _red_overlay(output.getvalue(), mask_output.getvalue(), .48)
+        composed_image = output.getvalue()
+        composed_mask = mask_output.getvalue()
+        if view == 'overlay':
+            content = _red_overlay(composed_image, composed_mask, .48)
+        elif view == 'image':
+            content = composed_image
+        else:
+            content = composed_mask
     except AtomicBatchValidation as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     except Exception as error:
         raise HTTPException(status_code=409, detail='Unable to compose the whole-page preview.') from error
     return Response(
-        content=overlay_bytes,
+        content=content,
         media_type='image/png',
         headers={
             'Cache-Control': 'no-store',
@@ -293,6 +303,7 @@ def source_page_preview(page_id: str) -> Response:
             'X-Page-Width': str(max_x),
             'X-Page-Height': str(max_y),
             'X-Page-Tiles': str(len(tiles)),
+            **({'X-Mask-Source': 'page_mask'} if view == 'mask' else {}),
         },
     )
 
@@ -420,7 +431,7 @@ def annotated_preview(
 @router.post('/save')
 def save_atomic_batch(body: AtomicReviewBatch) -> dict[str, Any]:
     try:
-        result = store().save_review_batch_atomic(
+        batch_args = dict(
             approve_ids=body.approve_ids,
             quarantine_ids=body.quarantine_ids,
             approve_pages=body.approve_pages,
@@ -430,6 +441,11 @@ def save_atomic_batch(body: AtomicReviewBatch) -> dict[str, Any]:
             note=body.note,
             request_id=body.request_id,
         )
+        if body.corrected_pages:
+            batch_args['corrected_pages'] = [
+                item.model_dump() for item in body.corrected_pages
+            ]
+        result = store().save_review_batch_atomic(**batch_args)
     except AtomicBatchConflict as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     except AtomicBatchValidation as error:
