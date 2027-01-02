@@ -20,6 +20,7 @@ let activePagePreviewReady = false;
 
 const staged = new Map();
 const stagedPages = new Map();
+const stagedPageTiles = new Map();
 const correctedMasks = new Map();
 const cardNodes = new Map();
 
@@ -118,6 +119,7 @@ function hasStagedWork() {
 function clearStagedWork() {
   staged.clear();
   stagedPages.clear();
+  stagedPageTiles.clear();
   correctedMasks.clear();
   stagedRevision = null;
 }
@@ -239,7 +241,7 @@ function sourcePagePreviewUrl(page) {
 
 function sourcePageMarkup(page) {
   const status = page.protected ? 'protected' : page.status;
-  const shownStatus = stagedPages.get(page.id) || status;
+  const shownStatus = correctedMasks.has(page.id) ? 'corrected' : stagedPages.get(page.id) || status;
   return `
     <article class="training-card source-page-card" data-page-id="${esc(page.id)}">
       <div class="training-card__imagewrap">
@@ -295,6 +297,7 @@ function openSourcePage(page) {
   activePagePreviewReady = false;
   $('approve-source-page').disabled = true;
   $('quarantine-source-page').disabled = true;
+  $('correct-source-page').disabled = true;
   $('source-page-title').textContent = page.sample_id || page.id;
   image.alt = `Whole-page image and mask for ${page.sample_id || page.id}`;
   image.src = sourcePagePreviewUrl(page);
@@ -303,6 +306,7 @@ function openSourcePage(page) {
     details.textContent = `${image.naturalWidth} × ${image.naturalHeight} pixels · ${page.tile_count} training tiles`;
     $('approve-source-page').disabled = page.protected;
     $('quarantine-source-page').disabled = page.protected;
+    $('correct-source-page').disabled = page.protected;
   };
   image.onerror = () => {
     activePagePreviewReady = false;
@@ -321,7 +325,12 @@ function stagePageDisposition(status) {
     msg('The staged revision does not match the current library. Resolve the conflict before changing decisions.');
     return;
   }
+  if (correctedMasks.has(activePage.id) || pageHasTileWork(activePage)) {
+    msg('This page has staged corrections or tile decisions. Save or discard them before staging a page decision.');
+    return;
+  }
   stagedPages.set(activePage.id, status);
+  stagedPageTiles.set(activePage.id, activePage.items.map(item => item.id));
   rememberStagedRevision();
   renderPageGrid();
   updateSummary();
@@ -329,6 +338,25 @@ function stagePageDisposition(status) {
   msg(`Whole page staged for ${status}. Its tile records will be updated when you save.`);
 }
 window.stagePageDisposition = stagePageDisposition;
+
+function pageHasTileWork(page) {
+  return page.items.some(item => staged.has(item.id) || correctedMasks.has(item.id));
+}
+
+function tileHasStagedPage(id) {
+  return [...stagedPageTiles.values()].some(ids => ids.includes(id));
+}
+
+function correctSourcePage() {
+  if (!activePage || activePage.protected || !activePagePreviewReady || saveBusy) return;
+  if (pageHasTileWork(activePage) || stagedPages.has(activePage.id)) {
+    msg('Save or discard this page’s staged decisions before correcting the whole page.');
+    return;
+  }
+  $('source-page-dialog').close();
+  openReview(activePage.id, {...activePage, isPage: true});
+}
+window.correctSourcePage = correctSourcePage;
 
 /* ============================================================
    Card rendering
@@ -507,6 +535,10 @@ function cycle(id) {
   }
 
   if (saveBusy) return;
+  if (tileHasStagedPage(id)) {
+    msg('Save or discard the staged whole-page review before changing a child tile.');
+    return;
+  }
 
   if (!stagedRevisionMatches()) {
     msg(
@@ -1222,7 +1254,9 @@ function snapshot() {
     new Uint8ClampedArray(editor.mask)
   );
 
-  if (editor.history.length > 40) {
+  const historyLimit = Math.max(1, Math.min(40,
+    Math.floor(64 * 1024 * 1024 / editor.mask.length)));
+  while (editor.history.length > historyLimit) {
     editor.history.shift();
   }
 
@@ -1918,12 +1952,15 @@ async function initialiseEditor(
       maskResult
     ] = await Promise.all([
       loadImage(
-        fileUrl(item.image_path)
+        item.isPage ? `${sourcePagePreviewUrl(item)}&view=image` : fileUrl(item.image_path)
       ),
 
-      loadMaskImage(
-        maskUrl(item)
-      )
+      correctedMasks.has(item.id)
+        ? loadImage(correctedMasks.get(item.id).mask_png_base64)
+            .then(image => ({image, source: 'staged_mask'}))
+        : loadMaskImage(
+            item.isPage ? `${sourcePagePreviewUrl(item)}&view=mask` : maskUrl(item)
+          )
     ]);
 
     if (
@@ -2115,13 +2152,17 @@ function reviewDisplayTitle(path) {
   return `${parent}/${filename}`;
 }
 
-async function openReview(id) {
+async function openReview(id, sourcePage = null) {
   const item =
-    state.items.find(candidate =>
+    sourcePage || state.items.find(candidate =>
       candidate.id === id
     );
 
   if (!item) return;
+  if (!item.isPage && tileHasStagedPage(id)) {
+    msg('Save or discard the staged whole-page review before correcting a child tile.');
+    return;
+  }
 
   if (
     active &&
@@ -2153,9 +2194,7 @@ async function openReview(id) {
 
   if (title) {
     title.textContent =
-      reviewDisplayTitle(
-        item.image_path
-      );
+      item.isPage ? (item.sample_id || item.id) : reviewDisplayTitle(item.image_path);
 
     title.title =
       item.image_path || '';
@@ -2328,7 +2367,7 @@ function stageMaskCorrection() {
 
   try {
     const correction = {
-      item_id: active.id,
+      ...(active.isPage ? {page_id: active.id} : {item_id: active.id}),
 
       mask_png_base64:
         maskDataUrl(),
@@ -2365,8 +2404,12 @@ function stageMaskCorrection() {
   }
 
   staged.delete(active.id);
+  if (active.isPage) {
+    stagedPageTiles.set(active.id, active.items.map(item => item.id));
+  }
 
   updateCardState(active.id);
+  if (active.isPage) renderPageGrid();
   updateSummary();
 
   $('review-dialog').close();
@@ -2649,7 +2692,9 @@ async function saveStagedDecisions() {
   }
 
   const correctedMaskValues =
-    [...correctedMasks.values()];
+    [...correctedMasks.values()].filter(correction => correction.item_id);
+  const correctedPageValues =
+    [...correctedMasks.values()].filter(correction => correction.page_id);
   const approvePages = [...stagedPages]
     .filter(([, status]) => status === 'approved')
     .map(([id]) => id);
@@ -2662,6 +2707,7 @@ async function saveStagedDecisions() {
     !quarantineIds.length &&
     !approvePages.length &&
     !quarantinePages.length &&
+    !correctedPageValues.length &&
     !correctedMaskValues.length
   ) {
     return;
@@ -2679,6 +2725,7 @@ async function saveStagedDecisions() {
     `${quarantineIds.length} quarantine(s), ` +
     `${approvePages.length} whole-page approval(s), ` +
     `${quarantinePages.length} whole-page quarantine(s), ` +
+    `${correctedPageValues.length} corrected page(s), ` +
     `${correctedMaskValues.length} corrected mask(s)…`
   );
 
@@ -2712,6 +2759,9 @@ async function saveStagedDecisions() {
 
             corrected_masks:
               correctedMaskValues,
+
+            corrected_pages:
+              correctedPageValues,
 
             expected_revision:
               stagedRevision ?? state.revision,

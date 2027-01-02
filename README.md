@@ -15,6 +15,23 @@ The interface calls the YOLO annotation detector **annotation detection**,
 **contextual cleanup**. Existing API routes, dataset identifiers, and model
 artifacts retain their technical names.
 
+## Annotation detection: whole-page QA
+
+Do not delete S3 tiles to restart QA. The Training Library reconstructs pages
+from ingestion manifests, including nested tile geometry, and can recover missing
+page IDs and offsets from the ingestion layout
+`<sample_id>/dataset/images/candidates/<sample_id>_y<offset>_x<offset>.jpg`.
+The sample ID must be a 64-character lowercase hexadecimal content ID.
+The ingestion ledger verifies tile counts when a manifest is missing.
+Unknown filenames, unverified coverage, and incomplete tile sets remain blocked; restore
+their missing tiles or provenance rather than deleting source data.
+
+Use **Review whole page → Correct page mask** to paint or erase annotations.
+The correction is staged locally; **Save** crops it into every child tile and
+regenerates its training labels,
+including overlaps, and approves the page in one commit. Protected holdouts
+cannot be corrected. Save or discard conflicting tile/page decisions first.
+
 The print detection trainer resumes from verified completed folds through
 **Saved runs → Resume**. An interrupted final model starts again after the
 completed OOF run; partial epochs are not saved. Like residual removal, its

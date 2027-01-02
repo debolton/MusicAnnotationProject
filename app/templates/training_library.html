@@ -637,9 +637,11 @@
         </div>
         <p>
             Confirm the complete annotation on this page. Your decision replaces the
-            individual tile decisions when the staged batch is saved.
+            individual tile decisions when the staged batch is saved. Correct the whole-page
+            mask with the brush editor; saving applies the correction to every overlapping tile.
         </p>
         <footer>
+            <button id="correct-source-page" type="button" disabled onclick="correctSourcePage()">Correct page mask</button>
             <button id="quarantine-source-page" type="button" disabled onclick="stagePageDisposition('quarantined')">Quarantine page</button>
             <button id="approve-source-page" type="button" class="button button--primary" disabled onclick="stagePageDisposition('approved')">Approve whole page</button>
         </footer>

@@ -1,12 +1,16 @@
+import base64
 import copy
 import io
 import json
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
 
 from app.yolo_library import router as yolo_router
 from app.yolo_library.storage import AtomicBatchValidation, HFTrainingStore, item_id
+from app.dataset_ingestion.config import settings as ingestion_settings
+from app.release_trainer.release_builder import ReleaseBuilder
 
 
 def png(image):
@@ -256,3 +260,152 @@ def test_later_tile_decision_invalidates_the_page_review():
         if operation.path_in_repo == "records.json"
     )
     assert saved["pages"][sample_id]["status"] == "needs_review"
+
+
+@pytest.mark.parametrize("manifest,count,ready", [
+    (None, 1, True),
+    (None, 2, False),
+    (None, None, False),
+    ({"items": [{"paths": {"image": "IMAGE"}}]}, None, True),
+    ({"items": [{"paths": {"image": "IMAGE"}, "tile": {"x": 0, "y": 12}}]}, None, True),
+])
+def test_inventory_recovers_content_addressed_tile_provenance(manifest, count, ready):
+    sample_id = "a" * 64
+    image_path = f"page_objects/{sample_id}/dataset/images/candidates/{sample_id}_y0012_x0000.jpg"
+    manifest_path = f"page_objects/{sample_id}/ingestion_manifest.json"
+    store = MemoryTrainingStore([], {}, {"items": {}, "pages": {}})
+    paths = [image_path]
+    if manifest is not None:
+        paths.append(manifest_path)
+        manifest = json.loads(json.dumps(manifest).replace("IMAGE", image_path))
+    if count is not None:
+        paths.append(ingestion_settings.ledger_path)
+    store._download_bytes = lambda path, revision: json.dumps(
+        {"objects": {sample_id: {"tiles": count}}}
+        if path == ingestion_settings.ledger_path else manifest
+    ).encode()
+    store.list_repo_tree = lambda **kwargs: [SimpleNamespace(path=path) for path in paths]
+
+    store.inventory_data = store._build_inventory("revision-123")
+    page = store.source_pages(limit=50)["pages"][0]
+
+    assert page["id"] == sample_id
+    assert page["preview_ready"] is ready
+    assert page["items"][0]["tile"] == {"x": 0, "y": 12}
+
+
+def test_filename_recovery_does_not_guess_arbitrary_tile_names():
+    assert HFTrainingStore._filename_provenance("dataset/images/candidates/score_y0000_x0000.jpg") == {}
+    sample_id = "a" * 64
+    assert HFTrainingStore._filename_provenance(
+        f"page_objects/{'b' * 64}/dataset/images/candidates/{sample_id}_y0000_x0000.jpg"
+    ) == {}
+
+
+def test_manifest_coordinates_take_precedence_over_filename_recovery():
+    sample_id = "a" * 64
+    path = f"page_objects/{sample_id}/dataset/images/candidates/{sample_id}_y0000_x0000.jpg"
+    store = MemoryTrainingStore([], {}, {})
+    store._download_bytes = lambda *args: json.dumps({
+        "sample_id": sample_id, "items": [{"image_path": path, "x": 7, "y": 8}],
+    }).encode()
+    provenance, failures = store._manifest_provenance(["manifest"], "revision-123")
+    assert not failures
+    assert provenance[path]["tile"] == {"x": 7, "y": 8}
+
+
+def test_single_tile_with_sample_id_but_no_coordinates_is_not_reviewable():
+    store, _, paths = page_store()
+    store.inventory_data["images"] = paths[:1]
+    store.inventory_data["pairs"][paths[0]]["tile"] = {}
+    assert store.source_pages(limit=50)["pages"][0]["preview_ready"] is False
+
+
+def correct_page(store, sample_id, mask):
+    return store.save_review_batch_atomic(
+        approve_ids=[], quarantine_ids=[], approve_pages=[], quarantine_pages=[],
+        corrected_masks=[], corrected_pages=[{
+            "page_id": sample_id,
+            "mask_png_base64": base64.b64encode(png(mask)).decode(),
+            "reason": "Page mask corrected", "note": "Brush correction",
+        }],
+        expected_revision="revision-123", note="Page correction", request_id="request-987",
+    )
+
+
+def test_page_correction_crops_overlaps_and_approves_all_tiles_in_one_commit():
+    store, sample_id, paths = page_store()
+    store.file_bytes = lambda path: png(Image.new("RGB", (3, 2), "white"))
+    mask = Image.new("L", (5, 2), 0)
+    mask.putpixel((2, 0), 255)
+
+    result = correct_page(store, sample_id, mask)
+
+    saved = next(json.loads(op.path_or_fileobj) for op in store.operations
+                 if op.path_in_repo == "records.json")
+    masks = [op for op in store.operations if op.path_in_repo.endswith(".png")]
+    assert result["one_commit"] is True
+    assert result["corrected_pages"] == 1
+    assert saved["pages"][sample_id]["status"] == "approved"
+    assert len(masks) == 2
+    for op, x in zip(masks, (2, 0)):
+        with Image.open(io.BytesIO(op.path_or_fileobj)) as tile_mask:
+            assert tile_mask.size == (3, 2)
+            assert tile_mask.getpixel((x, 0)) == 255
+            assert tile_mask.histogram()[255] == 1
+    assert all(saved["items"][item_id(path)]["status"] == "approved" for path in paths)
+
+
+@pytest.mark.parametrize("failure", ["protected", "incomplete", "dimensions", "conflict"])
+def test_invalid_page_correction_does_not_commit(failure):
+    store, sample_id, paths = page_store(protected=failure == "protected")
+    store.file_bytes = lambda path: png(Image.new("RGB", (3, 2), "white"))
+    if failure == "incomplete":
+        store.inventory_data["expected_page_tiles"] = {sample_id: 3}
+    if failure == "conflict":
+        store.inventory_data["pairs"][paths[0]]["tile"]["width"] = 4
+    mask = Image.new("L", (4 if failure == "dimensions" else 5, 2), 0)
+
+    with pytest.raises(AtomicBatchValidation):
+        correct_page(store, sample_id, mask)
+    assert store.operations is None
+
+
+def test_page_correction_conflicts_with_a_child_tile_decision():
+    store, sample_id, paths = page_store()
+    with pytest.raises(AtomicBatchValidation, match="conflicts"):
+        store.save_review_batch_atomic(
+            approve_ids=[item_id(paths[0])], quarantine_ids=[],
+            approve_pages=[], quarantine_pages=[], corrected_masks=[],
+            corrected_pages=[{"page_id": sample_id, "mask_png_base64": "unused"}],
+            expected_revision="revision-123", note="", request_id="request-789",
+        )
+    assert store.operations is None
+
+
+@pytest.mark.parametrize("erase", [False, True])
+def test_page_correction_updates_labels_consumed_by_training_releases(erase):
+    store, sample_id, paths = page_store()
+    for x, path in zip((0, 4), paths):
+        store.inventory_data["pairs"][path]["tile"] = {
+            "x": x, "y": 0, "width": 8, "height": 8,
+        }
+    store.file_bytes = lambda path: png(Image.new("RGB", (8, 8), "white"))
+    mask = Image.new("L", (12, 8), 0)
+    if not erase:
+        mask.paste(255, (4, 1, 8, 7))
+
+    correct_page(store, sample_id, mask)
+
+    saved = next(json.loads(op.path_or_fileobj) for op in store.operations
+                 if op.path_in_repo == "records.json")
+    files = {op.path_in_repo: op.path_or_fileobj for op in store.operations}
+    builder = ReleaseBuilder.__new__(ReleaseBuilder)
+    builder._download = lambda path: files[path]
+    for path in paths:
+        record = saved["items"][item_id(path)]
+        assert "/corrected_labels/" in record["label_path"]
+        label, _ = builder._resolve_canonical_label(record, set(files))
+        assert bool(label) is not erase
+        if label:
+            assert label.startswith(b"0 ")
