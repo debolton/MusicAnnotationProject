@@ -152,3 +152,32 @@ def test_prefetch_loads_ahead_of_use_and_stays_bounded(monkeypatch):
         assert provider.cache_stats()['page_cache_misses'] == 8
     finally:
         provider.close()
+
+
+def test_prefetch_never_evicts_pages_it_loaded_ahead(monkeypatch):
+    import time
+    monkeypatch.setenv('PPRINT_PAGE_PREFETCH', '6')
+    files, objects = {}, {}
+    for i in range(8):
+        name = f'observable_channel_cache/p{i}/observable_channels.npz'
+        buffer = io.BytesIO()
+        np.savez_compressed(buffer, obs=np.full((4, 4), i, dtype=np.uint8))
+        files[name] = hashlib.sha256(buffer.getvalue()).hexdigest()
+        objects['datasets/d/' + name] = buffer.getvalue()
+    storage = Storage(objects)
+    provider = StreamingPageProvider(storage, 'bucket', 'datasets/', {'d': {'files': files}},
+                                     ('obs',), lambda a: a, lambda *args: None)
+    provider.memory_limit = 40  # two 16-byte pages fit, three do not
+    order = [('d', f'p{i}') for i in range(8)]
+    try:
+        provider.start_prefetch(order)
+        time.sleep(.5)
+        assert len(provider.pages) == 2
+        for ds, page in order:
+            assert provider(ds, page)['obs'][0, 0] == int(page[1:])
+            time.sleep(.05)
+        provider.stop_prefetch()
+        stats = provider.cache_stats()
+        assert stats['page_cache_misses'] == 8 and len(storage.reads) == 8
+    finally:
+        provider.close()
