@@ -181,3 +181,24 @@ def test_prefetch_never_evicts_pages_it_loaded_ahead(monkeypatch):
         assert stats['page_cache_misses'] == 8 and len(storage.reads) == 8
     finally:
         provider.close()
+
+
+def test_prefetch_diagnostics_count_reloads_and_demand_loads(monkeypatch):
+    monkeypatch.setenv('PPRINT_PAGE_PREFETCH', '0')
+    name = 'observable_channel_cache/p/observable_channels.npz'
+    buffer = io.BytesIO()
+    np.savez_compressed(buffer, obs=np.ones((4, 4), dtype=np.uint8))
+    files = {name: hashlib.sha256(buffer.getvalue()).hexdigest()}
+    provider = StreamingPageProvider(Storage({'datasets/d/' + name: buffer.getvalue()}), 'bucket', 'datasets/',
+                                     {'d': {'files': files}}, ('obs',), lambda a: a, lambda *args: None)
+    provider.max_pages = 1
+    try:
+        provider.start_prefetch([('d', 'p')])
+        provider('d', 'p')
+        provider.pages.clear();provider.cache_bytes = 0
+        provider('d', 'p')
+        stats = provider.cache_stats()
+        assert stats['page_demand_loads'] == 2 and stats['page_reloads'] == 1
+        assert stats['page_wait_seconds'] > 0
+    finally:
+        provider.close()
