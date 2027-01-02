@@ -26,12 +26,14 @@ class TopologyCNN(nn.Module):
   self.net=nn.Sequential(nn.Conv2d(11,24,3,padding=1),nn.ReLU(),nn.BatchNorm2d(24),nn.MaxPool2d(2),nn.Conv2d(24,48,3,padding=1),nn.ReLU(),nn.BatchNorm2d(48),nn.MaxPool2d(2),nn.Conv2d(48,64,3,padding=1),nn.ReLU(),nn.AdaptiveAvgPool2d(1))
   self.head=nn.Linear(64,2)
  def forward(self,x):return self.head(self.net(x).flatten(1))
+PAD=16
+SCALED=('obs','norm')
 def padded(arrays):
  result={}
  for k in CHANNELS:
   a=np.asarray(arrays[k],np.float32)
-  if k in ('obs','norm'):a=a/np.float32(255)
-  result[k]=np.pad(a,16,mode='reflect')
+  if k in SCALED:a=a/np.float32(255)
+  result[k]=np.pad(a,PAD,mode='reflect')
  return result
 def patches(arrays,ys,xs):
  ys=np.asarray(ys,dtype=np.intp);xs=np.asarray(xs,dtype=np.intp)

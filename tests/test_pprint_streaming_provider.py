@@ -226,3 +226,20 @@ def test_eviction_keeps_pages_needed_soonest(monkeypatch):
         assert provider.cache_stats()['page_evicted_ahead'] == 1
     finally:
         provider.close()
+
+
+def test_raw_pages_pad_and_scale_on_device_identically_to_cpu_path():
+    torch = pytest.importorskip('torch')
+    from app.pprint_training import pprint_trainer as t
+    rng = np.random.default_rng(1)
+    raw = {k: (rng.integers(0, 256, (60, 70), dtype=np.uint8) if k in t.SCALED
+               else rng.random((60, 70)).astype(np.float32)) for k in t.CHANNELS}
+    ys, xs = rng.integers(0, 60, 40), rng.integers(0, 70, 40)
+    provider = StreamingPageProvider(None, 'b', 'p', {}, t.CHANNELS, t.padded, t.patches, raw_pages=True)
+    try:
+        stack = provider.gpu_stack(('d', 'a'), raw, 'cpu', t.CHANNELS)
+        assert torch.equal(stack, torch.from_numpy(np.stack([t.padded(raw)[k] for k in t.CHANNELS])))
+        assert torch.equal(t.gpu_patches(stack, ys, xs), t.patches(t.padded(raw), ys, xs))
+        assert provider.gpu_bytes == stack.numel() * 4
+    finally:
+        provider.close()
