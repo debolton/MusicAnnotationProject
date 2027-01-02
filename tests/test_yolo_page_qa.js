@@ -9,6 +9,7 @@ function library() {
   const element = id => elements[id] ||= {
     value: '', disabled: false, textContent: '', innerHTML: '',
     open: false,
+    querySelectorAll() { return []; },
     close() { this.open = false; },
     showModal() { this.open = true; },
   };
@@ -32,6 +33,55 @@ function library() {
   `, context);
   return {context, element, run: code => vm.runInContext(code, context)};
 }
+
+test('page summaries and previews represent whole pages rather than tiles', () => {
+  const {run, element} = library();
+  run(`
+    state.pageTotals = {all: 20, needs_review: 18, approved: 1, quarantined: 1};
+    state.totals = {all: 500, needs_review: 500};
+    updateSummary();
+    renderPageGrid();
+  `);
+  assert.equal(element('count-all').textContent, 20);
+  assert.equal(element('count-review').textContent, 18);
+  assert.match(element('source-page-grid').innerHTML, /source-pages\/page-123\/preview/);
+  assert.match(element('source-page-grid').innerHTML, /2 training tile/);
+});
+
+test('uncomposable pages do not request broken previews', () => {
+  const {run, element} = library();
+  run('state.pages[0].preview_ready = false; renderPageGrid();');
+  assert.doesNotMatch(element('source-page-grid').innerHTML, /<img/);
+  assert.match(element('source-page-grid').innerHTML, /cannot be safely composed/);
+});
+
+test('failed page preview is replaced with an explanatory message', () => {
+  const {run, element} = library();
+  const message = {hidden: true};
+  let onerror;
+  const image = {
+    nextElementSibling: message,
+    addEventListener(name, callback) { if (name === 'error') onerror = callback; },
+    remove() { this.removed = true; },
+  };
+  element('source-page-grid').querySelectorAll = () => [image];
+  run('renderPageGrid()');
+  onerror();
+  assert.equal(message.hidden, false);
+  assert.equal(image.removed, true);
+});
+
+test('tile records render only when explicitly opened', () => {
+  const {run, element} = library();
+  run("state.items = [{id: 'tile-a', image_path: 'tile.jpg', status: 'needs_review'}]; renderGrid();");
+  assert.equal(element('library-grid').innerHTML, '');
+  element('tile-records').open = true;
+  run('renderGrid()');
+  assert.match(element('library-grid').innerHTML, /tile\.jpg/);
+  element('tile-records').open = false;
+  run('renderGrid()');
+  assert.equal(element('library-grid').innerHTML, '');
+});
 
 test('whole-page correction opens the shared editor with page identity', () => {
   const {run, element} = library();
