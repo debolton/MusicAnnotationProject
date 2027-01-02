@@ -21,7 +21,7 @@ class StreamingPageProvider:
         self._lock=threading.RLock();self._inflight={}
         self.prefetch_pages=max(0,int(os.getenv('PPRINT_PAGE_PREFETCH','6')))
         self._pf_cond=threading.Condition();self._pf_stop=threading.Event();self._pf_thread=None
-        self._pf_pos={};self._pf_consumed=0
+        self._pf_pos={};self._pf_consumed=0;self._max_page_bytes=0
         self.folder=Path(tempfile.mkdtemp(prefix='pprint-pages-'))
     def cache_stats(self):
         return dict(self._stats)
@@ -102,6 +102,7 @@ class StreamingPageProvider:
                     _,(_,old)=self.pages.popitem(last=False);self.cache_bytes-=old
                     self._stats['page_cache_evictions']+=1
                 self.pages[ident]=(result,size);self.cache_bytes+=size
+                self._max_page_bytes=max(self._max_page_bytes,size)
                 self._stats['page_load_seconds']+=time.perf_counter()-started
         except BaseException as exc:
             with self._lock:self._inflight.pop(ident,None)
@@ -109,6 +110,13 @@ class StreamingPageProvider:
         with self._lock:self._inflight.pop(ident,None)
         pending.set_result(result)
         return result
+    def _room_ahead(self):
+        """True if one more page fits without evicting pages that are in use or still to come."""
+        with self._lock:
+            consumed=self._pf_consumed
+            ahead=[size for ident,(_,size) in self.pages.items() if self._pf_pos.get(ident,-1)>=consumed]
+            if not ahead:return True
+            return len(ahead)+1<=self.max_pages and sum(ahead)+self._max_page_bytes<=self.memory_limit
     def start_prefetch(self,order):
         """Load pages in the given order on a background thread, staying a few pages ahead of use."""
         self.stop_prefetch()
@@ -121,7 +129,7 @@ class StreamingPageProvider:
         def run():
             for i,ident in enumerate(order):
                 with self._pf_cond:
-                    while not stop.is_set() and i>self._pf_consumed+lookahead:self._pf_cond.wait(.1)
+                    while not stop.is_set() and (i>self._pf_consumed+lookahead or not self._room_ahead()):self._pf_cond.wait(.1)
                 if stop.is_set():return
                 try:self._page(*ident,_prefetch=True)
                 except BaseException:return  # the consumer reloads the page and raises the same error
