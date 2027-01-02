@@ -562,19 +562,8 @@ class Ingester:
                 _, meta, page, mask = self.verify(object_id)
                 group, group_origin = resolve_source_group(meta, object_id)
                 training_mask = clean_expand(mask)
-                total = 0
-                positive = 0
-                for y in positions(page.shape[0]):
-                    for x in positions(page.shape[1]):
-                        total += 1
-                        positive += bool(
-                            np.any(
-                                training_mask[
-                                    y : y + settings.tile_size,
-                                    x : x + settings.tile_size,
-                                ]
-                            )
-                        )
+                total = 1
+                positive = int(bool(np.any(training_mask)))
                 rows.append(
                     {
                         "sample_id": object_id,
@@ -599,6 +588,7 @@ class Ingester:
         return {
             "lock_id": lock_id,
             "contract": {
+                "whole_page_qa_before_tiling": True,
                 "tile_size": settings.tile_size,
                 "tile_stride": settings.tile_stride,
                 "component_min_area": settings.min_component_area,
@@ -633,75 +623,51 @@ class Ingester:
             raw, meta, page, source_mask = self.verify(object_id)
             group, group_origin = resolve_source_group(meta, object_id)
             paired = next((row for row in self.paired_rows({}) if row["sample_id"] == object_id), None)
-            training_mask = clean_expand(source_mask)
             items = []
             root = f"{settings.output_prefix}/{object_id}"
-
-            for y in positions(page.shape[0]):
-                for x in positions(page.shape[1]):
-                    name = f"{object_id}_y{y:04d}_x{x:04d}"
-                    tile_image = page[
-                        y : y + settings.tile_size,
-                        x : x + settings.tile_size,
-                    ]
-                    tile_mask = training_mask[
-                        y : y + settings.tile_size,
-                        x : x + settings.tile_size,
-                    ]
-                    image_bytes = encode_jpg(tile_image)
-                    mask_bytes = encode_png(tile_mask)
-                    label = label_bytes(tile_mask)
-                    positive = bool(np.any(tile_mask))
-                    base = f"{root}/dataset"
-                    paths = {
-                        "image": f"{base}/images/candidates/{name}.jpg",
-                        "mask": f"{base}/masks/candidates/{name}.png",
-                        "label": f"{base}/labels/candidates/{name}.txt",
-                    }
-                    operations.extend(
-                        [
-                            CommitOperationAdd(
-                                path_in_repo=paths["image"],
-                                path_or_fileobj=image_bytes,
-                            ),
-                            CommitOperationAdd(
-                                path_in_repo=paths["mask"],
-                                path_or_fileobj=mask_bytes,
-                            ),
-                            CommitOperationAdd(
-                                path_in_repo=paths["label"],
-                                path_or_fileobj=label,
-                            ),
-                        ]
-                    )
-                    items.append(
-                        {
-                            "item_id": name,
-                            "sample_id": object_id,
-                            "source_group": group,
-                            "source_group_origin": group_origin,
-                            "x": x,
-                            "y": y,
-                            "width": tile_image.shape[1],
-                            "height": tile_image.shape[0],
-                            "positive": positive,
-                            # Flat canonical fields remove ambiguity for the
-                            # Training Library catalogue builder. Keep paths for
-                            # backward compatibility.
-                            "image_path": paths["image"],
-                            "mask_path": paths["mask"],
-                            "label_path": paths["label"],
-                            "paths": paths,
-                            "sha256": {
-                                "image": sha(image_bytes),
-                                "mask": sha(mask_bytes),
-                                "label": sha(label),
-                            },
-                        }
-                    )
+            image_bytes = encode_jpg(page)
+            mask_bytes = encode_png(source_mask)
+            name = object_id
+            base = f"{root}/dataset"
+            paths = {
+                "image": f"{base}/images/whole_pages/candidates/{name}.jpg",
+                "mask": f"{base}/masks/whole_pages/candidates/{name}_mask.png",
+            }
+            operations.extend(
+                [
+                    CommitOperationAdd(
+                        path_in_repo=paths["image"],
+                        path_or_fileobj=image_bytes,
+                    ),
+                    CommitOperationAdd(
+                        path_in_repo=paths["mask"],
+                        path_or_fileobj=mask_bytes,
+                    ),
+                ]
+            )
+            items.append(
+                {
+                    "item_id": name,
+                    "sample_id": object_id,
+                    "source_group": group,
+                    "source_group_origin": group_origin,
+                    "x": 0,
+                    "y": 0,
+                    "width": page.shape[1],
+                    "height": page.shape[0],
+                    "positive": bool(np.any(source_mask)),
+                    "image_path": paths["image"],
+                    "mask_path": paths["mask"],
+                    "paths": paths,
+                    "sha256": {
+                        "image": sha(image_bytes),
+                        "mask": sha(mask_bytes),
+                    },
+                }
+            )
 
             manifest = {
-                "schema_version": 2,
+                "schema_version": 3,
                 "sample_id": object_id,
                 "source_group": group,
                 "source_group_origin": group_origin,
@@ -722,7 +688,7 @@ class Ingester:
                 },
                 "source_lock_id": lock_id,
                 "contract": preflight["contract"],
-                "status": "candidate_tiles_require_tile_level_qa",
+                "status": "whole_page_candidate_requires_whole_page_qa_before_tiling",
                 "items": items,
             }
             manifest_path = f"{root}/ingestion_manifest.json"
