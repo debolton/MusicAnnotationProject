@@ -202,3 +202,27 @@ def test_prefetch_diagnostics_count_reloads_and_demand_loads(monkeypatch):
         assert stats['page_wait_seconds'] > 0
     finally:
         provider.close()
+
+
+def test_eviction_keeps_pages_needed_soonest(monkeypatch):
+    monkeypatch.setenv('PPRINT_PAGE_PREFETCH', '6')
+    files, objects = {}, {}
+    for i in range(4):
+        name = f'observable_channel_cache/p{i}/observable_channels.npz'
+        buffer = io.BytesIO()
+        np.savez_compressed(buffer, obs=np.full((4, 4), i, dtype=np.uint8))
+        files[name] = hashlib.sha256(buffer.getvalue()).hexdigest()
+        objects['datasets/d/' + name] = buffer.getvalue()
+    provider = StreamingPageProvider(Storage(objects), 'bucket', 'datasets/', {'d': {'files': files}},
+                                     ('obs',), lambda a: a, lambda *args: None)
+    provider.memory_limit = 56  # three 16-byte pages fit
+    provider._pf_pos = {('d', f'p{i}'): i for i in range(4)}
+    try:
+        for i in range(3):
+            provider._page('d', f'p{i}', _prefetch=True)
+        provider('d', 'p0')  # the page in use is now the most recently used
+        provider._page('d', 'p3', _prefetch=True)
+        assert ('d', 'p1') in provider.pages and ('d', 'p2') not in provider.pages
+        assert provider.cache_stats()['page_evicted_ahead'] == 1
+    finally:
+        provider.close()
