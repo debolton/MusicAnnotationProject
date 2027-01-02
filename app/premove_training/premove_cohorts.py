@@ -50,9 +50,15 @@ def committed(s3, bucket, dataset_id):
             any(value != 'model_training'
                 for value in manifest['source_group_intended_uses'].values())):
         raise ValueError('Dataset is not a trainable p_remove build')
+    pprint_run_id = manifest.get('pprint_run_id')
+    if pprint_run_id is not None and (
+            not isinstance(pprint_run_id, str) or not HEX.fullmatch(pprint_run_id)):
+        raise ValueError('Invalid p_print challenger identity in p_remove dataset')
     lock = json.loads(get(s3, bucket, base + 'observable_lock.json', files['observable_lock.json']))
     if lock.get('truth_read') is not False or manifest.get('observable_lock_sha256') != files['observable_lock.json']:
         raise ValueError('Observable lock is inconsistent')
+    if lock.get('pprint_run_id') != pprint_run_id:
+        raise ValueError('p_print challenger identity differs between p_remove dataset and lock')
     if (not isinstance(lock.get('pages'), list) or not lock['pages']
             or len({row.get('page') for row in lock['pages'] if isinstance(row, dict)})
             != len(lock['pages'])
@@ -118,7 +124,8 @@ def assemble(s3, bucket, ids):
         raise ValueError('Distinct datasets required')
     releases = [committed(s3, bucket, i) for i in sorted(ids)]
     identities = {(r['manifest']['operator_source_sha256'], r['observable_lock']['operator_bundle_id'],
-                   r['observable_lock']['p_print_bundle_id'], r['observable_lock']['remove_bundle_id'])
+                   r['observable_lock']['p_print_bundle_id'], r['observable_lock']['remove_bundle_id'],
+                   r['manifest'].get('pprint_run_id'))
                   for r in releases}
     if len(identities) != 1:
         raise ValueError('Datasets were built with different frozen operator or bundle identities')
@@ -136,15 +143,18 @@ def assemble(s3, bucket, ids):
     present = {n for n, c in result['label_counts'].items() if c}
     if 'REMOVE' not in present or len(present) < 2:
         raise ValueError('REMOVE and at least one non-REMOVE label are required')
-    operator, bundle, print_bundle, remove_bundle = next(iter(identities))
+    operator, bundle, print_bundle, remove_bundle, pprint_run_id = next(iter(identities))
     definition = {'schema': 'premove-cohort-v1', 'spec_lock_id': spec.spec_lock_id(),
                   'datasets': [{'dataset_id': r['dataset_id'], 'commit_sha256': r['commit_sha256'],
                                 'observable_lock_sha256': r['lock_sha256']} for r in releases],
                   'operator': {'source_sha256': operator, 'bundle_id': bundle,
                                'p_print_bundle_id': print_bundle, 'remove_bundle_id': remove_bundle},
+                  'pprint_run_id': pprint_run_id,
                   **{k: v for k, v in result.items() if k != 'source_group_names'},
                   'enough_groups_for_grouped_oof': result['source_groups'] >= OOF_GROUPS,
                   'role': 'DEVELOPMENT_ONLY', 'no_array_copy': True}
+    if pprint_run_id is not None:
+        definition['pprint_run_id'] = pprint_run_id
     return sha(canonical(definition)), definition, labels
 
 

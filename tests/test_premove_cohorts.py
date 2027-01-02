@@ -33,7 +33,7 @@ def parquet(frame):
     return buffer.getvalue()
 
 
-def put_dataset(s3, seed, groups, operator='op', observed=None):
+def put_dataset(s3, seed, groups, operator='op', observed=None, pprint_run_id=None):
     """Publish a minimal committed dataset; returns its ID."""
     rows = []
     for index, group in enumerate(groups):
@@ -48,7 +48,8 @@ def put_dataset(s3, seed, groups, operator='op', observed=None):
               'observed_sha256': (observed or {}).get(i, hashlib.sha256(f'{seed}{i}'.encode()).hexdigest())}
              for i, group in enumerate(groups)]
     lock = {'truth_read': False, 'spec_lock_id': spec.spec_lock_id(), 'operator_bundle_id': 'b',
-            'p_print_bundle_id': 'p', 'remove_bundle_id': 'r', 'pages': pages}
+            'p_print_bundle_id': 'p', 'remove_bundle_id': 'r', 'pages': pages,
+            'pprint_run_id': pprint_run_id}
     files = {'observable_lock.json': json.dumps(lock).encode(),
              'candidate_predictors.parquet': parquet(predictors),
              'incumbent_audit.parquet': parquet(labels[['page', 'y', 'x']]),
@@ -57,7 +58,8 @@ def put_dataset(s3, seed, groups, operator='op', observed=None):
     manifest = {'schema': 'v89-premove-dataset-v1', 'status': 'BUILD_COMPLETE_TRAINING_BLOCKED',
                 'development_only': True, 'candidates': len(labels), 'operator_source_sha256': operator,
                 'source_group_intended_uses': {group: 'model_training' for group in groups},
-                'observable_lock_sha256': digest(files['observable_lock.json'])}
+                'observable_lock_sha256': digest(files['observable_lock.json']),
+                'pprint_run_id': pprint_run_id}
     files['dataset_manifest.json'] = json.dumps(manifest).encode()
     dataset_id = hashlib.sha256(seed.encode()).hexdigest()
     base = cohorts.DATASETS + dataset_id + '/'
@@ -87,4 +89,14 @@ def test_cohort_rejections(case):
     else:
         ids = [put_dataset(s3, 'a', ['g1', 'g2']), put_dataset(s3, 'b', ['g3'], operator='other')]
     with pytest.raises(ValueError):
+        cohorts.create(s3, 'bucket', ids)
+
+
+def test_cohort_rejects_different_pprint_lineages():
+    s3 = FakeS3()
+    ids = [
+        put_dataset(s3, 'a', ['g1', 'g2'], pprint_run_id='a' * 64),
+        put_dataset(s3, 'b', ['g3'], pprint_run_id='b' * 64),
+    ]
+    with pytest.raises(ValueError, match='different frozen operator or bundle identities'):
         cohorts.create(s3, 'bucket', ids)

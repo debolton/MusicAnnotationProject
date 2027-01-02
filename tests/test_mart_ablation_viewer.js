@@ -45,9 +45,12 @@ test('selects published page and optional models without typing identifiers', as
       {run_id: 'f'.repeat(64), status: 'FINAL_NO_FEASIBLE_THRESHOLD'}
     ]});
     if (url.endsWith('/premove-runs')) return response({runs: [
-      {run_id: pr, state: 'completed', arm: 'b1'}, {run_id: t1, state: 'completed', arm: 't1'}
+      {run_id: pr, state: 'completed', arm: 'b1', pprint_run_id: pp},
+      {run_id: t1, state: 'completed', arm: 't1', pprint_run_id: pp}
     ]});
-    if (url.endsWith('/n88-runs')) return response({runs: [{run_id: n88, model: 'N88'}]});
+    if (url.endsWith('/n88-runs')) return response({runs: [{
+      run_id: n88, model: 'N88', pprint_run_id: pp, premove_run_id: pr
+    }]});
     if (url.endsWith('/jobs') && options?.method === 'POST') {
       submitted = JSON.parse(options.body);
       return response({job_id: '1'.repeat(32)});
@@ -67,10 +70,8 @@ test('selects published page and optional models without typing identifiers', as
   ui.page.value = 'Page1';
   ui['pprint-run'].value = pp;
   await ui['start-job'].fire('submit');
-  assert.deepEqual(submitted, {
-    pages: [{lock_id: lock, page: 'Page1', source: 'Group A'}],
-    pprint_run_id: pp, premove_run_id: null, n88_run_id: null, n88_baseline_run_id: null, advanced: false
-  });
+  assert.match(ui.status.textContent, /all three runs in a complete challenger pack/);
+  assert.equal(submitted, undefined);
   ui['premove-run'].value = pr;
   ui['n88-run'].value = n88;
   await ui['start-job'].fire('submit');
@@ -145,6 +146,11 @@ test('reports signed pixel differences and offers a challenger delta map', async
       {id: 'page_000', source: 'Batch', page: 'Page1'}
     ]});
     if (url.endsWith('/challengers')) return response({rows: [{
+      artifact_id: 'page_000', mode: 'B0',
+      print_proxy_loss_rate: 0.03, annotation_proxy_removal_rate: 0.55,
+      changed_vs_c0_pixels: 5, brighter_vs_c0_pixels: 1,
+      darker_vs_c0_pixels: 4, net_intensity_delta_vs_c0: -10
+    }, {
       artifact_id: 'page_000', mode: 'C0_INCUMBENTS',
       print_proxy_loss_rate: 0.02, annotation_proxy_removal_rate: 0.6
     }, {
@@ -185,13 +191,16 @@ test('reports signed pixel differences and offers a challenger delta map', async
   assert.match(text, /Darker vs C0/);
   assert.match(text, /Net intensity/);
   assert.match(text, /lower print proxy loss and higher annotation proxy removal are better/);
+  assert.match(text, /Page proxy comparison against current production \(C0\)/);
   assert.match(text, /not adjudicated quality scores/);
   const tableRows = report.children[2].children;
-  assert.equal(tableRows[2].children[6].textContent, 'Better');
-  assert.equal(tableRows[2].children[6].className, 'proxy-better');
-  assert.equal(tableRows[3].children[6].textContent, 'Worse');
-  assert.equal(tableRows[4].children[6].textContent, 'Mixed');
-  assert.equal(tableRows[5].children[6].textContent, 'No change');
-  assert.equal(tableRows[6].children[6].textContent, 'Incomplete');
+  assert.equal(tableRows[1].children[6].textContent, 'Worse');
+  assert.equal(tableRows[2].children[6].textContent, 'Baseline');
+  assert.equal(tableRows[3].children[6].textContent, 'Better');
+  assert.equal(tableRows[3].children[6].className, 'proxy-better');
+  assert.equal(tableRows[4].children[6].textContent, 'Worse');
+  assert.equal(tableRows[5].children[6].textContent, 'Mixed');
+  assert.equal(tableRows[6].children[6].textContent, 'No change');
+  assert.equal(tableRows[7].children[6].textContent, 'Incomplete');
   assert.ok(ui.overlay.children.some(option => option.value === 'C1_PPRINT_DELTA'));
 });

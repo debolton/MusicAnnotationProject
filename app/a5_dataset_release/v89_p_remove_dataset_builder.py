@@ -68,7 +68,8 @@ def truth_labels(clean, observed, candidates):
     return labels
 
 
-def build(source, out, operator_path, print_bundle, remove_bundle, device='cpu'):
+def build(source, out, operator_path, print_bundle, remove_bundle, device='cpu',
+          operator_override=None, pprint_identity=None):
     source = Path(source)
     out = Path(out)
     operator_path = Path(operator_path)
@@ -76,7 +77,8 @@ def build(source, out, operator_path, print_bundle, remove_bundle, device='cpu')
     require(not out.exists(), 'Output must be a new directory')
     pages = sorted(p for p in source.iterdir() if p.is_dir())
     require(bool(pages), 'No page inputs')
-    operator = load_operator(operator_path, print_bundle, remove_bundle, device)
+    operator = (operator_override if operator_override is not None
+                else load_operator(operator_path, print_bundle, remove_bundle, device))
     out.mkdir(parents=True)
     predictors, incumbent, audit, page_inputs, bundles = [], [], [], [], set()
     observed_pages = {}
@@ -134,6 +136,8 @@ def build(source, out, operator_path, print_bundle, remove_bundle, device='cpu')
             'candidate_predictors_sha256': sha(out / 'candidate_predictors.parquet'),
             'incumbent_audit_sha256': sha(out / 'incumbent_audit.parquet'),
             'truth_read': False, 'model_training': False}
+    if pprint_identity:
+        lock.update(pprint_identity)
     (out / 'observable_lock.json').write_text(json.dumps(lock, indent=2))
     # Stage B: clean truth, strictly to label the locked candidates.
     parts = []
@@ -157,6 +161,7 @@ def build(source, out, operator_path, print_bundle, remove_bundle, device='cpu')
                 'spec_lock_id': lock['spec_lock_id'],
                 'operator_source_sha256': lock['operator_source_sha256'],
                 'observable_lock_sha256': sha(out / 'observable_lock.json'),
+                'pprint_run_id': lock.get('pprint_run_id'),
                 'label_mapping': LABELS,
                 'registration_boundary_exclusion': 'NOT_APPLIED',
                 'candidate_pages': len(page_inputs), 'candidates': len(frame),
@@ -174,6 +179,7 @@ def build(source, out, operator_path, print_bundle, remove_bundle, device='cpu')
     labelled.to_parquet(out / 'candidate_labels.parquet', index=False)
     counts = labelled.label.value_counts().to_dict()
     manifest.update({
+        'pprint_run_id': lock.get('pprint_run_id'),
         'label_counts': {name: int(counts.get(code, 0)) for name, code in LABELS.items()},
         'candidate_labels_sha256': sha(out / 'candidate_labels.parquet'),
         'enough_groups_for_future_fold_design': bool(manifest['source_groups'] >= 3),

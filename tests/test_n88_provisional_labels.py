@@ -62,8 +62,25 @@ def test_training_cohort_inventory_lists_saved_documents_and_pages(monkeypatch):
     response = TestClient(app).get('/api/a5-n88-training/cohorts')
     assert response.status_code == 200
     assert response.json() == {'cohorts': [{'cohort_id': cohort_id, 'pages': 3,
-                                            'source_groups': ['one', 'two', 'three']}]}
+                                            'source_groups': ['one', 'two', 'three'],
+                                            'pprint_run_id': None}]}
     assert calls[1]['ContinuationToken'] == 'next'
+
+
+def test_n88_refuses_premove_run_from_different_pprint_lineage(monkeypatch):
+    import sys
+    import types
+
+    torch = types.ModuleType('torch')
+    torch.cuda = types.SimpleNamespace(is_available=lambda: True)
+    monkeypatch.setitem(sys.modules, 'torch', torch)
+    monkeypatch.setattr(training, 'load_cohort', lambda *args: (
+        {'pprint_run_id': 'a' * 64}, None, None))
+    from app.premove_training import premove_training_service
+    monkeypatch.setattr(premove_training_service, 'saved', lambda *args: {
+        'whole_model_status': 'TRAINED', 'pprint_run_id': 'b' * 64})
+    with pytest.raises(ValueError, match='same p_print run'):
+        training.start(object(), 'bucket', 'c' * 64, premove_run_id='d' * 64)
 
 
 def png(array):
@@ -183,6 +200,41 @@ def test_post_lock_labels_are_published_as_provisional(monkeypatch):
     assert source['labels_built'] is True
     assert source['no_labels_exist'] is False
     assert not any(key.startswith(routes.N88_LABEL_OUTCOMES) for key in s3.objects)
+
+
+def test_pprint_challenger_rebuilds_n88_channels_before_truth_read(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from app.pprint_training import pprint_run_runtime
+
+    s3, n87_id, _, page = make_source()
+    run_id = 'f' * 64
+    operator_source = tmp_path / 'operator.py'
+    operator_source.write_text('frozen operator')
+    monkeypatch.setenv('A5_N87_V89_OPERATOR', str(operator_source))
+    monkeypatch.setenv('A5_N87_PRINT_BUNDLE', str(tmp_path / 'p_print'))
+    monkeypatch.setenv('A5_N87_REMOVE_BUNDLE', str(tmp_path / 'p_remove'))
+    monkeypatch.setattr(native, 'connection', lambda: (s3, 'bucket'))
+
+    class Operator:
+        def run_page(self, observed, seed, page):
+            assert not any(key.endswith(('/clean.png', '/clean_original.bin', '/returned_original.bin'))
+                           for key in s3.reads)
+            return SimpleNamespace(p_print=np.full(observed.shape, 0.42, np.float32))
+
+    monkeypatch.setattr(pprint_run_runtime, 'load_operator', lambda *args, **kwargs: (
+        Operator(), {'pprint_run_id': run_id, 'pprint_threshold': 0.8}))
+    result = routes.build_n88_provisional_labels(routes.Release(
+        release_id=n87_id, pprint_run_id=run_id))
+    assert result['pprint_run_id'] == run_id
+    assert result['pprint_identity']['pprint_threshold'] == 0.8
+    base = routes.N88_LABELS + result['release_id'] + '/'
+    with np.load(io.BytesIO(s3.objects[
+            base + 'observable_channel_cache/' + page + '/observable_channels.npz']),
+            allow_pickle=False) as channels:
+        assert channels['p_print_value'][10, 10] == pytest.approx(0.42)
+        assert channels['p_print_available'][10, 10] == 1
+    labelled = training._label_release(s3, 'bucket', result['release_id'])
+    assert labelled['manifest']['pprint_run_id'] == run_id
 
 
 def test_unlabelled_pages_are_skipped_while_other_pages_are_published(monkeypatch):
@@ -487,7 +539,7 @@ def test_page_4d_renders_trainer():
     app.include_router(training_routes.router)
     response = TestClient(app).get('/api/a5-n88-training/a5-n88-trainer')
     assert response.status_code == 200
-    assert 'A5_N88 Contextual CNN Trainer' in response.text
+    assert 'Contextual Cleanup CNN Trainer' in response.text
     assert 'Build provisional labels' in response.text
     assert '/static/pprint-training/pprint_training.css' in response.text
     assert 'Those datasets do not include training labels' in response.text

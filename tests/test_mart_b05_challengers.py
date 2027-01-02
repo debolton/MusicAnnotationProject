@@ -11,10 +11,16 @@ from app.premove_training.premove_spec import PREDICTOR_ALLOWLIST
 
 def test_quick_review_runs_only_combined_selected_challengers():
     selected = {'pprint_run_id': 'print', 'premove_run_id': 'remove', 'n88_run_id': 'n88',
-                'n88_premove_run_id': 'remove', 'n88_baseline_run_id': 'baseline'}
+                'premove_pprint_run_id': 'print', 'n88_pprint_run_id': 'print',
+                'n88_premove_run_id': 'remove', 'n88_baseline_run_id': 'baseline',
+                'n88_baseline_pprint_run_id': 'print'}
     assert benchmark.challenger_variants(selected, advanced=False) == [
         ('C4_COMBINED', True, True, True)]
-    assert ('C3_N88_BASELINE', False, False, 'baseline') in benchmark.challenger_variants(selected)
+    variants = benchmark.challenger_variants(selected)
+    assert ('C2_PREMOVE', True, True, False) in variants
+    assert ('C3_N88', True, True, True) in variants
+    assert ('C3_N88_BASELINE', True, False, 'baseline') in variants
+    assert ('C4_NO_PREMOVE', True, False, 'baseline') in variants
     assert benchmark.challenger_variants({}, advanced=False) == []
 
 
@@ -33,7 +39,10 @@ def test_quick_review_passes_premove_probabilities_to_n88(tmp_path, monkeypatch)
 
     observed = np.full((2, 2), 100, np.uint8)
     seed = np.full_like(observed, 255)
-    cv2.imwrite(str(tmp_path / 'page_000_B0.png'), observed)
+    original = observed.copy()
+    original[0, 0] = 99
+    cv2.imwrite(str(tmp_path / 'page_000_B0.png'), original)
+    cv2.imwrite(str(tmp_path / 'page_000_CURRENT_INCUMBENT.png'), observed)
     monkeypatch.setattr(benchmark, 'load_asset', lambda record, base, kind='gray':
                         np.ones(observed.shape, np.float32) if kind == 'array' else
                         seed if record == 'seed' else observed)
@@ -67,12 +76,34 @@ def test_quick_review_passes_premove_probabilities_to_n88(tmp_path, monkeypatch)
                    'premove_calibrator': object(), 'n88_runner': Runner(), 'pprint_threshold': None,
                    'baseline_provenance': {'v89_bundle_id': 'bundle', 'v89_operator_sha256': 'hash',
                                            'n88_fold_files': 'fold', 'p_remove_threshold': .995,
-                                           'p_remove_minimum_run': 2}}
+                                           'p_remove_minimum_run': 2, 'n88_cleanup_threshold': .995,
+                                           'n88_minimum_clean_run': 2,
+                                           'original_pack_id': 'original',
+                                           'current_pack_id': 'current'}}
     page = {'artifact_id': 'page_000', 'source': 'source', 'page': 'page',
             'observed': 'observed', 'clean': 'clean', 'seed': 'seed', 'p_annotation': 'confidence'}
-    rows, _ = benchmark.run_challenger_page(
+    rows, current_matches, original_matches = benchmark.run_challenger_page(
         page, tmp_path, tmp_path, Runner(), challengers, advanced=False)
-    assert [row['mode'] for row in rows] == ['C0_INCUMBENTS', 'C4_COMBINED']
+    assert [row['mode'] for row in rows] == ['B0', 'C0_INCUMBENTS', 'C4_COMBINED']
+    assert current_matches and not original_matches
+
+
+def test_original_pack_is_pinned_to_frozen_assets():
+    identity = benchmark.verify_original_pack()
+    assert identity['pack_id'] == '0f653b3fa8dac90cf73d441088bb2631f0ea57800ca1119a286177dcf3de5f9b'
+
+
+def test_csv_writer_unions_page_result_fields(tmp_path):
+    path = tmp_path / 'results.csv'
+    benchmark.write_rows(path, [{'mode': 'B0', 'pack_id': 'original'},
+                                {'mode': 'CURRENT_INCUMBENT', 'current_vs_original': 2}])
+    import csv
+    with path.open(newline='') as stream:
+        rows = list(csv.DictReader(stream))
+    assert rows == [
+        {'mode': 'B0', 'pack_id': 'original', 'current_vs_original': ''},
+        {'mode': 'CURRENT_INCUMBENT', 'pack_id': '', 'current_vs_original': '2'},
+    ]
 
 
 def test_challenger_delta_counts_and_map_show_brightening_and_darkening(tmp_path):
@@ -120,12 +151,12 @@ def test_t1_checkpoint_and_page_patches_match_training(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize('arm', ['b1', 't1'])
 def test_premove_challenger_uses_training_inputs(tmp_path, monkeypatch, arm):
-    import torch
     from app import a1_operator
 
     observed = np.full((4, 4), 100, np.uint8)
     seed = np.full_like(observed, 255)
     cv2.imwrite(str(tmp_path / 'page_000_B0.png'), observed)
+    cv2.imwrite(str(tmp_path / 'page_000_CURRENT_INCUMBENT.png'), observed)
     monkeypatch.setattr(benchmark, 'load_asset', lambda record, base, kind='gray':
                         np.ones(observed.shape, np.float32) if kind == 'array' else
                         seed if record == 'seed' else observed)
@@ -135,15 +166,22 @@ def test_premove_challenger_uses_training_inputs(tmp_path, monkeypatch, arm):
             assert list(inputs.columns) == PREDICTOR_ALLOWLIST
             return np.tile([0.3, 0.7], (len(inputs), 1))
 
-    class PatchModel(torch.nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.weight = torch.nn.Parameter(torch.zeros(1))
+    if arm == 't1':
+        import torch
 
-        def forward(self, inputs):
-            assert inputs.shape == (1, 3, 33, 33)
-            assert inputs[0, 1, 16, 16] == 1
-            return self.weight.expand(len(inputs), 1)
+        class PatchModel(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.weight = torch.nn.Parameter(torch.zeros(1))
+
+            def forward(self, inputs):
+                assert inputs.shape == (1, 3, 33, 33)
+                assert inputs[0, 1, 16, 16] == 1
+                return self.weight.expand(len(inputs), 1)
+
+        premove_model = PatchModel()
+    else:
+        premove_model = ScalarModel()
 
     class Operator:
         def __init__(self, **kwargs):
@@ -174,16 +212,20 @@ def test_premove_challenger_uses_training_inputs(tmp_path, monkeypatch, arm):
                   'challenger_operator_sha256': 'hash'}
     challengers = {'descriptor': descriptor, 'operator_path': 'operator',
                    'pprint_model': object(), 'pprint_calibrator': object(), 'pprint_threshold': 1.,
-                   'premove_model': ScalarModel() if arm == 'b1' else PatchModel(),
+                   'premove_model': premove_model,
                    'premove_calibrator': object(), 'n88_runner': None,
                    'baseline_provenance': {'v89_bundle_id': 'bundle', 'v89_operator_sha256': 'hash',
                                            'n88_fold_files': 'fold', 'p_remove_threshold': .9,
-                                           'p_remove_minimum_run': 2}}
+                                           'p_remove_minimum_run': 2, 'n88_cleanup_threshold': .5,
+                                           'n88_minimum_clean_run': 2,
+                                           'original_pack_id': 'original',
+                                           'current_pack_id': 'current'}}
     page = {'artifact_id': 'page_000', 'source': 'source', 'page': 'page',
             'observed': 'observed', 'clean': 'clean', 'seed': 'seed', 'p_annotation': 'confidence'}
-    rows, matches = benchmark.run_challenger_page(page, tmp_path, tmp_path, Runner(), challengers)
-    assert matches
-    assert [row['mode'] for row in rows] == ['C0_INCUMBENTS', 'C1_PPRINT',
+    rows, current_matches, original_matches = benchmark.run_challenger_page(
+        page, tmp_path, tmp_path, Runner(), challengers)
+    assert current_matches and original_matches
+    assert [row['mode'] for row in rows] == ['B0', 'C0_INCUMBENTS', 'C1_PPRINT',
                                              'C2_PREMOVE', 'C4_COMBINED']
     assert (tmp_path / 'page_000_C2_PREMOVE.png').is_file()
     assert (tmp_path / 'page_000_C4_COMBINED.png').is_file()

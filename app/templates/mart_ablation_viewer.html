@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>MART page comparison</title>
+    <title>Incumbent and challenger pack review</title>
     <link href="/static/style.css" rel="stylesheet">
     <link href="/static/control-centre/suite-nav.css" rel="stylesheet">
     <style>
@@ -33,41 +33,42 @@
 <main>
     {% include 'partials/control_centre_nav.html' %}
     <section class="hero-panel">
-        <div><p class="eyebrow">Development diagnostics</p><h1>6. MART page comparison</h1>
-        <p class="intro">Compare published paired pages with diagnostic and challenger outputs.</p></div>
+        <div><p class="eyebrow">Development diagnostics</p><h1>6. Incumbent vs challenger pack review</h1>
+        <p class="intro">Compare the frozen original B0, the currently configured production pack, and a provenance-matched challenger pack.</p></div>
         <div class="hero-note"><span class="hero-note__icon" aria-hidden="true">♪</span><div><strong>Diagnostic only</strong><span>Source independence is not verified by this page; results do not authorize promotion.</span></div></div>
     </section>
     <section class="panel">
         <div class="panel-heading"><div class="panel-number">01</div><div><h2>Start a diagnostic for a published paired page</h2></div></div>
         <div class="comparison-content">
-        <p>Quick review compares the incumbent and selected challengers together. Enable advanced diagnostics only when you need component comparisons.</p>
+        <p>Quick review replays the original frozen pack and current production pack, then compares a complete challenger pack against current production. The selected p_print run must match the p_print identity recorded by both downstream training datasets; N88 must also have been trained with the selected p_remove run.</p>
         <ul>
-            <li><strong>B0 — starting point:</strong> A new diagnostic run, not verified historical production output. Its contextual cleanup does not receive print detection results.</li>
+            <li><strong>B0 — original incumbent:</strong> Replayed from the exact frozen V8.9, p_print, p_remove and N88 assets.</li>
+            <li><strong>Current incumbent:</strong> Replayed from the application's currently configured production models.</li>
             <li><strong>B4 and B5 — reference-only tests:</strong> These use the clean reference image as ground truth and cannot be deployed.</li>
-            <li><strong>C0 — same starting point:</strong> An exact copy of B0.</li>
-            <li><strong>C1 and C2 — one alternative at a time:</strong> C1 replaces print detection; C2 replaces residual removal. Both keep B0's inputs to contextual cleanup.</li>
+            <li><strong>C0 — current incumbent:</strong> An exact copy of current production output.</li>
+            <li><strong>C1 and C2 — one alternative at a time:</strong> C1 replaces print detection; C2 replaces residual removal. Both retain the production contextual cleanup model and its production inputs.</li>
             <li><strong>C3 — alternative contextual cleanup:</strong> Uses the reviewed seed and print detection inputs expected by its training model, with the existing print detector.</li>
-            <li><strong>C4 — combined alternatives:</strong> Uses every selected alternative model together (shown when two or more are selected).</li>
+            <li><strong>Quick C4 — matched challenger pack:</strong> Uses the selected p_print, p_remove and N88 runs together after strict lineage checks. Advanced component modes are diagnostic combinations, not strict-pack reviews.</li>
         </ul>
         <p><strong>Diagnostic only:</strong> Alternative models use provisional labels. Review sources may overlap training; this page does not verify independence or authorize promotion.</p>
         <form id="start-job">
             <div class="comparison-form">
             <label>Published paired-scan batch <select id="lock" required><option value="">Loading batches…</option></select></label>
             <label>Page and source group <select id="page" required disabled><option value="">Select a batch first</option></select></label>
-            <label>Print detection model (optional) <select id="pprint-run"><option value="">None — B0–B5 only</option></select></label>
-            <label>Residual removal model — completed B1/T1 whole models only (optional) <select id="premove-run"><option value="">None — B0–B5 only</option></select></label>
-            <label>Contextual cleanup model (optional) <select id="n88-run"><option value="">None — B0–B5 only</option></select></label>
+            <label>Challenger pack · Print detection model (p_print) <select id="pprint-run"><option value="">None — baseline review only</option></select></label>
+            <label>Challenger pack · Residual removal model (p_remove) <select id="premove-run"><option value="">None — baseline review only</option></select></label>
+            <label>Challenger pack · Contextual cleanup model (N88) <select id="n88-run"><option value="">None — baseline review only</option></select></label>
             </div>
             <details>
                 <summary>Advanced diagnostics</summary>
-                <label><input id="advanced" type="checkbox"> Run individual B1–B5 and C1–C3 comparisons (slower)</label>
+                <label><input id="advanced" type="checkbox"> Run individual B1–B5 and C1–C3 component diagnostics (slower)</label>
                 <label>Comparison contextual cleanup model without p_remove (optional) <select id="n88-baseline-run"><option value="">None</option></select></label>
             </details>
             <div class="comparison-actions"><button class="button button--primary" type="submit">Run page comparison</button>
             <button class="button" id="refresh-options" type="button">Refresh selections</button></div>
         </form>
         <p id="selection-status" role="status"></p>
-        <p>Select a p_remove-aware N88 and its matching p_remove run. Advanced mode can also compare an N88 trained without p_remove; differences may reflect retraining as well as the new input. A new p_print combined with p_remove changes its training inputs: this is diagnostic only, not promotion evidence. Requires MART_B05_DIAGNOSTICS_ENABLED=1 and configured model assets.</p>
+        <p>Quick pack reviews require all three selected runs to share the same p_print training identity, and the N88 run must reference the selected p_remove run. Legacy runs without that provenance are available only for advanced component diagnostics. Requires MART_B05_DIAGNOSTICS_ENABLED=1 and configured model assets.</p>
         </div>
     </section>
     <section class="panel">
@@ -84,7 +85,7 @@
             <label>Overlay width <input id="reveal" type="range" min="0" max="100" value="50"></label>
             <label>Zoom <input id="zoom" type="range" min="100" max="400" value="100" step="25"></label>
         </div>
-            <p>Difference maps compare the selected challenger with C0: green pixels are brighter (lighter) than C0 and magenta pixels are darker. Color intensity indicates the magnitude of grayscale change; unchanged pixels are black. These colors show image differences, not better or worse. The proxy assessment below gives a consistent directional comparison, but its thresholded proxy metrics are not ground truth.</p>
+            <p>The current-production difference map compares against original B0; green pixels are brighter (lighter) than B0 and magenta pixels are darker. Challenger difference maps compare against C0 (current production). Color intensity indicates the magnitude of grayscale change; unchanged pixels are black. These colors show image differences, not better or worse. The proxy assessment below gives a directional comparison, but its thresholded proxy metrics are not ground truth.</p>
         <p id="image-status" role="status"></p>
         <div id="challenger-metrics" aria-live="polite"></div>
         <div class="comparison-viewport">

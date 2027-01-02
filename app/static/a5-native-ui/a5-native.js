@@ -32,6 +32,25 @@
     $('build-all').disabled = busy || !lock || selected().length === 0;
   }
 
+  async function refreshPremovePprintRuns() {
+    const select = $('premove-pprint-run');
+    const previous = select.value;
+    try {
+      const response = await fetch('/api/pprint-training/final-runs', {cache: 'no-store'});
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      const runs = (data.runs || []).filter(run => run.status === 'FINAL_DEVELOPMENT_SCORED');
+      select.replaceChildren(new Option('Frozen incumbent p_print', ''));
+      for (const run of runs) {
+        select.add(new Option(`Challenger · ${run.run_id.slice(0, 12)}`, run.run_id));
+      }
+      if (runs.some(run => run.run_id === previous)) select.value = previous;
+      message('premove-pprint-status', `${runs.length} completed p_print challenger run(s).`);
+    } catch (error) {
+      message('premove-pprint-status', 'Could not load p_print runs: ' + error.message);
+    }
+  }
+
   function populateSelect(select, items, placeholder, mapper) {
     select.replaceChildren(new Option(placeholder, ''));
 
@@ -236,11 +255,15 @@ async function inspectRelease(forcedLock = '') {
           await api('build-pprint-from-s3',post({lock_id:sourceLock,pages}));
           step('Print detection dataset committed.');
         }
-        if(plan.premove.status==='complete') {
+        if(plan.premove.status==='complete' && !$('premove-pprint-run').value) {
           step('Existing residual removal dataset verified; skipped.');
         } else {
           step('Creating residual removal dataset from the original paired-scan pages...');
-          await api('build-premove-from-s3',post({lock_id:sourceLock,pages}));
+          await api('build-premove-from-s3',post({
+            lock_id:sourceLock,
+            pages,
+            pprint_run_id:$('premove-pprint-run').value || null
+          }));
           step('Residual removal dataset committed.');
         }
         await loadReleases();
@@ -248,7 +271,9 @@ async function inspectRelease(forcedLock = '') {
       finally{busy=false;enableButtons();}
     }
 $('build-all').addEventListener('click', buildAll);
+$('refresh-premove-pprint-runs').addEventListener('click', refreshPremovePprintRuns);
   loadReleases();
+refreshPremovePprintRuns();
 
 
   const root=document.getElementById('v82-equivalence');if(!root||root.dataset.init)return;root.dataset.init='1';

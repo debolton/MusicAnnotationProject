@@ -32,6 +32,7 @@ class Pages(BaseModel):
 
 class Release(BaseModel):
     release_id: str
+    pprint_run_id: str | None = None
 
 
 from app.common import find_child_directory, sha256_bytes as sha
@@ -313,7 +314,7 @@ def build_n88_provisional_labels(req: Release):
     s3, bucket = native.connection()
     if req.release_id not in list_commits(s3, bucket, N87):
         raise HTTPException(404, 'N87 evidence not committed')
-    if no_labels_exist(s3, bucket, req.release_id):
+    if no_labels_exist(s3, bucket, req.release_id, req.pprint_run_id):
         raise HTTPException(409, 'No labels exist for this N87 release')
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -355,6 +356,22 @@ def build_n88_provisional_labels(req: Release):
         available = native.list_pages(s3, bucket, lock)
         if not set(pages).issubset(available):
             raise HTTPException(409, 'Paired release page roster mismatch')
+        pprint_operator = None
+        pprint_identity = None
+        if req.pprint_run_id:
+            try:
+                from app.pprint_training.pprint_run_runtime import load_operator
+                env = {key: os.getenv(key, '') for key in (
+                    'A5_N87_V89_OPERATOR', 'A5_N87_PRINT_BUNDLE', 'A5_N87_REMOVE_BUNDLE')}
+                if not all(env.values()) or not Path(env['A5_N87_V89_OPERATOR']).is_file():
+                    raise RuntimeError('Frozen V8.9 runtime assets unavailable')
+                pprint_operator, pprint_identity = load_operator(
+                    s3, bucket, req.pprint_run_id, root / 'challenger_pprint',
+                    env['A5_N87_V89_OPERATOR'], env['A5_N87_PRINT_BUNDLE'],
+                    env['A5_N87_REMOVE_BUNDLE'], device=os.getenv('A5_N87_DEVICE', 'cpu'))
+            except Exception as exc:
+                raise HTTPException(
+                    409, f'p_print challenger unavailable: {type(exc).__name__}: {exc}') from exc
         out.mkdir()
         audit = []
         skipped_pages = []
@@ -373,7 +390,9 @@ def build_n88_provisional_labels(req: Release):
                     or locked.get('review', {}).get('approved') is not True
                     or locked.get('review', {}).get('mask_sha256') != m['files'].get('authoritative_mask.png')):
                 raise HTTPException(409, f'{page}: published metadata differs from approved source lock')
-            files = native.verified_files(s3, bucket, lock, page, m)
+            files = native.verified_files(
+                s3, bucket, lock, page, m,
+                filenames=('returned_aligned.png', 'authoritative_mask.png'))
             if (record.get('source_group') != m['source_group']
                     or record.get('observed_sha256') != sha(files['returned_aligned.png'])
                     or record.get('reviewed_mask_sha256') != sha(files['authoritative_mask.png'])
@@ -383,6 +402,14 @@ def build_n88_provisional_labels(req: Release):
             for name in ('arrays.npz', 'A1_BASELINE.png'):
                 if sha((src / page / name).read_bytes()) != (record.get('outputs') or {}).get(name):
                     raise HTTPException(409, f'{page}: N87 output mismatch for {name}')
+            observed = native.image(files['returned_aligned.png'], 'returned_aligned.png')
+            seed = native.image(files['authoritative_mask.png'], 'authoritative_mask.png')
+            challenger_p_print = None
+            if pprint_operator is not None:
+                challenger = pprint_operator.run_page(observed, seed, page=page)
+                challenger_p_print = np.asarray(challenger.p_print, dtype=np.float32)
+            files.update(native.verified_files(
+                s3, bucket, lock, page, m, filenames=('clean.png', 'homography.json')))
             originals = {}
             for name in ('clean_original.bin', 'returned_original.bin'):
                 expected = m['files'].get(name)
@@ -396,7 +423,6 @@ def build_n88_provisional_labels(req: Release):
                     raise HTTPException(422, f'{page}: invalid original scan')
                 originals[name] = image
             clean = native.image(files['clean.png'], 'clean.png')
-            observed = native.image(files['returned_aligned.png'], 'returned_aligned.png')
             if not np.array_equal(clean, originals['clean_original.bin']):
                 raise HTTPException(409, f'{page}: clean raster does not match original')
             with np.load(src / page / 'arrays.npz', allow_pickle=False) as arrays:
@@ -447,6 +473,8 @@ def build_n88_provisional_labels(req: Release):
             arrays_path = src / page / 'arrays.npz'
             with np.load(arrays_path, allow_pickle=False) as arrays:
                 values = {key: arrays[key] for key in arrays.files}
+            if challenger_p_print is not None:
+                values['p_print'] = challenger_p_print
             np.savez_compressed(dest / 'arrays.npz', **values)
             channels = builder.build_channels(dest, truth)
             builder.save_channel_cache(cache_root / page, channels)
@@ -472,6 +500,7 @@ def build_n88_provisional_labels(req: Release):
                 'paired_file_sha256': m['files'], 'mask_approval_verified': True,
                 'registration_review_verified': review_verified,
                 'registration_replay': 'affine-linear' if method in affine_methods else 'perspective-cubic',
+                'pprint_run_id': req.pprint_run_id,
                 'observed_valid_fraction': float(valid.mean()),
                 'print': int((labels == builder.LABELS['PRINT']).sum()),
                 'annotation': int((labels == builder.LABELS['ANNOTATION']).sum()),
@@ -481,10 +510,13 @@ def build_n88_provisional_labels(req: Release):
             })
         if not training_rows:
             result = {'status': 'NO_SUPERVISED_PAGES', 'source_n87_release': req.release_id,
+                      'pprint_run_id': req.pprint_run_id,
                       'intended_use': 'model_training',
                       'pages': [], 'skipped_pages': skipped_pages, 'training_ready': False}
+            outcome_id = (req.release_id if req.pprint_run_id is None else
+                          sha((req.release_id + '|' + req.pprint_run_id).encode()))
             s3.put_object(
-                Bucket=bucket, Key=N88_LABEL_OUTCOMES + req.release_id + '.json',
+                Bucket=bucket, Key=N88_LABEL_OUTCOMES + outcome_id + '.json',
                 Body=json.dumps(result).encode())
             return result
         pd.DataFrame(training_rows).to_parquet(out / 'training_rows.parquet', index=False)
@@ -492,10 +524,13 @@ def build_n88_provisional_labels(req: Release):
             'channels': list(builder.CHANNELS), 'patch': 33,
             'labels': builder.LABELS, 'excluded_from_loss': [builder.LABELS['UNCERTAIN']],
             'cache_format': 'npz-deflate-lossless-v1',
+            'pprint_run_id': req.pprint_run_id,
         }, indent=2))
         result = {
             'schema': 'a5-n88-provisional-labels-v1',
             'source_n87_release': req.release_id, 'source_lock': lock,
+            'pprint_run_id': req.pprint_run_id,
+            'pprint_identity': pprint_identity,
             'intended_use': 'model_training',
             'n87_model_identity': {
                 'checkpoint_sha256': manifest.get('checkpoint_sha256'),
@@ -518,11 +553,13 @@ def build_n88_provisional_labels(req: Release):
         return {'release_id': release_id, **result}
 
 
-def no_labels_exist(s3, bucket, release_id):
+def no_labels_exist(s3, bucket, release_id, pprint_run_id=None):
     if not native.HEX.fullmatch(release_id):
         raise HTTPException(422, 'Invalid N87 release ID')
     try:
-        outcome = native.json_at(s3, bucket, N88_LABEL_OUTCOMES + release_id + '.json')
+        outcome_id = (release_id if pprint_run_id is None else
+                      sha((release_id + '|' + pprint_run_id).encode()))
+        outcome = native.json_at(s3, bucket, N88_LABEL_OUTCOMES + outcome_id + '.json')
     except Exception as exc:
         cause = exc.__cause__ or exc
         if getattr(cause, 'response', {}).get('Error', {}).get('Code') in (
@@ -531,6 +568,7 @@ def no_labels_exist(s3, bucket, release_id):
         raise
     if (outcome.get('status') != 'NO_SUPERVISED_PAGES'
             or outcome.get('source_n87_release') != release_id
+                or outcome.get('pprint_run_id') != pprint_run_id
             or outcome.get('pages') != []
             or outcome.get('training_ready') is not False):
         raise HTTPException(409, 'Invalid N88 label outcome')
