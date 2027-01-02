@@ -15,7 +15,7 @@ class Element {
   add(item) { this.children.push(item); }
 }
 
-test('empty N88 batches stay disabled after building and refreshing sources', async () => {
+test('N88 sources drop empty batches after building and report hidden releases', async () => {
   const elements = {};
   const element = id => elements[id] ||= new Element();
   let empty = false;
@@ -29,35 +29,29 @@ test('empty N88 batches stay disabled after building and refreshing sources', as
       fetch: async url => ({
         ok: true,
         json: async () => {
-          if (url.endsWith('/sources')) return {sources: [
-            {release_id: 'a'.repeat(64), pages: 1, labels_built: false, no_labels_exist: empty},
-            {release_id: 'b'.repeat(64), pages: 2, labels_built: true, no_labels_exist: false},
-            {release_id: 'c'.repeat(64), pages: 3, labels_built: false, no_labels_exist: false},
+          if (url.endsWith('/sources')) return {excluded: empty ? 1 : 0, sources: empty ? [] : [
+            {release_id: 'a'.repeat(64), pages: 1},
           ]};
           if (url.endsWith('/label-releases')) {
             empty = true;
             return {status: 'NO_SUPERVISED_PAGES', skipped_pages: [{page: 'page1'}]};
           }
-          return {datasets: []};
+          return {datasets: [], excluded: 2};
         },
       }),
     }
   );
   await new Promise(resolve => setImmediate(resolve));
   const select = element('n87-source');
-  assert.equal(select.children[1].disabled, false);
-  assert.match(select.children[2].text, /labels already built/);
-  assert.equal(select.children[2].disabled, true);
+  assert.equal(select.children.length, 2);
+  assert.match(element('release-status').textContent, /2 hidden/);
   select.value = 'a'.repeat(64);
   await element('build-labels').handlers.click();
-  assert.match(select.children[1].text, /no labels exist/);
-  assert.equal(select.children[1].disabled, true);
-  assert.equal(select.children[3].disabled, false);
+  assert.equal(select.children.length, 1);
   assert.equal(element('build-labels').disabled, true);
   assert.match(element('source-status').textContent, /No labelled release created/);
   await element('refresh-sources').handlers.click();
-  assert.match(select.children[1].text, /no labels exist/);
-  assert.equal(select.children[1].disabled, true);
+  assert.match(element('source-status').textContent, /0 N87 release\(s\) ready.*1 hidden/);
 });
 
 test('labelled releases are listed alphabetically by source group name', async () => {

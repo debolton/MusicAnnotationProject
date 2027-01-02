@@ -12,6 +12,7 @@ from . import a5_n88_training_service as service
 router = APIRouter(prefix='/api/a5-n88-training', tags=['A5 N88 trainer'])
 ROOT = Path(__file__).resolve().parents[2]
 templates = Jinja2Templates(directory=str(ROOT / 'app' / 'templates'))
+page_router = APIRouter()
 
 
 class CohortRequest(BaseModel):
@@ -27,7 +28,7 @@ class LabelRequest(BaseModel):
     release_id: str
 
 
-@router.get('/a5-n88-trainer', include_in_schema=False, response_class=HTMLResponse)
+@page_router.get('/a5-n88-trainer', include_in_schema=False, response_class=HTMLResponse)
 def trainer_page(request: Request):
     return templates.TemplateResponse(
         request=request, name='a5_n88_trainer.html', context={})
@@ -61,7 +62,7 @@ def premove_runs():
 
 @router.get('/sources')
 def sources():
-    return invoke(service.list_n87_sources)
+    return invoke(service.list_n87_sources, True)
 
 
 @router.post('/label-releases')
