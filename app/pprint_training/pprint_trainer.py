@@ -58,12 +58,14 @@ def gpu_patches(stack,ys,xs):
 class PatchRequest:
  """Batch of patch coordinates; .to(cuda) extracts them on the GPU from cached pages.
 
- The CPU thread only loads and pads pages; no 33x33 windows are materialised on the host."""
+ The CPU thread only loads and pads pages. With prepare(), the page upload and window
+ gather run on a side CUDA stream in the producer thread, so the training thread only
+ waits on an event instead of uploading pages and gathering windows itself."""
  def __init__(self,provider,parts,count):
-  self.provider=provider;self.parts=parts;self.count=count
+  self.provider=provider;self.parts=parts;self.count=count;self.ready=None
  def __len__(self):return self.count
  def pin_memory(self):return self
- def to(self,device,non_blocking=False):
+ def _gather(self,device):
   started=time.perf_counter()
   out=None
   for pos,key,arrays,ys,xs in self.parts:
@@ -73,6 +75,18 @@ class PatchRequest:
     if out is None:out=torch.empty((self.count,11,33,33),dtype=torch.float32,device=part.device)
     out[torch.from_numpy(pos).to(part.device)]=part
   self.provider.add_extract_seconds(time.perf_counter()-started)
+  return out
+ def prepare(self,device,stream):
+  with torch.cuda.stream(stream):
+   out=self._gather(device)
+   event=torch.cuda.Event();event.record(stream)
+  self.ready=(out,event)
+ def to(self,device,non_blocking=False):
+  if self.ready is None:return self._gather(device)
+  out,event=self.ready;self.ready=None
+  current=torch.cuda.current_stream(out.device)
+  current.wait_event(event)  # device-side wait; the host does not block
+  out.record_stream(current)
   return out
 def use_gpu_patches(provider,device):
  return str(device).startswith('cuda') and hasattr(provider,'gpu_stack') and os.getenv('PPRINT_GPU_PATCHES','1')!='0'
@@ -99,6 +113,8 @@ class IndexDataset(Dataset):
 
 def batch_collator(dataset,provider,cache_enabled=False,cache_upload=False,cache_event=None,diagnostics=None,device=None):
  gpu=use_gpu_patches(provider,device)
+ side=[None]
+ overlap=gpu and os.getenv('PPRINT_GPU_PATCH_STREAM','1')!='0'
  def collate(indices):
   started=time.perf_counter()
   indices=np.asarray(indices,dtype=np.intp)
@@ -111,6 +127,9 @@ def batch_collator(dataset,provider,cache_enabled=False,cache_upload=False,cache
     pos=None if len(grouped)==1 else np.asarray([j for j,i in items],dtype=np.intp)
     parts.append((pos,(str(ds),str(page)),provider(ds,page),dataset.ys[src],dataset.xs[src]))
    out=PatchRequest(provider,parts,len(indices))
+   if overlap:
+    if side[0] is None:side[0]=torch.cuda.Stream(device=device)
+    out.prepare(device,side[0])
   elif len(grouped)==1:
    ds,page=next(iter(grouped))
    out=provider.get_patches(ds,page,dataset.ys[indices],dataset.xs[indices]) if hasattr(provider,'get_patches') else patches(provider(ds,page),dataset.ys[indices],dataset.xs[indices])
