@@ -40,6 +40,7 @@ def sources(monkeypatch):
                  "homography.json": core.sha(b"homography")}
         metadata = {
             "page": "page-1", "source_group": "score-1", "intended_use": purpose,
+            "role": "paired_scan_evidence", "training_eligibility": "PENDING_DATASET_BUILDER_AUDIT",
             "files": files, "review": {"approved": approved, "mask_sha256": core.sha(mask)},
             "registration_review": {"accepted": True, "aligned_sha256": core.sha(image),
                                     "homography_sha256": files["homography.json"]},
@@ -47,6 +48,7 @@ def sources(monkeypatch):
         objects[page_root + "/metadata.json"] = json.dumps(metadata).encode()
         objects[page_root + "/returned_aligned.png"] = image
         objects[page_root + "/authoritative_mask.png"] = mask
+        objects[page_root + "/homography.json"] = b"homography"
         if committed:
             objects[root + "/COMMIT.json"] = json.dumps({
                 "schema": "paired-scans-v1", "lock_id": lock_id, "pages": 1,
@@ -109,6 +111,23 @@ def test_paired_shape_and_review_hash_are_verified(sources):
     meta["review"]["mask_sha256"] = core.sha(mask)
     objects[root + "/metadata.json"] = json.dumps(meta).encode()
     with pytest.raises(RuntimeError, match="shape mismatch"):
+        ingester.verify(sample_id)
+
+
+def test_corrupt_release_does_not_hide_other_sources(sources):
+    ingester, objects, _, add = sources
+    sample_id, _ = add("a" * 64)
+    _, root = add("b" * 64)
+    objects[root + "/metadata.json"] = b"not json"
+    objects[f"{ingester.paired_prefix}/{'c' * 64}/COMMIT.json"] = b"[]"
+    assert [row["sample_id"] for row in ingester.scan()["objects"]] == [sample_id]
+
+
+def test_changed_registration_evidence_is_rejected(sources):
+    ingester, objects, _, add = sources
+    sample_id, root = add("a" * 64)
+    objects[root + "/homography.json"] = b"changed"
+    with pytest.raises(RuntimeError, match="failed verification"):
         ingester.verify(sample_id)
 
 

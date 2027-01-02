@@ -20,6 +20,19 @@ def text(value) -> str:
     return str(value or "").strip()
 
 
+def json_object(data: bytes) -> dict:
+    try:
+        value = json.loads(data)
+    except (ValueError, UnicodeDecodeError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def object_field(value: dict, key: str) -> dict:
+    field = value.get(key)
+    return field if isinstance(field, dict) else {}
+
+
 def resolve_source_group(meta: dict, sample_id: str) -> tuple[str, str]:
     """Resolve one stable source group for all tiles from a source object.
 
@@ -167,7 +180,7 @@ class Ingester:
                 continue
             lock_id = match.group(1)
             root = f"{self.paired_prefix}/{lock_id}"
-            marker = json.loads(get_bytes(key))
+            marker = json_object(get_bytes(key))
             if (marker.get("schema") != "paired-scans-v1"
                     or marker.get("lock_id") != lock_id
                     or type(marker.get("pages")) is not int
@@ -186,13 +199,13 @@ class Ingester:
                     continue
                 object_id = self.paired_id(lock_id, page)
                 page_root = f"{root}/pages/{page}"
-                meta = json.loads(get_bytes(meta_key))
+                meta = json_object(get_bytes(meta_key))
                 if (meta.get("intended_use") != "model_training"
-                        or (meta.get("review") or {}).get("approved") is not True
-                        or (meta.get("registration_review") or {}).get("accepted") is not True):
+                        or object_field(meta, "review").get("approved") is not True
+                        or object_field(meta, "registration_review").get("accepted") is not True):
                     continue
                 complete = all(f"{page_root}/{name}" in keys for name in (
-                    "returned_aligned.png", "authoritative_mask.png",
+                    "returned_aligned.png", "authoritative_mask.png", "homography.json",
                 ))
                 rows.append({
                     "sample_id": object_id,
@@ -386,12 +399,15 @@ class Ingester:
             "authoritative_mask.png": get_bytes(f"{root}/authoritative_mask.png"),
             "metadata.json": get_bytes(f"{root}/metadata.json"),
             "COMMIT.json": get_bytes(f"{self.paired_prefix}/{row['release_id']}/COMMIT.json"),
+            "homography.json": get_bytes(f"{root}/homography.json"),
         }
         meta = json.loads(raw["metadata.json"])
         marker = json.loads(raw["COMMIT.json"])
-        files = meta.get("files") or {}
-        review = meta.get("review") or {}
-        registration = meta.get("registration_review") or {}
+        files = object_field(meta, "files")
+        review = object_field(meta, "review")
+        registration = object_field(meta, "registration_review")
+        # Published paired evidence is pending a dataset-builder audit; the
+        # checks below perform that audit without changing the source release.
         if (marker.get("schema") != "paired-scans-v1"
                 or marker.get("lock_id") != row["release_id"]
                 or type(marker.get("pages")) is not int
@@ -399,6 +415,8 @@ class Ingester:
                 or marker.get("intended_use") != "model_training"
                 or meta.get("page") != row["page"]
                 or meta.get("intended_use") != "model_training"
+                or meta.get("role") != "paired_scan_evidence"
+                or meta.get("training_eligibility") != "PENDING_DATASET_BUILDER_AUDIT"
                 or not text(meta.get("source_group"))
                 or review.get("approved") is not True
                 or registration.get("accepted") is not True
@@ -406,6 +424,7 @@ class Ingester:
                 or files.get("returned_aligned.png") != sha(raw["annotated.png"])
                 or registration.get("aligned_sha256") != files.get("returned_aligned.png")
                 or registration.get("homography_sha256") != files.get("homography.json")
+                or files.get("homography.json") != sha(raw["homography.json"])
                 or files.get("authoritative_mask.png") != sha(raw["authoritative_mask.png"])
                 or review.get("mask_sha256") != files.get("authoritative_mask.png")):
             raise RuntimeError("Paired-scan release evidence failed verification.")
@@ -593,6 +612,7 @@ class Ingester:
                 "all_negative_tiles_retained": True,
                 "source_group_required": True,
                 "source_group_fallback": "sample_id",
+                "paired_scan_audit": "model_training_reviewed_registered_binary_mask",
             },
             "objects": rows,
             "ready": bool(rows) and all(row["ok"] for row in rows),
