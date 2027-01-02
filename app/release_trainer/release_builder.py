@@ -104,6 +104,7 @@ class ReleaseBuilder:
             not is_release_output
             and Path(path).suffix.lower() in IMAGE_EXTS
             and "/images/" in f"/{lower}"
+            and "/images/whole_pages/" not in f"/{lower}"
             and "mask" not in lower
             and "corrected" not in lower
         )

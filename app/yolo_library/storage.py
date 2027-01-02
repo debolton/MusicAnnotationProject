@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Optional
 
+import numpy as np
 from huggingface_hub import CommitOperationAdd, HfApi, hf_hub_download
 from PIL import Image
 
@@ -119,6 +120,7 @@ class HFTrainingStore:
         return (
             Path(path).suffix.lower() in IMAGE_EXTS
             and '/images/' in f'/{lower}'
+            and '/images/tiles/' not in f'/{lower}'
             and not any(hint in lower for hint in MASK_HINTS)
         )
 
@@ -675,6 +677,83 @@ class HFTrainingStore:
             lines.append('0 ' + ' '.join(f'{value:.10f}' for value in coordinates))
         return (('\n'.join(lines) + '\n') if lines else '').encode()
 
+    @staticmethod
+    def _approved_page_tiles(
+        image_bytes: bytes,
+        mask_bytes: bytes,
+        root: str,
+        page_id: str,
+        source_group: str,
+        now: str,
+    ) -> tuple[list[CommitOperationAdd], list[dict[str, Any]]]:
+        """Create training tiles only from a whole page's approved image and mask."""
+        with Image.open(io.BytesIO(image_bytes)) as source:
+            page = source.convert('RGB')
+        with Image.open(io.BytesIO(mask_bytes)) as source:
+            mask = source.convert('L').point(lambda value: 255 if value > 0 else 0)
+        if page.size != mask.size:
+            raise AtomicBatchValidation('Approved page image and mask dimensions do not match.')
+        width, height = page.size
+        if width * height > MAX_PAGE_PIXELS:
+            raise AtomicBatchValidation('Approved page dimensions exceed the safe tiling limit.')
+        tile_size = ingestion_settings.tile_size
+        stride = ingestion_settings.tile_stride
+        if tile_size < 1 or stride < 1 or stride > tile_size:
+            raise AtomicBatchValidation('YOLO tile size or stride is invalid.')
+
+        def positions(length: int) -> list[int]:
+            if length <= tile_size:
+                return [0]
+            result = list(range(0, length - tile_size + 1, stride))
+            if result[-1] != length - tile_size:
+                result.append(length - tile_size)
+            return result
+
+        x_positions, y_positions = positions(width), positions(height)
+        if len(x_positions) * len(y_positions) > MAX_PAGE_TILES:
+            raise AtomicBatchValidation('Approved page would generate too many training tiles.')
+        operations: list[CommitOperationAdd] = []
+        tile_records: list[dict[str, Any]] = []
+        for y in y_positions:
+            for x in x_positions:
+                name = f'{page_id}_y{y:04d}_x{x:04d}'
+                bounds = (x, y, min(x + tile_size, width), min(y + tile_size, height))
+                tile_image = page.crop(bounds)
+                tile_mask = mask.crop(bounds)
+                image_path = f'{root}/images/tiles/candidates/{name}.jpg'
+                mask_path = f'{root}/masks/tiles/candidates/{name}.png'
+                label_path = f'{root}/labels/tiles/candidates/{name}.txt'
+                image_output = io.BytesIO()
+                tile_image.save(image_output, format='JPEG', quality=95)
+                mask_output = io.BytesIO()
+                tile_mask.save(mask_output, format='PNG')
+                operations.extend([
+                    CommitOperationAdd(path_in_repo=image_path, path_or_fileobj=image_output.getvalue()),
+                    CommitOperationAdd(path_in_repo=mask_path, path_or_fileobj=mask_output.getvalue()),
+                    CommitOperationAdd(
+                        path_in_repo=label_path,
+                        path_or_fileobj=HFTrainingStore._corrected_label_bytes(
+                            np.asarray(tile_mask) > 0
+                        ),
+                    ),
+                ])
+                tile_records.append({
+                    'id': item_id(image_path),
+                    'image_path': image_path,
+                    'mask_path': mask_path,
+                    'label_path': label_path,
+                    'source_page_id': page_id,
+                    'source_group': source_group,
+                    'status': 'approved',
+                    'role': 'train',
+                    'tile': {
+                        'x': x, 'y': y,
+                        'width': tile_image.width, 'height': tile_image.height,
+                    },
+                    'updated_utc': now,
+                })
+        return operations, tile_records
+
     def _hydrate_record(
         self,
         items: dict[str, Any],
@@ -1041,6 +1120,7 @@ class HFTrainingStore:
 
         now = utcnow()
         operations: list[CommitOperationAdd] = []
+        corrected_page_masks: dict[str, bytes] = {}
         changed = 0
         changed_pages = 0
 
@@ -1122,6 +1202,7 @@ class HFTrainingStore:
             record = self._hydrate_record(items, iid, by_id, inventory['pairs'])
             image_path = by_id[iid]
             raw = self._validate_mask_png(str(correction.get('mask_png_base64') or ''))
+            corrected_page_masks[iid] = raw
             import numpy as np
 
             with Image.open(io.BytesIO(raw)) as source:
@@ -1153,6 +1234,63 @@ class HFTrainingStore:
             record['label_path'] = label_path
             invalidate_page_review(iid)
             changed += 1
+
+        tiled_pages: dict[str, int] = {}
+        for page_id in approve_pages:
+            page = page_groups[page_id]
+            page_item = page['items'][0]
+            image_path = page_item['image_path']
+            marker = '/images/whole_pages/'
+            if marker not in image_path:
+                continue
+            if not re.fullmatch(r'[0-9a-f]{64}', page_id):
+                raise AtomicBatchValidation('Whole-page source IDs must be content-addressed.')
+            if not page.get('source_group'):
+                raise AtomicBatchValidation('Approved whole page has no source group for training splits.')
+            page_item_id = page_item['id']
+            page_record = items.get(page_item_id, {})
+            mask_path = page_record.get('mask_path') or page_item.get('mask_path')
+            if not mask_path:
+                raise AtomicBatchValidation('Approved whole page has no authoritative mask.')
+            mask_path = self._validate_mask_path(mask_path)
+            mask_bytes = corrected_page_masks.get(page_item_id)
+            if mask_bytes is None:
+                mask_bytes = self.file_bytes(mask_path)
+            root = image_path.split(marker, 1)[0]
+            safe_image_path = str(PurePosixPath(image_path)).strip('/')
+            if (
+                not safe_image_path
+                or '\\' in safe_image_path
+                or '..' in PurePosixPath(safe_image_path).parts
+            ):
+                raise AtomicBatchValidation('Approved whole-page image path is invalid.')
+            tile_operations, tile_records = self._approved_page_tiles(
+                image_bytes=self.file_bytes(safe_image_path),
+                mask_bytes=mask_bytes,
+                root=root,
+                page_id=page_id,
+                source_group=page['source_group'],
+                now=now,
+            )
+            if sum(tiled_pages.values()) + len(tile_records) > MAX_PAGE_TILES:
+                raise AtomicBatchValidation('Review batch would generate too many training tiles.')
+            operations.extend(tile_operations)
+            for tile_record in tile_records:
+                tile_id = tile_record.pop('id')
+                items[tile_id] = tile_record
+            tiled_pages[page_id] = len(tile_records)
+            page_reviews[page_id]['training_tile_count'] = len(tile_records)
+            page_reviews[page_id]['training_tiles_updated_utc'] = now
+
+        for page_id in quarantine_pages:
+            page = page_groups[page_id]
+            if not any('/images/whole_pages/' in item['image_path'] for item in page['items']):
+                continue
+            for record in items.values():
+                if isinstance(record, dict) and record.get('source_page_id') == page_id:
+                    record['status'] = 'quarantined'
+                    record['updated_utc'] = now
+            page_reviews[page_id]['training_tile_count'] = 0
 
         operations.append(CommitOperationAdd(
             path_in_repo=self.records_path,
@@ -1192,6 +1330,8 @@ class HFTrainingStore:
             'corrected_pages': len(corrected_pages),
             'approved_pages': len(approve_pages),
             'quarantined_pages': len(quarantine_pages),
+            'tiled_pages': len(tiled_pages),
+            'training_tiles': sum(tiled_pages.values()),
             'changed_pages': changed_pages,
             'operations': len(operations),
         }
