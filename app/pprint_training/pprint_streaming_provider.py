@@ -12,8 +12,8 @@ class StreamingPageProvider:
         # raw_pages keeps pages unpadded in their stored dtype; padding and scaling happen on the GPU.
         self.raw_pages=raw_pages
         self.cancel=should_cancel;self.progress=progress
-        self.memory_limit=int(os.getenv('PPRINT_PAGE_MEMORY_LIMIT_MB','2048'))*1024*1024
-        self.max_pages=max(1,int(os.getenv('PPRINT_MAX_RESIDENT_PAGES','64')))
+        self.memory_limit=int(os.getenv('PPRINT_PAGE_MEMORY_LIMIT_MB','4096'))*1024*1024
+        self.max_pages=max(1,int(os.getenv('PPRINT_MAX_RESIDENT_PAGES','128')))
         self.pages=OrderedDict();self.cache_bytes=0;self.downloads=0;self._verified_paths=set()
         self._stats={'page_cache_hits':0,'page_cache_misses':0,'page_cache_evictions':0,
                      'gpu_page_hits':0,'gpu_page_uploads':0,'gpu_page_evictions':0,
