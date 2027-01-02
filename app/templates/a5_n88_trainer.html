@@ -31,6 +31,11 @@
       <select id="n87-source">
         <option value="">Load releases...</option>
       </select>
+      <label for="pprint-run">p_print model for downstream data (optional)</label>
+      <select id="pprint-run"><option value="">Frozen incumbent p_print</option></select>
+      <button id="refresh-pprint-runs" type="button">Refresh p_print runs</button>
+      <p id="pprint-run-status" role="status"></p>
+      <p>Choose a p_print challenger to rebuild the channel source from its scores. The resulting p_print run identity is carried into N88 cohorts and training runs so it can be paired with a matching p_remove run.</p>
       <button id="build-labels" type="button" disabled>Build provisional labels</button>
       <button id="refresh-sources" type="button">Refresh N87 releases</button>
       <p id="source-status" role="status"></p>
@@ -58,10 +63,10 @@
       <button id="refresh-cohorts" type="button">Refresh cohorts</button>
       <p id="cohort-summary" aria-live="polite">Choose a cohort to see its details.</p>
       <p id="cohort-list-status" role="status"></p>
-      <label for="premove-run">p_remove training input</label>
+      <label for="premove-run">p_remove training input (must match cohort p_print identity)</label>
       <select id="premove-run"><option value="">None — existing 12-channel model</option></select>
       <button id="refresh-premove-runs" type="button">Refresh p_remove runs</button>
-      <p>With p_remove selected, source-group OOF probabilities and availability become two extra channels. Calibration may indirectly use held-out group information, and p_remove is not retrained inside each N88 fold. Results are exploratory; use independent sources for final review.</p>
+      <p>With p_remove selected, source-group OOF probabilities and availability become two extra channels. Its p_print run must match the cohort's p_print lineage. Calibration may indirectly use held-out group information, and p_remove is not retrained inside each N88 fold. Results are exploratory; use independent sources for final review.</p>
       <p id="premove-run-status" role="status"></p>
       <button id="train" type="button" disabled>Train grouped folds + whole model</button>
       <button id="cancel" type="button" disabled>Cancel active run</button>

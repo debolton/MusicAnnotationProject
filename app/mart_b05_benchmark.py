@@ -4,6 +4,7 @@ import csv
 import hashlib
 import json
 from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 from types import MethodType
 import tempfile
@@ -14,6 +15,54 @@ import numpy as np
 
 
 from app.common import sha256_file as sha
+
+ROOT = Path(__file__).resolve().parents[1]
+ORIGINAL_PACK_CONTRACT = 'mart-original-incumbent-v1'
+ORIGINAL_V89_OPERATOR = ROOT / 'frozen' / 'v8_9' / 'v8_9_2_operator.py'
+ORIGINAL_P_PRINT_BUNDLE = ROOT / 'frozen' / 'p_print_provider_v8_2f'
+ORIGINAL_REMOVE_BUNDLE = ROOT / 'frozen' / 'notebook52f_remove_bundle'
+ORIGINAL_N88_BUNDLE = ROOT / 'frozen' / 'a5_notebook88'
+
+
+def pack_identity(operator_path, print_bundle, remove_bundle, n88_bundle, contract):
+    files = {}
+    for label, path in (
+            ('operator', Path(operator_path)), ('p_print', Path(print_bundle)),
+            ('p_remove', Path(remove_bundle)), ('n88', Path(n88_bundle))):
+        paths = [path] if path.is_file() else sorted(p for p in path.rglob('*') if p.is_file())
+        if not paths:
+            raise ValueError(f'Model pack asset is missing: {path}')
+        for file in paths:
+            key = f'{label}/{file.relative_to(path)}' if path.is_dir() else label
+            files[key] = sha(file)
+    body = {'contract': contract, 'files': files}
+    identity = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    return {'pack_id': identity, **body}
+
+
+def inference_contract_hash():
+    paths = (
+        ROOT / 'app' / 'a1_operator.py',
+        ROOT / 'app' / 'a5_n88_operator.py',
+        ROOT / 'app' / 'correction_pipeline.py',
+        ROOT / 'app' / 'pipelines.py',
+        ORIGINAL_V89_OPERATOR,
+    )
+    records = {str(path.relative_to(ROOT)): sha(path) for path in paths}
+    return hashlib.sha256(json.dumps(records, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def verify_original_pack():
+    manifest = json.loads((ROOT / 'frozen' / 'mart_b0_original_pack.json').read_text())
+    contract = f'{ORIGINAL_PACK_CONTRACT}:{inference_contract_hash()}'
+    if manifest.get('schema') != 'mart-original-pack-v1' or manifest.get('contract') != contract:
+        raise RuntimeError('Original B0 inference contract does not match its frozen pack manifest')
+    identity = pack_identity(
+        ORIGINAL_V89_OPERATOR, ORIGINAL_P_PRINT_BUNDLE, ORIGINAL_REMOVE_BUNDLE,
+        ORIGINAL_N88_BUNDLE, contract)
+    if identity['pack_id'] != manifest.get('pack_id'):
+        raise RuntimeError('Original B0 assets do not match their frozen pack manifest')
+    return identity
 
 
 def load_asset(record, base, kind='gray'):
@@ -50,7 +99,7 @@ def metrics(observed, clean, result, seed, cutoff=160):
 
 
 def difference_metrics(incumbent, challenger):
-    """Signed grayscale pixel differences relative to the C0 incumbent output."""
+    """Signed grayscale pixel differences of the second image relative to the first."""
     delta = challenger.astype(np.int16) - incumbent.astype(np.int16)
     return {
         'changed_vs_c0_pixels': int(np.count_nonzero(delta)),
@@ -61,7 +110,7 @@ def difference_metrics(incumbent, challenger):
 
 
 def write_difference_map(incumbent, challenger, path):
-    """Write a visual delta: green is brighter, magenta is darker than C0."""
+    """Write a visual delta: green is brighter, magenta is darker than the reference."""
     delta = challenger.astype(np.int16) - incumbent.astype(np.int16)
     strength = np.minimum(255, 64 + 4 * np.abs(delta)).astype(np.uint8)
     image = np.zeros((*delta.shape, 4), dtype=np.uint8)
@@ -104,9 +153,9 @@ def patch_operator(v89, mode, observed, clean, seed):
         v89._safe_remove = MethodType(safe, v89)
 
 
-def run_page(page, base, output, advanced=True):
+def run_page(page, base, output, original_runner, current_runner,
+             original_pack, current_pack, advanced=True):
     from app.a1_operator import A1Operator
-    from app.a5_n88_operator import A5N88Config, A5N88Runner
     obs = load_asset(page['observed'], base)
     clean = load_asset(page['clean'], base)
     seed = load_asset(page['seed'], base)
@@ -115,13 +164,17 @@ def run_page(page, base, output, advanced=True):
     if not all(a.shape == obs.shape for a in (clean, seed, confidence)):
         raise ValueError('Evidence image/array shape mismatch')
     assert set(np.unique(seed)).issubset({0, 255}), 'Seed must be binary 0/255'
-    runner = A5N88Runner(A5N88Config(device='cpu'))
     rows = []
     baseline = None
     baseline_provenance = None
-    modes = ('B0', 'B0_REPLAY', 'B1', 'B2', 'B3', 'B4', 'B5') if advanced else ('B0', 'B0_REPLAY')
+    modes = (('B0', 'B0_REPLAY', 'CURRENT_INCUMBENT', 'B1', 'B2', 'B3', 'B4', 'B5')
+             if advanced else ('B0', 'B0_REPLAY', 'CURRENT_INCUMBENT'))
     for mode in modes:
-        a1 = A1Operator(device='cpu')
+        original = mode in ('B0', 'B0_REPLAY')
+        a1 = (A1Operator(device='cpu', v89_operator_path=ORIGINAL_V89_OPERATOR,
+                         p_print_bundle_root=ORIGINAL_P_PRINT_BUNDLE,
+                         remove_bundle_root=ORIGINAL_REMOVE_BUNDLE)
+              if original else A1Operator(device='cpu'))
         patch_operator(a1.v89, 'B0' if mode == 'B0_REPLAY' else mode, obs, clean, seed)
         captured = {}
         original_run_page = a1.v89.run_page
@@ -139,6 +192,7 @@ def run_page(page, base, output, advanced=True):
             final = a1_img
             n88 = None
         else:
+            runner = original_runner if original else current_runner
             mask = field(v89_result, 'authoritative_mask').astype(bool)
             ambiguous = field(v89_result, 'baseline_routes')['ambiguous'].astype(bool)
             n88 = runner.run(observed=obs, a1_output=a1_img,
@@ -162,6 +216,10 @@ def run_page(page, base, output, advanced=True):
                 'p_remove_threshold': float(a1.v89.r_policy['remove_probability_threshold']),
                 'p_remove_minimum_run': int(a1.v89.r_policy['minimum_remove_run']),
                 'n88_fold_files': '|'.join(field(n88, 'fold_files')),
+                'n88_cleanup_threshold': float(original_runner.config.clean_threshold),
+                'n88_minimum_clean_run': int(original_runner.config.minimum_clean_run),
+                'original_pack_id': original_pack['pack_id'],
+                'current_pack_id': current_pack['pack_id'],
             }
             continue
         if mode == 'B0_REPLAY':
@@ -169,13 +227,23 @@ def run_page(page, base, output, advanced=True):
             if not baseline:
                 raise RuntimeError('Fresh B0 deterministic replay mismatch')
             mode = 'B0'
+        original_delta = {}
+        if mode == 'CURRENT_INCUMBENT':
+            original_delta = {
+                f'current_vs_original_{key}': value
+                for key, value in difference_metrics(operational, final).items()
+            }
+            write_difference_map(
+                operational, final, output / f"{page['artifact_id']}_CURRENT_MINUS_B0.png")
         target = output / f"{page['artifact_id']}_{mode}.png"
         assert cv2.imwrite(str(target), final)
         rows.append(dict(artifact_id=page['artifact_id'], source=page['source'], page=page['page'], mode=mode,
-            b0_exact=bool(baseline), image_sha256=sha(target),
+            b0_exact=(bool(baseline) if mode == 'B0' else None), image_sha256=sha(target),
+            pack_id=current_pack['pack_id'] if mode == 'CURRENT_INCUMBENT' else original_pack['pack_id'],
             incumbent_v89_bundle_id=(v89_result.audit['operator_bundle_id']),
             v89_operator_source_sha256=a1.v89_operator_sha256,
             n88_fold_files=('|'.join(field(n88, 'fold_files')) if n88 is not None else ''),
+            **original_delta,
             **metrics(obs, clean, final, seed)))
     return rows, baseline_provenance
 
@@ -300,14 +368,18 @@ def challenger_variants(descriptor, advanced=True):
     if not advanced:
         return [('C4_COMBINED', *selected)] if any(selected) else []
     aware = bool(descriptor.get('n88_premove_run_id'))
+    premove_uses_pprint = bool(descriptor.get('premove_pprint_run_id'))
+    n88_uses_pprint = bool(descriptor.get('n88_pprint_run_id'))
     variants = [(name, *flags) for name, flags in (
         ('C1_PPRINT', (True, False, False)),
-        ('C2_PREMOVE', (False, True, False)),
-        ('C3_N88', (False, aware, True)),
+        ('C2_PREMOVE', (premove_uses_pprint, True, False)),
+        ('C3_N88', (n88_uses_pprint, aware, True)),
     ) if all(not flag or chosen for flag, chosen in zip(flags, selected))]
     if descriptor.get('n88_baseline_run_id'):
-        variants.append(('C3_N88_BASELINE', False, False, 'baseline'))
-        if descriptor.get('pprint_run_id'):
+        baseline_uses_pprint = bool(descriptor.get('n88_baseline_pprint_run_id'))
+        variants.append(('C3_N88_BASELINE', baseline_uses_pprint, False, 'baseline'))
+        if (descriptor.get('pprint_run_id')
+                and descriptor.get('n88_baseline_pprint_run_id') == descriptor.get('pprint_run_id')):
             variants.append(('C4_NO_PREMOVE', True, False, 'baseline'))
     if sum(selected) > 1:
         variants.append(('C4_COMBINED', *selected))
@@ -335,20 +407,44 @@ def run_challenger_page(page, base, output, incumb_n88, challengers, advanced=Tr
     confidence = load_asset(page['p_annotation'], base, 'array')
     if not all(a.shape == obs.shape for a in (clean, seed, confidence)):
         raise ValueError('Challenger evidence image/array shape mismatch')
-    baseline_path = output / f"{page['artifact_id']}_B0.png"
+    baseline_path = output / f"{page['artifact_id']}_CURRENT_INCUMBENT.png"
     baseline_image = cv2.imread(str(baseline_path), cv2.IMREAD_GRAYSCALE)
     if baseline_image is None or baseline_image.shape != obs.shape:
-        raise RuntimeError('Missing exact B0 output for the incumbent challenger baseline')
+        raise RuntimeError('Missing current production output for the challenger baseline')
+    original_path = output / f"{page['artifact_id']}_B0.png"
+    original_image = cv2.imread(str(original_path), cv2.IMREAD_GRAYSCALE)
+    if original_image is None or original_image.shape != obs.shape:
+        raise RuntimeError('Missing original B0 output for the three-pack review')
     c0_target = output / f"{page['artifact_id']}_C0_INCUMBENTS.png"
     shutil.copyfile(baseline_path, c0_target)
     baseline_info = challengers['baseline_provenance']
     rows = [{
+        'artifact_id': page['artifact_id'], 'source': page['source'],
+        'page': page['page'], 'mode': 'B0',
+        'challenger_operator_sha256': None,
+        'incumbent_v89_bundle_id': baseline_info['v89_bundle_id'],
+        'v89_operator_source_sha256': baseline_info['v89_operator_sha256'],
+        'n88_fold_files': baseline_info['n88_fold_files'],
+        'original_pack_id': baseline_info['original_pack_id'],
+        'current_pack_id': baseline_info['current_pack_id'],
+        'p_print_selection_threshold': 0.995,
+        'p_remove_probability_threshold': baseline_info['p_remove_threshold'],
+        'p_remove_minimum_run': baseline_info['p_remove_minimum_run'],
+        'n88_cleanup_threshold': baseline_info['n88_cleanup_threshold'],
+        'n88_minimum_clean_run': baseline_info['n88_minimum_clean_run'],
+        'pprint_run_id': None, 'premove_run_id': None, 'n88_run_id': None,
+        'image_sha256': sha(original_path),
+        **difference_metrics(baseline_image, original_image),
+        **metrics(obs, clean, original_image, seed),
+    }, {
         'artifact_id': page['artifact_id'], 'source': page['source'],
         'page': page['page'], 'mode': 'C0_INCUMBENTS',
         'challenger_operator_sha256': None,
         'incumbent_v89_bundle_id': baseline_info['v89_bundle_id'],
         'v89_operator_source_sha256': baseline_info['v89_operator_sha256'],
         'n88_fold_files': baseline_info['n88_fold_files'],
+        'original_pack_id': baseline_info['original_pack_id'],
+        'current_pack_id': baseline_info['current_pack_id'],
         'p_print_selection_threshold': 0.995,
         'p_remove_probability_threshold': baseline_info['p_remove_threshold'],
         'p_remove_minimum_run': baseline_info['p_remove_minimum_run'],
@@ -436,7 +532,17 @@ def run_challenger_page(page, base, output, incumb_n88, challengers, advanced=Tr
             **difference_metrics(baseline_image, final),
             **metrics(obs, clean, final, seed),
         })
-    return rows, bool(np.array_equal(baseline_image, cv2.imread(str(c0_target), cv2.IMREAD_GRAYSCALE)))
+    return (rows,
+            bool(np.array_equal(baseline_image, cv2.imread(str(c0_target), cv2.IMREAD_GRAYSCALE))),
+            bool(np.array_equal(original_image, cv2.imread(str(c0_target), cv2.IMREAD_GRAYSCALE))))
+
+
+def write_rows(path, rows):
+    fieldnames = list(dict.fromkeys(key for row in rows for key in row))
+    with path.open('w', newline='') as stream:
+        writer = csv.DictWriter(stream, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
 
 
 def main():
@@ -455,74 +561,96 @@ def main():
     output = Path(args.output).resolve()
     assert not output.exists(), 'Output directory must be new; no overwrite'
     output.mkdir(parents=True)
+    from app import main as application
+    from app.a1_operator import P_PRINT_BUNDLE, REMOVE_BUNDLE, V89_OPERATOR_PATH
+    from app.a5_n88_operator import A5N88Config, A5N88Runner
+    from app.correction_pipeline import A5_N88_CHANNEL_ORDER
+
+    current_contract = f'current-production-v1:{inference_contract_hash()}'
+    original_pack = verify_original_pack()
+    current_config = replace(application.get_a5_n88_config(), device='cpu')
+    current_pack = pack_identity(
+        V89_OPERATOR_PATH, P_PRINT_BUNDLE, REMOVE_BUNDLE,
+        current_config.bundle_dir, current_contract)
+    original_runner = A5N88Runner(A5N88Config(
+        bundle_dir=ORIGINAL_N88_BUNDLE, device='cpu', clean_threshold=0.995,
+        minimum_clean_run=2, ensemble_reducer='mean',
+        channel_names=tuple(A5_N88_CHANNEL_ORDER)))
+    current_runner = A5N88Runner(current_config)
     rows, failures = [], []
     challenger_rows, challenger_failures = [], []
-    challenger_baseline_matches = []
+    challenger_current_matches = []
+    challenger_original_matches = []
     with (tempfile.TemporaryDirectory(prefix='mart-b05-challengers-')
           if args.challengers else nullcontext(None)) as temp_root:
         challenger_descriptors = (
             load_challengers(args.challengers, Path(temp_root) / 'n88_bundle')
             if args.challengers else None
         )
-        incumbent_runner = None
-        if challenger_descriptors:
-            from app.a5_n88_operator import A5N88Config, A5N88Runner
-            incumbent_runner = A5N88Runner(A5N88Config(device='cpu'))
         for page in manifest['pages']:
             try:
                 page_rows, baseline_provenance = run_page(
-                    page, manifest_path.parent, output, advanced=not args.quick)
+                    page, manifest_path.parent, output, original_runner, current_runner,
+                    original_pack, current_pack, advanced=not args.quick)
                 rows.extend(page_rows)
             except Exception as exc:
                 failures.append(dict(source=page.get('source'), page=page.get('page'), error=repr(exc)))
                 continue
-            if challenger_descriptors:
-                try:
-                    challenger_descriptors['baseline_provenance'] = baseline_provenance
-                    result_rows, baseline_matches = run_challenger_page(
-                        page, manifest_path.parent, output, incumbent_runner,
-                        challenger_descriptors, advanced=not args.quick)
-                    challenger_rows.extend(result_rows)
-                    challenger_baseline_matches.append(baseline_matches)
-                except Exception as exc:
-                    challenger_failures.append(dict(source=page.get('source'), page=page.get('page'), error=repr(exc)))
+            try:
+                page_challengers = challenger_descriptors or {'descriptor': {}}
+                page_challengers['baseline_provenance'] = baseline_provenance
+                result_rows, current_matches, original_matches = run_challenger_page(
+                    page, manifest_path.parent, output, current_runner,
+                    page_challengers, advanced=not args.quick)
+                challenger_rows.extend(result_rows)
+                if challenger_descriptors:
+                    challenger_current_matches.append(current_matches)
+                    challenger_original_matches.append(original_matches)
+            except Exception as exc:
+                challenger_failures.append(dict(source=page.get('source'), page=page.get('page'), error=repr(exc)))
     if rows:
-        with (output / 'results.csv').open('w', newline='') as f:
-            writer = csv.DictWriter(f, fieldnames=rows[0].keys()); writer.writeheader(); writer.writerows(rows)
-    valid = bool(rows) and not failures and all(r['b0_exact'] for r in rows)
+        write_rows(output / 'results.csv', rows)
+    original_rows = [row for row in rows if row['mode'] == 'B0']
+    current_rows = [row for row in rows if row['mode'] == 'CURRENT_INCUMBENT']
+    valid = (bool(original_rows) and not failures
+             and len(original_rows) == len(manifest['pages'])
+             and len(current_rows) == len(manifest['pages'])
+             and all(row['b0_exact'] for row in original_rows))
     if challenger_rows:
-        with (output / 'challenger_results.csv').open('w', newline='') as f:
-            writer = csv.DictWriter(f, fieldnames=challenger_rows[0].keys())
-            writer.writeheader()
-            writer.writerows(challenger_rows)
+        write_rows(output / 'challenger_results.csv', challenger_rows)
     challenger_complete = (bool(challenger_descriptors) and not challenger_failures
                            and len(challenger_rows) == len(manifest['pages']) * (
-                               1 + len(challenger_variants(challenger_descriptors['descriptor'], not args.quick)))
-                           and all(challenger_baseline_matches))
+                               2 + len(challenger_variants(challenger_descriptors['descriptor'], not args.quick)))
+                           and all(challenger_current_matches))
     challenger_provenance = None
     if challenger_descriptors:
         selected = challenger_descriptors['descriptor']
         challenger_provenance = {
             key: selected[key] for key in (
                 'pprint_run_id', 'premove_run_id', 'premove_arm', 'n88_run_id',
-                'n88_baseline_run_id', 'n88_premove_run_id',
+                'n88_baseline_run_id', 'n88_premove_run_id', 'premove_pprint_run_id',
+                'n88_pprint_run_id', 'n88_baseline_pprint_run_id',
                 'pprint_threshold', 'challenger_operator_sha256',
             ) if key in selected
         }
     report = dict(schema='mart-b05-results-v1', advanced=not args.quick,
-                  status='B0_REPLAY_VALIDATED' if valid else 'NOT_VALIDATED',
+                  status='INCUMBENT_PACKS_VALIDATED' if valid else 'NOT_VALIDATED',
                   attribution_allowed=valid, rows=len(rows), failures=failures,
+                  original_pack=original_pack, current_pack=current_pack,
                   challenger_replays_complete=challenger_complete,
-                  challenger_rows=len(challenger_rows), challenger_failures=challenger_failures,
+                  challenger_rows=sum(row['mode'] not in ('B0', 'C0_INCUMBENTS')
+                                       for row in challenger_rows),
+                  comparison_rows=len(challenger_rows), challenger_failures=challenger_failures,
                   challenger_models=challenger_provenance,
-                  challenger_baseline='C0 is a byte-exact copy of B0. Quick mode runs only C0 and the combined selected challengers. Advanced C3 and C4 comparisons can use an N88 trained without p_remove; differences include retraining effects. p_remove region rules and N88 cleanup thresholds remain at incumbent settings.',
-                  challenger_c0_matches_b0=challenger_baseline_matches,
-                  warning='Fresh B0 deterministic replay only, NOT historical operational equivalence. Proxy pixel metrics; B4/B5 use truth at inference and are not deployable models. C0-C4 use whole-development models and source independence is not verified; results do not authorize promotion. If a p_print challenger is selected alongside p_remove, its outputs differ from the frozen p_print inputs used for p_remove training; this combination is diagnostic only.')
+                  challenger_baseline='C0 is a byte-exact copy of CURRENT_INCUMBENT. B0 is the frozen original pack. Quick mode compares current production with a matched challenger pack; advanced mode retains component diagnostics.',
+                  challenger_c0_matches_b0=challenger_original_matches,
+                  challenger_c0_matches_current=challenger_current_matches,
+                  warning='Proxy pixel metrics; B4/B5 use truth at inference and are not deployable models. Whole-development challenger models and source independence is not verified; results do not authorize promotion. Challenger pack lineage is enforced by matching p_print run IDs across p_remove and N88 training inputs.')
     if challenger_descriptors and not challenger_complete:
         report['status'] = 'CHALLENGER_NOT_VALIDATED'
         report['attribution_allowed'] = False
     elif challenger_descriptors and valid:
-        report['status'] = 'CHALLENGERS_COMPLETE_DIAGNOSTIC'
+        report['status'] = 'THREE_PACK_REVIEW_VALIDATED'
     (output / 'summary.json').write_text(json.dumps(report, indent=2))
     print(json.dumps(report, indent=2))
     if not valid:

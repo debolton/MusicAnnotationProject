@@ -26,6 +26,7 @@ class TrainRequest(BaseModel):
 
 class LabelRequest(BaseModel):
     release_id: str
+    pprint_run_id: str | None = None
 
 
 @page_router.get('/a5-n88-trainer', include_in_schema=False, response_class=HTMLResponse)
@@ -61,8 +62,8 @@ def premove_runs():
 
 
 @router.get('/sources')
-def sources():
-    return invoke(service.list_n87_sources, True)
+def sources(pprint_run_id: str | None = None):
+    return invoke(service.list_n87_sources, pprint_run_id, True)
 
 
 @router.post('/label-releases')
@@ -70,14 +71,16 @@ def build_labels(request: LabelRequest):
     from . import a5_selfserve_routes as selfserve
     try:
         s3, bucket = connection()
-        for row in service.list_n87_sources(s3, bucket)['sources']:
+        for row in service.list_n87_sources(
+                s3, bucket, request.pprint_run_id)['sources']:
             if row['release_id'] == request.release_id:
                 if row['labels_built']:
                     raise HTTPException(409, 'Provisional labels already exist for this N87 release')
                 if row['no_labels_exist']:
                     raise HTTPException(409, 'No labels exist for this N87 release')
         return selfserve.build_n88_provisional_labels(
-            selfserve.Release(release_id=request.release_id))
+            selfserve.Release(release_id=request.release_id,
+                              pprint_run_id=request.pprint_run_id))
     except HTTPException:
         raise
     except Exception as exc:

@@ -93,6 +93,18 @@ def test_rejects_incompatible_print_inputs(evidence):
         inputs.load_scores(None, None, run_id, refs, pages)
 
 
+def test_rejects_different_pprint_lineage(evidence, monkeypatch):
+    run_id, refs, pages = evidence
+    for ref in refs.values():
+        ref['pprint_run_id'] = 'f' * 64
+    original = inputs.premove_training_service.load_frame
+    monkeypatch.setattr(inputs.premove_training_service, 'load_frame', lambda *args: (
+        {**original(None, None, 'cohort')[0], 'pprint_run_id': 'e' * 64},
+        original(None, None, 'cohort')[1]))
+    with pytest.raises(ValueError, match='different p_print runs'):
+        inputs.load_scores(None, None, run_id, refs, pages)
+
+
 def test_writes_disk_backed_probability_maps(evidence, tmp_path):
     run_id, refs, pages = evidence
     maps, _ = inputs.load_scores(None, None, run_id, refs, pages, cache_dir=tmp_path)

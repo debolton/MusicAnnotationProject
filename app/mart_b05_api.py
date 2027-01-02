@@ -21,7 +21,7 @@ _JOBS={}
 _JOB_ID = re.compile(r'^[0-9a-f]{32}$')
 _ARTIFACT_ID = re.compile(r'^page_[0-9]{3}$')
 _RUN_ID = re.compile(r'^[0-9a-f]{64}$')
-_VARIANTS = frozenset(('B0', 'B1', 'B2', 'B3', 'B4', 'B5',
+_VARIANTS = frozenset(('B0', 'CURRENT_INCUMBENT', 'CURRENT_MINUS_B0', 'B1', 'B2', 'B3', 'B4', 'B5',
                        'C0_INCUMBENTS', 'C1_PPRINT', 'C2_PREMOVE',
                        'C3_N88', 'C3_N88_BASELINE', 'C4_COMBINED', 'C4_NO_PREMOVE',
                        'C1_PPRINT_DELTA', 'C2_PREMOVE_DELTA',
@@ -109,6 +109,7 @@ def _stage_premove(s3, bucket, base, premove_id, descriptor):
             or premove_result.get('schema') != 'premove-training-run-v1'
             or premove_result.get('run_id') != premove_id
             or premove_result.get('role') != 'DEVELOPMENT_ONLY'
+            or premove_result.get('pprint_run_id') != premove_manifest.get('pprint_run_id')
             or premove_result.get('whole_model_status') != 'TRAINED'
             or not model_record or not cal_record or arm not in ('b1', 't1')):
         raise ValueError('Selected p_remove run has no verified whole model')
@@ -121,7 +122,8 @@ def _stage_premove(s3, bucket, base, premove_id, descriptor):
     (premove_dir / ('whole' + extension)).write_bytes(model_bytes)
     (premove_dir / 'calibrator.joblib').write_bytes(cal_bytes)
     descriptor.update(premove_run_id=premove_id, premove_dir=str(premove_dir),
-                      premove_arm=arm, premove_model=str(premove_dir / ('whole' + extension)),
+                      premove_arm=arm, premove_pprint_run_id=premove_manifest.get('pprint_run_id'),
+                      premove_model=str(premove_dir / ('whole' + extension)),
                       premove_calibrator=str(premove_dir / 'calibrator.joblib'))
 
 
@@ -154,22 +156,26 @@ def _stage_n88(s3, bucket, base, n88_id, descriptor, baseline=False):
     (n88_dir / 'channel_schema.json').write_bytes(n88_schema)
     schema = json.loads(n88_schema)
     premove_run_id = n88_result.get('premove_run_id')
+    pprint_run_id = n88_result.get('pprint_run_id')
     channels = schema.get('channels') or []
     uses_premove = {'p_remove_value', 'p_remove_available'}.issubset(channels)
     if (schema.get('premove_run_id') != premove_run_id
+            or schema.get('pprint_run_id') != pprint_run_id
             or uses_premove != bool(premove_run_id)
             or (premove_run_id and not _RUN_ID.fullmatch(premove_run_id))):
         raise ValueError('N88 p_remove training identity mismatch')
     if baseline:
         if premove_run_id:
             raise ValueError('N88 baseline must be trained without p_remove')
-        descriptor.update(n88_baseline_run_id=n88_id, n88_baseline_dir=str(n88_dir))
+        descriptor.update(n88_baseline_run_id=n88_id, n88_baseline_dir=str(n88_dir),
+                          n88_baseline_pprint_run_id=pprint_run_id)
     else:
         descriptor.update(n88_run_id=n88_id, n88_dir=str(n88_dir),
-                          n88_premove_run_id=premove_run_id)
+                          n88_premove_run_id=premove_run_id,
+                          n88_pprint_run_id=pprint_run_id)
 
 
-def _stage_challengers(s3, bucket, job_path, selections):
+def _stage_challengers(s3, bucket, job_path, selections, strict_pack=False):
     base = job_path / 'challengers'
     base.mkdir()
     descriptor = {}
@@ -183,6 +189,23 @@ def _stage_challengers(s3, bucket, job_path, selections):
     if descriptor.get('n88_premove_run_id') and (
             descriptor.get('n88_premove_run_id') != descriptor.get('premove_run_id')):
         raise ValueError('Select the p_remove run used to train the selected N88 model')
+    if (descriptor.get('n88_premove_run_id')
+            and descriptor.get('n88_pprint_run_id') != descriptor.get('premove_pprint_run_id')):
+        raise ValueError('N88 and p_remove training inputs use different p_print runs')
+    for key, label in (('premove_pprint_run_id', 'p_remove'),
+                       ('n88_pprint_run_id', 'N88'),
+                       ('n88_baseline_pprint_run_id', 'baseline N88')):
+        lineage = descriptor.get(key)
+        if lineage is not None and lineage != descriptor.get('pprint_run_id'):
+            raise ValueError(f'Select the p_print run used to train the selected {label} model')
+    if strict_pack:
+        selected_pprint = descriptor.get('pprint_run_id')
+        if (not selected_pprint
+                or descriptor.get('premove_pprint_run_id') != selected_pprint
+                or descriptor.get('n88_pprint_run_id') != selected_pprint):
+            raise ValueError('Challenger pack must use one p_print run across all selected models')
+        if descriptor.get('n88_premove_run_id') != descriptor.get('premove_run_id'):
+            raise ValueError('Challenger N88 must be trained with the selected p_remove run')
 
     descriptor_path = base / 'manifest.json'
     descriptor_path.write_text(json.dumps(descriptor, indent=2))
@@ -203,7 +226,7 @@ def _run(job_id, items, selections=None, advanced=False):
         if selections:
             with _LOCK:_JOBS[job_id]['state']='STAGING_CHALLENGERS'
             descriptor = _stage_challengers(get_s3_client(), HF_EVIDENCE_BUCKET,
-                                             path, selections)
+                                             path, selections, strict_pack=not advanced)
             command.extend(['--challengers', str(descriptor)])
         with _LOCK:_JOBS[job_id]['state']='RUNNING'
         output=path/'results'
@@ -250,7 +273,8 @@ def n88_runs():
                 and result.get('training_ready_for_promotion') is False
                 and result.get('labels_are_provisional') is True):
             runs.append({'run_id': run_id, 'model': result.get('model'), 'pages': result.get('pages'),
-                         'premove_run_id': result.get('premove_run_id')})
+                         'premove_run_id': result.get('premove_run_id'),
+                         'pprint_run_id': result.get('pprint_run_id')})
     return {'runs': runs}
 
 
@@ -293,6 +317,7 @@ def premove_runs():
                 or result.get('run_id') != run_id
                 or result.get('role') != 'DEVELOPMENT_ONLY'
                 or result.get('whole_model_status') != 'TRAINED'
+                or result.get('pprint_run_id') != manifest.get('pprint_run_id')
                 or not all(isinstance(record.get('sha256'), str)
                            and re.fullmatch(r'[0-9a-f]{64}', record['sha256'])
                            for record in (model_record, calibrator_record))):
@@ -308,7 +333,7 @@ def premove_runs():
             if artifact.get('ContentLength') != record.get('bytes'):
                 break
         else:
-            runs.append(run)
+            runs.append({**run, 'pprint_run_id': result.get('pprint_run_id')})
     return {'runs': runs}
 
 
@@ -330,6 +355,9 @@ def create_job(body:RequestBody):
         raise HTTPException(422, 'Invalid challenger run ID')
     if not any(selections.values()):
         selections = None
+    elif not body.advanced and not all(
+            selections.get(name) for name in ('pprint_run_id', 'premove_run_id', 'n88_run_id')):
+        raise HTTPException(422, 'Quick review requires a complete p_print / p_remove / N88 challenger pack')
     with _LOCK:
         if any(v['state'] in ('QUEUED','STAGING','STAGING_CHALLENGERS','RUNNING')
                for v in _JOBS.values()):

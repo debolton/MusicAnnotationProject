@@ -30,6 +30,9 @@ def load_scores(s3, bucket, run_id, refs, pages, cache_dir=None):
     scores = pd.read_parquet(io.BytesIO(premove_cohorts.get(
         s3, bucket, prefix + 'oof_predictions.parquet', record['sha256'])))
     cohort, frame = premove_training_service.load_frame(s3, bucket, result['cohort_id'])
+    expected_pprint_ids = {ref.get('pprint_run_id') for ref in refs.values()}
+    if len(expected_pprint_ids) != 1 or cohort.get('pprint_run_id') not in expected_pprint_ids:
+        raise ValueError('p_remove and N88 were built with different p_print runs')
     if any(ref['v89_operator_sha256'] != cohort['operator']['source_sha256'] for ref in refs.values()):
         raise ValueError('p_remove and N88 use different V8.9 operator sources')
     columns = ['dataset_id', 'candidate_id', 'page', 'source_group', 'y', 'x', 'label']

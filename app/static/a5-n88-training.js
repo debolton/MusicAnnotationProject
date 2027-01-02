@@ -32,7 +32,9 @@
   async function refreshSources() {
     $('source-status').textContent = 'Loading committed N87 releases...';
     try {
-      const response = await api('sources');
+      const pprintRunId = $('pprint-run').value;
+      const response = await api('sources' + (pprintRunId
+        ? `?pprint_run_id=${encodeURIComponent(pprintRunId)}` : ''));
       const select = $('n87-source');
       select.replaceChildren(new Option('Select an N87 release', ''));
       for (const source of response.sources) {
@@ -57,7 +59,8 @@
     $('release-status').textContent = 'Loading committed label releases...';
     try {
       const response = await api('datasets');
-      const name = item => item.source_groups.join(', ');
+      const name = item => item.source_groups.join(', ') +
+        ` · p_print ${item.pprint_run_id?.slice(0, 8) || 'frozen/legacy'}`;
       const datasets = [...response.datasets].sort((a, b) =>
         name(a).localeCompare(name(b), undefined, {sensitivity: 'base'}) || a.release_id.localeCompare(b.release_id));
       $('release-list').replaceChildren(...datasets.map(item => {
@@ -90,7 +93,8 @@
     select.replaceChildren(new Option('Select a cohort', ''));
     for (const cohort of cohortRows) {
       select.add(new Option(
-        `${cohort.pages} pages · ${cohort.source_groups.length} groups · ${cohort.cohort_id.slice(0, 10)}`,
+        `${cohort.pages} pages · ${cohort.source_groups.length} groups · ` +
+        `p_print ${cohort.pprint_run_id?.slice(0, 8) || 'frozen/legacy'} · ${cohort.cohort_id.slice(0, 10)}`,
         cohort.cohort_id
       ));
     }
@@ -126,7 +130,11 @@
       const previous = select.value;
       select.replaceChildren(new Option('None — existing 12-channel model', ''));
       for (const run of response.runs) {
-        select.add(new Option(`${run.arm.toUpperCase()} · ${run.run_id.slice(0, 12)}`, run.run_id));
+        select.add(new Option(
+          `${run.arm.toUpperCase()} · p_print ${run.pprint_run_id?.slice(0, 8) || 'frozen/legacy'} · ` +
+          run.run_id.slice(0, 12),
+          run.run_id
+        ));
       }
       if (response.runs.some(run => run.run_id === previous)) select.value = previous;
       $('premove-run-status').textContent = `${response.runs.length} completed p_remove run(s).`;
@@ -135,8 +143,29 @@
     }
   }
 
+  async function refreshPprintRuns() {
+    try {
+      const response = await fetch('/api/pprint-training/final-runs', { cache: 'no-store' });
+      if (!response.ok) throw Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      const select = $('pprint-run');
+      const previous = select.value;
+      select.replaceChildren(new Option('Frozen incumbent p_print', ''));
+      const runs = (data.runs || []).filter(run => run.status === 'FINAL_DEVELOPMENT_SCORED');
+      for (const run of runs) {
+        select.add(new Option(`Challenger · ${run.run_id.slice(0, 12)}`, run.run_id));
+      }
+      if (runs.some(run => run.run_id === previous)) select.value = previous;
+      $('pprint-run-status').textContent = `${runs.length} completed p_print challenger run(s).`;
+    } catch (error) {
+      $('pprint-run-status').textContent = 'Could not load p_print runs: ' + error.message;
+    }
+  }
+
   $('refresh').addEventListener('click', refresh);
   $('refresh-sources').addEventListener('click', refreshSources);
+  $('refresh-pprint-runs').addEventListener('click', refreshPprintRuns);
+  $('pprint-run').addEventListener('change', refreshSources);
   $('refresh-cohorts').addEventListener('click', () => refreshCohorts());
   $('refresh-premove-runs').addEventListener('click', refreshPremoveRuns);
   $('cohort-id').addEventListener('change', updateCohortSummary);
@@ -147,7 +176,10 @@
     $('source-status').textContent = 'Verifying paired release provenance and building labels...';
     $('label-report').textContent = '';
     try {
-      const result = await api('label-releases', post({ release_id: $('n87-source').value }));
+      const result = await api('label-releases', post({
+        release_id: $('n87-source').value,
+        pprint_run_id: $('pprint-run').value || null,
+      }));
       $('label-report').textContent = JSON.stringify(result, null, 2);
       const skipped = (result.skipped_pages || []).length;
       const status = result.status === 'NO_SUPERVISED_PAGES'
@@ -297,5 +329,6 @@
   refresh();
   refreshSources();
   refreshCohorts();
+  refreshPprintRuns();
   refreshPremoveRuns();
 })();

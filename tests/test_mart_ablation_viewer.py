@@ -50,7 +50,9 @@ def test_viewer_serves_only_known_page_images(tmp_path, monkeypatch):
     (page / 'observed.png').write_bytes(b'observed')
     results = tmp_path / job / 'results'
     results.mkdir()
-    (results / 'page_000_B0.png').write_bytes(b'baseline')
+    (results / 'page_000_B0.png').write_bytes(b'original baseline')
+    (results / 'page_000_CURRENT_INCUMBENT.png').write_bytes(b'current baseline')
+    (results / 'page_000_CURRENT_MINUS_B0.png').write_bytes(b'delta')
     (results / 'page_000_C4_COMBINED.png').write_bytes(b'combined')
     (results / 'page_000_C4_COMBINED_DELTA.png').write_bytes(b'delta')
     monkeypatch.setattr(mart_b05_api, 'ROOT', tmp_path)
@@ -62,19 +64,21 @@ def test_viewer_serves_only_known_page_images(tmp_path, monkeypatch):
     viewer = client.get('/api/mart-ablation/viewer')
     assert viewer.status_code == 200
     assert '<ul>' in viewer.text
-    for label in ('B0 — starting point', 'B4 and B5 — reference-only tests',
-                  'C0 — same starting point', 'C1 and C2 — one alternative at a time',
-                  'C3 — alternative contextual cleanup', 'C4 — combined alternatives'):
+    for label in ('B0 — original incumbent', 'Current incumbent',
+                  'C0 — current incumbent', 'C1 and C2 — one alternative at a time',
+                  'C3 — alternative contextual cleanup', 'Quick C4 — matched challenger pack'):
         assert f'<li><strong>{label}:</strong>' in viewer.text
-    assert 'not verified historical production output' in viewer.text
+    assert 'exact frozen V8.9, p_print, p_remove and N88 assets' in viewer.text
     assert 'cannot be deployed' in viewer.text
-    assert 'does not verify independence or authorize promotion' in viewer.text
-    assert 'Run individual B1–B5 and C1–C3 comparisons (slower)' in viewer.text
+    assert 'Source independence is not verified by this page' in viewer.text
+    assert 'Run individual B1–B5 and C1–C3 component diagnostics (slower)' in viewer.text
     assert 'pprint-run' in viewer.text and 'n88-run' in viewer.text
     assert client.get(f'/api/mart-ablation/jobs/{job}/pages').json()['pages'][0]['page'] == 'Page068'
     base = f'/api/mart-ablation/jobs/{job}/pages'
     assert client.get(f'{base}/page_000/image/observed').content == b'observed'
-    assert client.get(f'{base}/page_000/image/B0').content == b'baseline'
+    assert client.get(f'{base}/page_000/image/B0').content == b'original baseline'
+    assert client.get(f'{base}/page_000/image/CURRENT_INCUMBENT').content == b'current baseline'
+    assert client.get(f'{base}/page_000/image/CURRENT_MINUS_B0').content == b'delta'
     assert client.get(f'{base}/page_000/image/C4_COMBINED').content == b'combined'
     assert client.get(f'{base}/page_000/image/C4_COMBINED_DELTA').content == b'delta'
     assert client.get(f'{base}/page_000/image/B1').status_code == 404
@@ -177,6 +181,31 @@ def test_challenger_run_selection_reserves_staging_job(tmp_path, monkeypatch):
     assert second.status_code == 409
 
 
+def test_quick_pack_requires_n88_to_use_selected_premove(tmp_path, monkeypatch):
+    job = tmp_path / 'job'
+    job.mkdir()
+
+    def pprint(_s3, _bucket, _base, run_id, descriptor):
+        descriptor['pprint_run_id'] = run_id
+
+    def premove(_s3, _bucket, _base, run_id, descriptor):
+        descriptor.update(premove_run_id=run_id, premove_pprint_run_id='a' * 64)
+
+    def n88(_s3, _bucket, _base, run_id, descriptor):
+        descriptor.update(n88_run_id=run_id, n88_pprint_run_id='a' * 64,
+                          n88_premove_run_id=None)
+
+    monkeypatch.setattr(mart_b05_api, '_stage_pprint', pprint)
+    monkeypatch.setattr(mart_b05_api, '_stage_premove', premove)
+    monkeypatch.setattr(mart_b05_api, '_stage_n88', n88)
+    with pytest.raises(ValueError, match='trained with the selected p_remove'):
+        mart_b05_api._stage_challengers(None, None, job, {
+            'pprint_run_id': 'a' * 64,
+            'premove_run_id': 'b' * 64,
+            'n88_run_id': 'c' * 64,
+        }, strict_pack=True)
+
+
 def test_viewer_lists_all_published_sources_and_committed_n88_runs(monkeypatch):
     from app.a5_dataset_release import a5_native_pipeline as native
     from app.a5_dataset_release import a5_n88_training_service as n88
@@ -209,7 +238,8 @@ def test_viewer_lists_all_published_sources_and_committed_n88_runs(monkeypatch):
     assert client.get('/api/mart-ablation/sources').json() == {
         'releases': [{'lock_id': lock, 'name': 'Winter'}]}
     assert client.get('/api/mart-ablation/n88-runs').json() == {
-        'runs': [{'run_id': run, 'model': 'N88', 'pages': 3, 'premove_run_id': None}]}
+        'runs': [{'run_id': run, 'model': 'N88', 'pages': 3,
+                  'premove_run_id': None, 'pprint_run_id': None}]}
 
     files.pop('models/whole.pt')
     commit = json.dumps({'schema': 'a5-n88-training-run-v1', 'run_id': run, 'files': files}).encode()

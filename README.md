@@ -114,24 +114,27 @@ OS page-cache usage or the RAM needed to prepare the first copy of a page.
 The contextual cleanup trainer uses views for interior patches and retains
 reflected extraction at page edges; its memory-mapped page cache remains bounded.
 
-# MART page comparison
+# MART incumbent and challenger pack review
 
-The menu's **6. MART page comparison** opens the CPU diagnostic runner
-and displays whole-page outputs with a before/after slider, zoom and proxy
-metrics. It requires `MART_B05_DIAGNOSTICS_ENABLED=1`, the frozen runtime
+The menu's **6. Incumbent vs challenger pack review** opens the CPU diagnostic
+runner and displays whole-page outputs with a before/after slider, zoom and
+proxy metrics. It requires `MART_B05_DIAGNOSTICS_ENABLED=1`, the frozen runtime
 assets and a published paired-scan lock, page and source group. Job state is
-process-local and is lost on restart. B0 is a fresh replay, not verified
-historical production output; it supplies N88 with p_print unavailable. B4 and
-B5 use truth at inference and cannot be deployed.
+process-local and is lost on restart. The page replays three lineages: B0, the
+original frozen pack pinned by `frozen/mart_b0_original_pack.json`; current
+production, from the application's configured models; and, when selected, a
+challenger pack trained from one matching p_print run through p_remove and
+N88. C0 is an exact copy of current production, and challenger deltas are
+measured against C0. B4 and B5 use truth at inference and cannot be deployed.
 
-Select a published batch, approved page and challenger models. Quick review
-runs the incumbent replay and the combined selected challengers only. Enable
-advanced diagnostics for B1–B5 and individual C1–C3 comparisons; C0 is an
-exact copy of B0. A p_remove-aware N88 must be paired with the p_remove run
-used to train it. An optional separately trained N88 without p_remove provides
-advanced comparisons, but those differences also include retraining effects.
-A p_print challenger changes inputs from those used to train p_remove, so that
-combination is diagnostic only.
+Quick pack review requires all three challenger runs and strict p_print and
+p_remove lineage matches. Legacy runs without recorded p_print identity are
+available only for advanced component diagnostics; advanced mode retains
+individual B1–B5 and C1–C3 comparisons. An optional separately trained N88
+without p_remove provides advanced comparisons, but those differences also
+include retraining effects. Challenger models use provisional labels, and
+review sources may overlap training; the page does not verify independence or
+authorize promotion.
 
 The N88 trainer can add p_remove OOF probability and availability channels.
 Source locks, page identities and folds are verified; N88 development-fold

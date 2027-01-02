@@ -26,7 +26,8 @@ class Element {
 test('stage selectors show batch and page names but keep hash IDs as option values', async () => {
   const ids = [
     'release', 'stage-n88', 'stage-pprint', 'stage-premove', 'pages', 'release-status',
-    'build-all', 'refresh', 'build-all-status', 'build-all-progress'
+    'build-all', 'refresh', 'build-all-status', 'build-all-progress',
+    'premove-pprint-run', 'refresh-premove-pprint-runs', 'premove-pprint-status'
   ];
   const elements = Object.fromEntries(ids.map(id => [id, new Element()]));
   const firstLock = 'a'.repeat(64);

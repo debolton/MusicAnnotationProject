@@ -89,7 +89,11 @@ Only pages with approved masks and accepted registration are selectable. Dataset
   <section id="dataset-runner" class="panel">
     <div class="panel-heading"><div class="panel-number">03</div><div><h2>Build datasets</h2></div></div>
     <div class="workflow-panel-body">
-    <p>Run N87 evidence, contextual cleanup observable channels, print detection and residual removal dataset creation for the selected approved pages.</p>
+      <p>Run N87 evidence, contextual cleanup observable channels, print detection and residual removal dataset creation for the selected approved pages.</p>
+      <label for="premove-pprint-run">p_print challenger for residual-removal inputs (optional)</label>
+      <select id="premove-pprint-run"><option value="">Frozen incumbent p_print</option></select>
+      <button type="button" id="refresh-premove-pprint-runs">Refresh p_print runs</button>
+      <p id="premove-pprint-status" role="status">A selected challenger is applied to p_remove features and recorded in the dataset identity.</p>
     <button type="button" id="build-all" disabled>Build datasets</button>
     <p id="build-all-status" class="status" role="status" aria-live="polite">Select an item from one of the lists.</p>
     <ol id="build-all-progress" aria-label="Dataset build stages"></ol>

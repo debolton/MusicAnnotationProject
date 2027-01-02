@@ -641,6 +641,7 @@ def train_oof(s3, bucket, cohort_id, arm='b1', cancelled=None, report=None, trai
         if scores is not None:resume_raw[fold]=scores
     started={'schema':'premove-training-run-v1','run_id':rid,'cohort_id':cohort_id,'arm':arm,
              'model':MODEL_IDS[arm],'spec_lock_id':spec.spec_lock_id(),
+             'pprint_run_id':cohort.get('pprint_run_id'),
              'train_cap':train_cap or T1_TRAIN_CAP if arm=='t1' else None,
              'epochs':epochs or T1_EPOCHS if arm=='t1' else None,'state':'RUNNING'}
     if mixed_precision:
@@ -717,6 +718,7 @@ def train_oof(s3, bucket, cohort_id, arm='b1', cancelled=None, report=None, trai
     evaluation = evaluate(frame, calibrated, arm)
     result = {'schema': 'premove-training-run-v1', 'run_id': rid, 'cohort_id': cohort_id,
               'arm': arm, 'model': MODEL_IDS[arm],
+              'pprint_run_id': cohort.get('pprint_run_id'),
               'patch': PATCH if arm == 't1' else None,
               'train_cap_per_fold': (train_cap or T1_TRAIN_CAP) if arm == 't1' else None,
               'epochs': (epochs or T1_EPOCHS) if arm == 't1' else None, 'label_diagnostics': label_diagnostics(frame), 'spec_lock_id': spec.spec_lock_id(), 'role': 'DEVELOPMENT_ONLY',
@@ -776,6 +778,7 @@ def publish(s3, bucket, result, frame, folds, raw, calibrated, models, calibrato
         dump('calibrators/whole.joblib',lambda b:joblib.dump(whole_calibrator,b))
     manifest = {'schema': 'premove-run-artifacts-v1', 'run_id': result['run_id'], 'cohort_id': result['cohort_id'],
                 'spec_lock_id': result['spec_lock_id'], 'arm': arm, 'model': result['model'],
+                'pprint_run_id': result.get('pprint_run_id'),
                 'datasets': sorted(frame.dataset_id.unique().tolist()), 'role': 'DEVELOPMENT_ONLY',
                 'fold_models': 'trained on the other folds; fold k scores fold k only',
                 'whole_model': 'trained on all development candidates; calibration uses OOF scores',
@@ -891,6 +894,7 @@ def list_runs(s3, bucket):
         r = saved(s3, bucket, rid)
         if r:
             runs.append({'run_id': rid, 'cohort_id': r['cohort_id'], 'arm': r.get('arm', 'b1'),
+                         'pprint_run_id': r.get('pprint_run_id'),
                          'gates': r.get('gates', {}).get('overall'), 'state': 'completed'})
         else:
             try:
@@ -901,7 +905,8 @@ def list_runs(s3, bucket):
             run_state=status_record.get('state','interrupted')
             if run_state=='running' and rid not in local_active:run_state='interrupted'
             runs.append({'run_id':rid,'cohort_id':started.get('cohort_id'),
-                         'arm':started.get('arm'),'state':run_state,
+                         'arm':started.get('arm'),'pprint_run_id':started.get('pprint_run_id'),
+                         'state':run_state,
                          'stage':status_record.get('stage'),'can_resume':True})
     with _lock:
         active = [dict(j) for j in _jobs.values() if j['state'] == 'running']

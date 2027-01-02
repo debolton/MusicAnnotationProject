@@ -65,16 +65,26 @@ def _label_release(s3, bucket, release_id):
         if name not in files:
             raise ValueError(f'{release_id}: missing {name}')
     manifest = json.loads(_get(s3, bucket, base + 'manifest.json', files['manifest.json']))
+    pprint_run_id = manifest.get('pprint_run_id')
     if (manifest.get('schema') != 'a5-n88-provisional-labels-v1'
             or manifest.get('training_ready') is not False
             or manifest.get('labels_are_provisional') is not True
-            or manifest.get('intended_use') != 'model_training'):
+            or manifest.get('intended_use') != 'model_training'
+            or (pprint_run_id is not None
+                and (not isinstance(pprint_run_id, str) or not native.HEX.fullmatch(pprint_run_id)))):
         raise ValueError(f'{release_id}: not a provisional N88 label release')
+    pprint_identity = manifest.get('pprint_identity')
+    if (pprint_run_id is None and pprint_identity is not None
+            or pprint_run_id is not None
+            and (not isinstance(pprint_identity, dict)
+                 or pprint_identity.get('pprint_run_id') != pprint_run_id)):
+        raise ValueError(f'{release_id}: p_print identity metadata mismatch')
     channel_schema = json.loads(_get(s3, bucket, base + 'channel_schema.json',
                                     files['channel_schema.json']))
     if (channel_schema.get('channels') != list(builder.CHANNELS)
             or channel_schema.get('patch') != 33
-            or channel_schema.get('excluded_from_loss') != [builder.LABELS['UNCERTAIN']]):
+            or channel_schema.get('excluded_from_loss') != [builder.LABELS['UNCERTAIN']]
+            or channel_schema.get('pprint_run_id') != pprint_run_id):
         raise ValueError(f'{release_id}: unsupported N88 channel schema')
     rows = pd.read_parquet(io.BytesIO(_get(
         s3, bucket, base + 'training_rows.parquet', files['training_rows.parquet'])))
@@ -118,6 +128,7 @@ def list_datasets(s3, bucket):
         result.append({
             'release_id': release_id,
             'source_lock': release['manifest'].get('source_lock'),
+            'pprint_run_id': release['manifest'].get('pprint_run_id'),
             'pages': len(release['pages']),
             'source_groups': sorted(rows.source_group.astype(str).unique().tolist()),
             'samples': len(rows),
@@ -146,7 +157,10 @@ def _passes_preflight(s3, bucket, identity, manifest):
     return True
 
 
-def list_n87_sources(s3, bucket, selectable_only=False):
+def list_n87_sources(s3, bucket, pprint_run_id=None, selectable_only=False):
+    if pprint_run_id is not None and (
+            not isinstance(pprint_run_id, str) or not native.HEX.fullmatch(pprint_run_id)):
+        raise ValueError('Invalid p_print challenger ID')
     labelled_sources = set()
     for label_id in selfserve.list_commits(s3, bucket, LABELS_PREFIX):
         base = LABELS_PREFIX + label_id + '/'
@@ -155,7 +169,8 @@ def list_n87_sources(s3, bucket, selectable_only=False):
         if digest:
             manifest = json.loads(_get(s3, bucket, base + 'manifest.json', digest))
             if manifest.get('schema') == 'a5-n88-provisional-labels-v1':
-                labelled_sources.add(manifest.get('source_n87_release'))
+                labelled_sources.add((manifest.get('source_n87_release'),
+                                      manifest.get('pprint_run_id')))
     result, excluded = [], 0
     for release_id in selfserve.list_commits(s3, bucket, selfserve.N87):
         base = selfserve.N87 + release_id + '/'
@@ -173,8 +188,9 @@ def list_n87_sources(s3, bucket, selectable_only=False):
                 or identity.get('post_lock_truth') is not False
                 or identity.get('training_authorised') is not False):
             continue
-        labels_built = release_id in labelled_sources
-        no_labels_exist = selfserve.no_labels_exist(s3, bucket, release_id)
+        labels_built = (release_id, pprint_run_id) in labelled_sources
+        no_labels_exist = selfserve.no_labels_exist(
+            s3, bucket, release_id, pprint_run_id)
         if selectable_only and (labels_built or no_labels_exist
                                 or not _passes_preflight(s3, bucket, identity, manifest)):
             excluded += 1
@@ -196,13 +212,16 @@ def assemble(s3, bucket, release_ids):
         raise ValueError('Select distinct labelled releases')
     releases = [_label_release(s3, bucket, release_id) for release_id in sorted(release_ids)]
     model_identities = {
-        json.dumps(release['manifest'].get('n87_model_identity'),
+        json.dumps({'n87_model_identity': release['manifest'].get('n87_model_identity'),
+                    'pprint_run_id': release['manifest'].get('pprint_run_id')},
                    sort_keys=True, separators=(',', ':'))
         for release in releases
     }
     if len(model_identities) != 1 or 'null' in model_identities:
         raise ValueError('N87 releases use different or missing frozen model identities')
-    model_identity = json.loads(next(iter(model_identities)))
+    source_identity = json.loads(next(iter(model_identities)))
+    model_identity = source_identity.get('n87_model_identity')
+    pprint_run_id = source_identity.get('pprint_run_id')
     if (not isinstance(model_identity, dict)
             or not native.HEX.fullmatch(model_identity.get('checkpoint_sha256') or '')
             or not native.HEX.fullmatch(model_identity.get('v89_operator_sha256') or '')
@@ -226,6 +245,7 @@ def assemble(s3, bucket, release_ids):
                 'base': release['base'],
                 'source_lock': manifest['source_lock'],
                 'source_group': record['source_group'],
+                'pprint_run_id': release['manifest'].get('pprint_run_id'),
                 'observed_sha256': digest,
                 'v89_operator_sha256': model_identity['v89_operator_sha256'],
                 'archive': f'observable_channel_cache/{page}/observable_channels.npz',
@@ -269,12 +289,15 @@ def assemble(s3, bucket, release_ids):
                       'training_rows_sha256': r['files']['training_rows.parquet']}
                      for r in releases],
         'n87_model_identity': model_identity,
+        'pprint_run_id': pprint_run_id,
         'pages': len(page_refs), 'samples': len(frame),
         'source_groups': sorted(groups.unique().tolist()),
         'label_counts': {str(int(code)): int((frame.label == code).sum()) for code in (0, 1)},
         'folds': split_rows, 'development_only': True,
         'labels_are_provisional': True,
     }
+    if pprint_run_id is not None:
+        definition['pprint_run_id'] = pprint_run_id
     cohort_id = sha(json.dumps(definition, sort_keys=True, separators=(',', ':')).encode())
     return cohort_id, definition, frame, page_refs
 
@@ -319,7 +342,8 @@ def list_cohorts(s3, bucket):
                     or not isinstance(cohort.get('source_groups'), list)):
                 continue
             cohorts.append({'cohort_id': parts[0], 'pages': cohort['pages'],
-                            'source_groups': cohort['source_groups']})
+                            'source_groups': cohort['source_groups'],
+                            'pprint_run_id': cohort.get('pprint_run_id')})
         if not response.get('IsTruncated'):
             break
         token = response['NextContinuationToken']
@@ -702,6 +726,14 @@ def start(s3, bucket, cohort_id, premove_run_id=None):
         raise RuntimeError('N88 training requires a CUDA GPU; switch the Space to T4 first')
     if premove_run_id is not None and not native.HEX.fullmatch(premove_run_id):
         raise ValueError('Invalid p_remove run ID')
+    if premove_run_id:
+        cohort, _, _ = load_cohort(s3, bucket, cohort_id)
+        from app.premove_training import premove_training_service
+        premove_result = premove_training_service.saved(s3, bucket, premove_run_id)
+        if (not isinstance(premove_result, dict)
+                or premove_result.get('whole_model_status') != 'TRAINED'
+                or premove_result.get('pprint_run_id') != cohort.get('pprint_run_id')):
+            raise ValueError('p_remove and N88 must use the same p_print run')
     suffix = f'|premove={premove_run_id}' if premove_run_id else ''
     run_id = sha(f'{cohort_id}|{MODEL_ID}|epochs={EPOCHS}{suffix}'.encode())
     saved = _completed(s3, bucket, run_id)
@@ -900,6 +932,7 @@ def train(s3, bucket, cohort_id, run_id, cancelled, report, premove_run_id=None)
                           'mask_depth': 'clip(distanceTransform(reviewed_seed)/16,0,1)'},
         'label_mapping': {'PRINT': 0, 'ANNOTATION': 1},
         'model_architecture': 'a5_n88_operator.Notebook88CNN',
+        'pprint_run_id': cohort.get('pprint_run_id'),
         'premove_run_id': premove_run_id,
     }
     model_inventory = ['fold,path,sha256'] + [
@@ -925,6 +958,7 @@ def train(s3, bucket, cohort_id, run_id, cancelled, report, premove_run_id=None)
     result = {
         'schema': 'a5-n88-training-run-v1', 'run_id': run_id,
         'cohort_id': cohort_id, 'model': MODEL_ID, 'role': 'DEVELOPMENT_ONLY',
+        'pprint_run_id': cohort.get('pprint_run_id'),
         'training_ready_for_promotion': False, 'labels_are_provisional': True,
         'pages': cohort['pages'], 'source_groups': len(cohort['source_groups']),
         'folds': len(folds), 'samples': len(frame),
