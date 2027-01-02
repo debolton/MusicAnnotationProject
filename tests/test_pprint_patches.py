@@ -257,3 +257,22 @@ def test_pprint_cuda_loss_and_model_match_synchronous_reference(monkeypatch, tmp
     assert history[0]['mean_loss'] == pytest.approx(total / len(dataset), rel=1e-6)
     for key in model.state_dict():
         torch.testing.assert_close(model.state_dict()[key], reference.state_dict()[key], rtol=1e-5, atol=1e-6)
+
+
+def test_prepared_patches_wait_on_event_instead_of_regathering(trainer):
+    events = []
+    class Current:
+        def wait_event(self, event):
+            events.append(('wait', event))
+    current = Current()
+    class Out:
+        device = 'cuda:0'
+        def record_stream(self, stream):
+            events.append(('record', stream))
+    trainer.torch.cuda = types.SimpleNamespace(current_stream=lambda device: current)
+    request = trainer.PatchRequest(provider=None, parts=[], count=3)
+    out = Out()
+    request.ready = (out, 'event')
+    assert request.to('cuda') is out
+    assert events == [('wait', 'event'), ('record', current)]
+    assert request.ready is None
