@@ -31,9 +31,10 @@ The correction is staged locally; **Save** crops it into every child tile and
 regenerates its training labels,
 including overlaps, and approves the page in one commit. Protected holdouts
 cannot be corrected. Save or discard conflicting tile/page decisions first.
-YOLO polygon labels cannot encode enclosed holes: erase through the annotation
-boundary rather than creating a hole. Unsupported corrections are rejected
-without a commit, and staged work is retained.
+Enclosed erasures are preserved in training labels by bridging interior contours
+into the annotation's polygon, keeping each connected annotation as one instance.
+Training's normal polygon resampling and mask downsampling may reduce very small
+holes; the saved corrected PNG remains the exact annotation.
 
 The print detection trainer resumes from verified completed folds through
 **Saved runs → Resume**. An interrupted final model starts again after the

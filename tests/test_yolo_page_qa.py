@@ -5,6 +5,8 @@ import json
 from types import SimpleNamespace
 
 import pytest
+import cv2
+import numpy as np
 from PIL import Image
 
 from app.yolo_library import router as yolo_router
@@ -432,7 +434,22 @@ def test_later_tile_mask_correction_regenerates_its_training_label():
     assert labels[0].path_or_fileobj == b""
 
 
-def test_page_correction_rejects_unrepresentable_polygon_holes_without_commit():
+def rasterize_training_label(label, size):
+    width, height = size
+    mask = np.zeros((height, width), dtype=np.uint8)
+    for line in label.decode().splitlines():
+        points = np.asarray([float(value) for value in line.split()[1:]]).reshape(-1, 2)
+        points *= (width, height)
+        cv2.fillPoly(mask, [points.astype(np.int32)], 255)
+    return mask
+
+
+@pytest.mark.parametrize("holes", [
+    [(2, 2, 3, 3)],
+    [(4, 2, 7, 6)],
+    [(1, 1, 3, 3), (5, 4, 7, 6)],
+])
+def test_page_correction_preserves_erased_holes_in_training_labels(holes):
     store, sample_id, paths = page_store()
     for x, path in zip((0, 4), paths):
         store.inventory_data["pairs"][path]["tile"] = {
@@ -440,7 +457,80 @@ def test_page_correction_rejects_unrepresentable_polygon_holes_without_commit():
         }
     store.file_bytes = lambda path: png(Image.new("RGB", (8, 8), "white"))
     mask = Image.new("L", (12, 8), 255)
-    mask.putpixel((2, 2), 0)
-    with pytest.raises(AtomicBatchValidation, match="enclosed holes"):
-        correct_page(store, sample_id, mask)
-    assert store.operations is None
+    for hole in holes:
+        mask.paste(0, hole)
+
+    result = correct_page(store, sample_id, mask)
+
+    saved = next(json.loads(op.path_or_fileobj) for op in store.operations
+                 if op.path_in_repo == "records.json")
+    files = {op.path_in_repo: op.path_or_fileobj for op in store.operations}
+    for x, path in zip((0, 4), paths):
+        record = saved["items"][item_id(path)]
+        label = files[record["label_path"]]
+        expected = np.asarray(mask.crop((x, 0, x + 8, 8)))
+        np.testing.assert_array_equal(rasterize_training_label(label, (8, 8)), expected)
+        preview_bytes = yolo_router._yolo_label_mask(store.file_bytes(path), label)
+        with Image.open(io.BytesIO(preview_bytes)) as preview:
+            np.testing.assert_array_equal(np.asarray(preview), expected)
+    assert result["one_commit"] is True
+    assert saved["pages"][sample_id]["status"] == "approved"
+
+
+@pytest.mark.parametrize("size", [(9, 9), (127, 91), (1024, 768)])
+def test_hole_polygons_preserve_thin_borders_and_foreground_islands(size):
+    width, height = size
+    mask = Image.new("L", size, 255)
+    mask.paste(0, (1, 1, width - 1, height - 1))
+    mask.paste(255, (width // 2 - 2, height // 2 - 2, width // 2 + 2, height // 2 + 2))
+    binary = np.asarray(mask) > 0
+
+    label = HFTrainingStore._corrected_label_bytes(binary)
+
+    np.testing.assert_array_equal(rasterize_training_label(label, size), np.asarray(mask))
+    assert len(label.decode().splitlines()) == 2
+    for line in label.decode().splitlines():
+        points = np.asarray([float(value) for value in line.split()[1:]]).reshape(-1, 2)
+        assert np.all((points >= 0) & (points <= 1))
+        assert np.ptp(points[:, 0]) > 0
+        assert np.ptp(points[:, 1]) > 0
+
+
+def test_bridged_holes_remain_one_instance_after_segment_resampling_and_mask_downsampling():
+    mask = Image.new("L", (128, 96), 0)
+    mask.paste(255, (4, 4, 124, 92))
+    # Concave boundary plus disjoint holes exercise bridges between interior rings.
+    mask.paste(0, (4, 40, 24, 56))
+    for hole in ((32, 24, 48, 40), (64, 20, 80, 36), (56, 56, 96, 76)):
+        mask.paste(0, hole)
+    label = HFTrainingStore._corrected_label_bytes(np.asarray(mask) > 0)
+    assert len(label.decode().splitlines()) == 1
+    points = np.asarray([float(value) for value in label.decode().split()[1:]]).reshape(-1, 2)
+    np.testing.assert_array_equal(rasterize_training_label(label, (128, 96)), np.asarray(mask))
+    closed = np.vstack((points, points[:1]))
+    vertices = np.arange(len(closed))
+    samples = np.sort(np.concatenate((vertices, np.linspace(0, len(closed) - 1, 1000))))
+    resampled = np.column_stack([
+        np.interp(samples, vertices, closed[:, axis]) for axis in (0, 1)
+    ]).astype(np.float32)
+    raster = np.zeros((96, 128), dtype=np.uint8)
+    cv2.fillPoly(raster, [(resampled * (128, 96)).astype(np.int32)], 255)
+    # Interpolation can change boundary pixels; it must not fill hole interiors.
+    boundary = cv2.morphologyEx(np.asarray(mask), cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
+    np.testing.assert_array_equal(raster[boundary == 0], np.asarray(mask)[boundary == 0])
+    downsampled = cv2.resize(raster, (32, 24))
+    for x, y in ((40, 32), (72, 28), (76, 64)):
+        assert raster[y, x] == 0
+        assert downsampled[y // 4, x // 4] == 0
+
+
+def test_detailed_annotation_with_many_holes_encodes_without_pairwise_distance_limits():
+    mask = Image.new("L", (1024, 1024), 255)
+    for y in range(64, 960, 112):
+        for x in range(64, 960, 112):
+            mask.paste(0, (x, y, x + 24, y + 24))
+
+    label = HFTrainingStore._corrected_label_bytes(np.asarray(mask) > 0)
+
+    assert len(label.decode().splitlines()) == 1
+    np.testing.assert_array_equal(rasterize_training_label(label, mask.size), np.asarray(mask))

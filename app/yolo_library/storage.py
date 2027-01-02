@@ -25,6 +25,8 @@ MAX_BATCH_ITEMS = 500
 MAX_CORRECTED_MASKS = 100
 MAX_PAGE_TILES = 2_000
 MAX_PAGE_PIXELS = 50_000_000
+MAX_CORRECTED_LABEL_POINTS = 100_000
+MAX_CORRECTED_BRIDGE_QUERIES = 50_000_000
 logger = logging.getLogger(__name__)
 
 
@@ -612,6 +614,67 @@ class HFTrainingStore:
             raise AtomicBatchValidation('Corrected mask repository paths must end in .png')
         return clean
 
+    @staticmethod
+    def _corrected_label_bytes(binary: Any) -> bytes:
+        import cv2
+        import numpy as np
+        from scipy.spatial import cKDTree
+        from ..dataset_ingestion.core import label_bytes
+
+        contours, hierarchy = cv2.findContours(
+            binary.astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE
+        )
+        if hierarchy is None or not np.any(hierarchy[0, :, 3] >= 0):
+            return label_bytes(binary.astype(np.uint8))
+
+        # Join interior rings with zero-width bridges so each connected annotation
+        # remains one YOLO instance, rather than filling holes or fragmenting it.
+        height, width = binary.shape
+        lines: list[str] = []
+        if sum(len(contour) for contour in contours) > MAX_CORRECTED_LABEL_POINTS:
+            raise AtomicBatchValidation('Corrected mask exceeds the safe contour point count.')
+        queries_left = MAX_CORRECTED_BRIDGE_QUERIES
+
+        def nearest(tree: Any, ring: Any) -> tuple[float, int, int, int]:
+            nonlocal queries_left
+            queries_left -= len(ring)
+            if queries_left < 0:
+                raise AtomicBatchValidation('Corrected mask exceeds the safe hole-bridging complexity.')
+            distances, indices = tree.query(ring)
+            index = int(distances.argmin())
+            x, y = tree.data[indices[index]]
+            return float(distances[index]), int(x), int(y), index
+
+        for index, contour in enumerate(contours):
+            if hierarchy[0, index, 3] >= 0 or cv2.contourArea(contour) < ingestion_settings.minimum_contour_area:
+                continue
+            polygon = contour.reshape(-1, 2)
+            holes = {
+                child_index: child.reshape(-1, 2) for child_index, child in enumerate(contours)
+                if hierarchy[0, child_index, 3] == index
+            }
+            tree = cKDTree(polygon)
+            matches = {child_index: nearest(tree, hole) for child_index, hole in holes.items()}
+            while holes:
+                child_index = min(matches, key=lambda child_index: (matches[child_index], child_index))
+                _, x, y, hole_index = matches.pop(child_index)
+                outer_index = int(np.flatnonzero(np.all(polygon == (x, y), axis=1))[0])
+                hole = holes.pop(child_index)
+                ring = np.concatenate((hole[hole_index:], hole[:hole_index + 1]))
+                polygon = np.concatenate((polygon[:outer_index + 1], ring, polygon[outer_index:]))
+                if holes:
+                    # Previously searched points are unchanged; only the new ring
+                    # can improve the remaining holes' cached nearest bridges.
+                    tree = cKDTree(hole)
+                    for child_index, remaining in holes.items():
+                        matches[child_index] = min(matches[child_index], nearest(tree, remaining))
+            polygon = cv2.approxPolyDP(polygon.reshape(-1, 1, 2), 0, True).reshape(-1, 2)
+            # A quarter-pixel offset survives both preview rounding and training
+            # rasterization's integer truncation without changing selected pixels.
+            coordinates = ((polygon.astype(np.float64) + .25) / (width, height)).reshape(-1)
+            lines.append('0 ' + ' '.join(f'{value:.10f}' for value in coordinates))
+        return (('\n'.join(lines) + '\n') if lines else '').encode()
+
     def _hydrate_record(
         self,
         items: dict[str, Any],
@@ -1059,27 +1122,17 @@ class HFTrainingStore:
             record = self._hydrate_record(items, iid, by_id, inventory['pairs'])
             image_path = by_id[iid]
             raw = self._validate_mask_png(str(correction.get('mask_png_base64') or ''))
-            import cv2
             import numpy as np
-            from ..dataset_ingestion.core import label_bytes
 
             with Image.open(io.BytesIO(raw)) as source:
                 if source.width * source.height > MAX_PAGE_PIXELS:
                     raise AtomicBatchValidation('Corrected mask dimensions exceed the safe limit.')
                 binary = np.asarray(source.convert('L')) > 0
-            _, hierarchy = cv2.findContours(
-                binary.astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE
-            )
-            if hierarchy is not None and np.any(hierarchy[0, :, 3] >= 0):
-                raise AtomicBatchValidation(
-                    'YOLO polygon labels cannot represent enclosed holes. '
-                    'Erase through the annotation boundary instead; your staged correction is retained.'
-                )
             label_path = str(PurePosixPath(image_path).with_suffix('.txt')).replace(
                 '/images/', '/corrected_labels/', 1
             )
             operations.append(CommitOperationAdd(
-                path_in_repo=label_path, path_or_fileobj=label_bytes(binary.astype(np.uint8))
+                path_in_repo=label_path, path_or_fileobj=self._corrected_label_bytes(binary)
             ))
 
             mask_path = self._validate_mask_path(
