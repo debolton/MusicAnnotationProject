@@ -276,3 +276,15 @@ def test_prepared_patches_wait_on_event_instead_of_regathering(trainer):
     assert request.to('cuda') is out
     assert events == [('wait', 'event'), ('record', current)]
     assert request.ready is None
+
+
+def test_make_optimizer_uses_fused_adamw_only_on_cuda(trainer, monkeypatch):
+    seen = []
+    trainer.torch.optim = types.SimpleNamespace(
+        AdamW=lambda params, **kwargs: seen.append(kwargs) or kwargs)
+    model = types.SimpleNamespace(parameters=lambda: [])
+    trainer.make_optimizer(model, 'cuda')
+    trainer.make_optimizer(model, 'cpu')
+    monkeypatch.setenv('PPRINT_FUSED_ADAMW', '0')
+    trainer.make_optimizer(model, 'cuda')
+    assert [kwargs.get('fused') for kwargs in seen] == [True, None, None]

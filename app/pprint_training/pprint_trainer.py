@@ -95,6 +95,10 @@ def fetch_patches(provider,ds,page,ys,xs,device):
   return gpu_patches(provider.gpu_stack((str(ds),str(page)),provider(ds,page),device,CHANNELS),ys,xs)
  x=provider.get_patches(ds,page,ys,xs) if hasattr(provider,'get_patches') else patches(provider(ds,page),ys,xs)
  return x.to(device)
+def make_optimizer(model,device):
+ # Fused AdamW runs the whole update in a few CUDA kernels; PPRINT_FUSED_ADAMW=0 restores the default.
+ fused=str(device).startswith('cuda') and os.getenv('PPRINT_FUSED_ADAMW','1')!='0'
+ return torch.optim.AdamW(model.parameters(),lr=.001,weight_decay=.0001,**({'fused':True} if fused else {}))
 def seed():
  random.seed(42);np.random.seed(42);torch.manual_seed(42)
  torch.backends.cudnn.deterministic=True;torch.backends.cudnn.benchmark=False
@@ -190,7 +194,7 @@ def choose_fold_batch(frame,provider,device,maximum=512,gpu_guard=None,report=No
    loader=DataLoader(dataset,batch_sampler=sampler,num_workers=0,collate_fn=batch_collator(dataset,provider,device=device))
    with guarded_gpu(device,gpu_guard):
     model=TopologyCNN().to(device);model.train()
-    opt=torch.optim.AdamW(model.parameters(),lr=.001,weight_decay=.0001)
+    opt=make_optimizer(model,device)
     counts=np.bincount(dataset.labels,minlength=2)
     loss_fn=nn.CrossEntropyLoss(weight=torch.tensor(counts.sum()/counts,dtype=torch.float32,device=device))
    torch.cuda.reset_peak_memory_stats(device)
@@ -234,7 +238,7 @@ def train_fold(
  if len(dataset)==0:raise ValueError('Empty training fold')
  if np.any(counts==0):raise ValueError('Training fold lacks class')
  with guarded_gpu(device,gpu_guard):
-  model=TopologyCNN().to(device);opt=torch.optim.AdamW(model.parameters(),lr=.001,weight_decay=.0001)
+  model=TopologyCNN().to(device);opt=make_optimizer(model,device)
   weight=torch.tensor(counts.sum()/counts,dtype=torch.float32,device=device)
   loss_fn=nn.CrossEntropyLoss(weight=weight)
  sampler=PageBatchSampler(dataset,batch,seed=42)
