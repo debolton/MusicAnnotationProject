@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import cv2
 import hashlib
 import json
+import re
 
 import numpy as np
 from huggingface_hub import CommitOperationAdd, HfApi, hf_hub_download
@@ -17,6 +18,19 @@ from app.common import canonical_json as canonical, sha256_bytes as sha
 
 def text(value) -> str:
     return str(value or "").strip()
+
+
+def json_object(data: bytes) -> dict:
+    try:
+        value = json.loads(data)
+    except (ValueError, UnicodeDecodeError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def object_field(value: dict, key: str) -> dict:
+    field = value.get(key)
+    return field if isinstance(field, dict) else {}
 
 
 def resolve_source_group(meta: dict, sample_id: str) -> tuple[str, str]:
@@ -148,6 +162,63 @@ def encode_png(array: np.ndarray) -> bytes:
 
 class Ingester:
     prefix = "detector_training/objects"
+    paired_prefix = "paired_scan_evidence/v1/releases"
+
+    @staticmethod
+    def paired_id(lock_id: str, page: str) -> str:
+        return sha(canonical({"paired_release": lock_id, "page": page}))
+
+    def paired_rows(self, ledger: dict) -> list[dict]:
+        keys = set(list_keys(self.paired_prefix))
+        rows = []
+        pattern = re.compile(
+            rf"^{re.escape(self.paired_prefix)}/([0-9a-f]{{64}})/COMMIT\.json$"
+        )
+        for key in sorted(keys):
+            match = pattern.fullmatch(key)
+            if not match:
+                continue
+            lock_id = match.group(1)
+            root = f"{self.paired_prefix}/{lock_id}"
+            marker = json_object(get_bytes(key))
+            if (marker.get("schema") != "paired-scans-v1"
+                    or marker.get("lock_id") != lock_id
+                    or type(marker.get("pages")) is not int
+                    or marker["pages"] < 1
+                    or marker.get("intended_use") != "model_training"):
+                continue
+            metadata_pattern = re.compile(
+                rf"^{re.escape(root)}/pages/([^/]+)/metadata\.json$"
+            )
+            for meta_key in sorted(keys):
+                page_match = metadata_pattern.fullmatch(meta_key)
+                if not page_match:
+                    continue
+                page = page_match.group(1)
+                if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_. -]{0,100}", page) or page in (".", ".."):
+                    continue
+                object_id = self.paired_id(lock_id, page)
+                page_root = f"{root}/pages/{page}"
+                meta = json_object(get_bytes(meta_key))
+                if (meta.get("intended_use") != "model_training"
+                        or object_field(meta, "review").get("approved") is not True
+                        or object_field(meta, "registration_review").get("accepted") is not True):
+                    continue
+                complete = all(f"{page_root}/{name}" in keys for name in (
+                    "returned_aligned.png", "authoritative_mask.png", "homography.json",
+                ))
+                rows.append({
+                    "sample_id": object_id,
+                    "state": "already_ingested" if object_id in ledger else
+                             "new" if complete else "incomplete",
+                    "committed": True,
+                    "complete": complete,
+                    "source_type": "paired_scan",
+                    "source_prefix": page_root,
+                    "release_id": lock_id,
+                    "page": page,
+                })
+        return rows
 
     def __init__(self):
         if not settings.hf_token:
@@ -214,6 +285,7 @@ class Ingester:
                 }
             )
 
+        rows.extend(self.paired_rows(ledger))
         return {
             "bucket": settings.bucket,
             "prefix": f"{settings.prefix}/{self.prefix}",
@@ -225,6 +297,9 @@ class Ingester:
         }
 
     def verify(self, object_id: str):
+        paired = next((row for row in self.paired_rows({}) if row["sample_id"] == object_id), None)
+        if paired:
+            return self.verify_paired(paired)
         root = f"{self.prefix}/{object_id}"
         raw = {
             name: get_bytes(f"{root}/{name}")
@@ -317,6 +392,50 @@ class Ingester:
             raise RuntimeError("; ".join(failures))
         return raw, meta, page, mask
 
+    def verify_paired(self, row: dict):
+        root = row["source_prefix"]
+        raw = {
+            "annotated.png": get_bytes(f"{root}/returned_aligned.png"),
+            "authoritative_mask.png": get_bytes(f"{root}/authoritative_mask.png"),
+            "metadata.json": get_bytes(f"{root}/metadata.json"),
+            "COMMIT.json": get_bytes(f"{self.paired_prefix}/{row['release_id']}/COMMIT.json"),
+            "homography.json": get_bytes(f"{root}/homography.json"),
+        }
+        meta = json.loads(raw["metadata.json"])
+        marker = json.loads(raw["COMMIT.json"])
+        files = object_field(meta, "files")
+        review = object_field(meta, "review")
+        registration = object_field(meta, "registration_review")
+        # Published paired evidence is pending a dataset-builder audit; the
+        # checks below perform that audit without changing the source release.
+        if (marker.get("schema") != "paired-scans-v1"
+                or marker.get("lock_id") != row["release_id"]
+                or type(marker.get("pages")) is not int
+                or marker["pages"] < 1
+                or marker.get("intended_use") != "model_training"
+                or meta.get("page") != row["page"]
+                or meta.get("intended_use") != "model_training"
+                or meta.get("role") != "paired_scan_evidence"
+                or meta.get("training_eligibility") != "PENDING_DATASET_BUILDER_AUDIT"
+                or not text(meta.get("source_group"))
+                or review.get("approved") is not True
+                or registration.get("accepted") is not True
+                or not registration.get("homography_sha256")
+                or files.get("returned_aligned.png") != sha(raw["annotated.png"])
+                or registration.get("aligned_sha256") != files.get("returned_aligned.png")
+                or registration.get("homography_sha256") != files.get("homography.json")
+                or files.get("homography.json") != sha(raw["homography.json"])
+                or files.get("authoritative_mask.png") != sha(raw["authoritative_mask.png"])
+                or review.get("mask_sha256") != files.get("authoritative_mask.png")):
+            raise RuntimeError("Paired-scan release evidence failed verification.")
+        page = image(raw["annotated.png"])
+        mask = image(raw["authoritative_mask.png"])
+        if page.shape != mask.shape:
+            raise RuntimeError(f"shape mismatch {page.shape} vs {mask.shape}")
+        if not np.isin(mask, [0, 255]).all():
+            raise RuntimeError("Paired-scan authoritative mask is not binary.")
+        return raw, meta, page, mask
+
     def delete_duplicate(self, object_id: str) -> dict:
         normalised = str(object_id or "").strip().lower()
         if (
@@ -332,6 +451,8 @@ class Ingester:
         )
         if row is None:
             raise RuntimeError("Source object is not present in the current scan.")
+        if row.get("source_type") == "paired_scan":
+            raise RuntimeError("Paired-scan release evidence cannot be deleted here.")
         if row["state"] != "new":
             raise RuntimeError(
                 "Only a complete, un-ingested NEW source object may be deleted."
@@ -491,6 +612,7 @@ class Ingester:
                 "all_negative_tiles_retained": True,
                 "source_group_required": True,
                 "source_group_fallback": "sample_id",
+                "paired_scan_audit": "model_training_reviewed_registered_binary_mask",
             },
             "objects": rows,
             "ready": bool(rows) and all(row["ok"] for row in rows),
@@ -510,6 +632,7 @@ class Ingester:
 
             raw, meta, page, source_mask = self.verify(object_id)
             group, group_origin = resolve_source_group(meta, object_id)
+            paired = next((row for row in self.paired_rows({}) if row["sample_id"] == object_id), None)
             training_mask = clean_expand(source_mask)
             items = []
             root = f"{settings.output_prefix}/{object_id}"
@@ -585,6 +708,7 @@ class Ingester:
                 "source": {
                     "bucket": settings.bucket,
                     "prefix": (
+                        f"{settings.prefix}/{paired['source_prefix']}" if paired else
                         f"{settings.prefix}/{self.prefix}/{object_id}"
                     ),
                     "source_group": group,

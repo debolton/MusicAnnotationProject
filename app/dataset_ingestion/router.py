@@ -49,7 +49,10 @@ def thumbnail(sample_id: str):
             character not in "0123456789abcdef" for character in normalised
         ):
             raise ValueError("Invalid sample ID.")
-        raw = get_bytes(f"{SOURCE_PREFIX}/{normalised}/annotated.png")
+        ingester = service()
+        paired = next((row for row in ingester.paired_rows({}) if row["sample_id"] == normalised), None)
+        raw = (ingester.verify_paired(paired)[0]["annotated.png"] if paired
+               else get_bytes(f"{SOURCE_PREFIX}/{normalised}/annotated.png"))
         page = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_GRAYSCALE)
         if page is None:
             raise ValueError("Unreadable annotated page.")
