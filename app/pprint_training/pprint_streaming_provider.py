@@ -15,13 +15,15 @@ class StreamingPageProvider:
         self.pages=OrderedDict();self.cache_bytes=0;self.downloads=0;self._verified_paths=set()
         self._stats={'page_cache_hits':0,'page_cache_misses':0,'page_cache_evictions':0,
                      'gpu_page_hits':0,'gpu_page_uploads':0,'gpu_page_evictions':0,
+                     'page_demand_loads':0,'page_reloads':0,'page_evicted_ahead':0,
+                     'page_wait_seconds':0.,'prefetch_budget_blocked_seconds':0.,
                      'page_load_seconds':0.,'patch_extract_seconds':0.}
         self.gpu_limit=int(os.getenv('PPRINT_GPU_PAGE_CACHE_MB','1024'))*1024*1024
         self.gpu_pages=OrderedDict();self.gpu_bytes=0
         self._lock=threading.RLock();self._inflight={}
         self.prefetch_pages=max(0,int(os.getenv('PPRINT_PAGE_PREFETCH','6')))
         self._pf_cond=threading.Condition();self._pf_stop=threading.Event();self._pf_thread=None
-        self._pf_pos={};self._pf_consumed=0;self._max_page_bytes=0
+        self._pf_pos={};self._pf_consumed=0;self._max_page_bytes=0;self._loaded_once=set()
         self.folder=Path(tempfile.mkdtemp(prefix='pprint-pages-'))
     def cache_stats(self):
         return dict(self._stats)
@@ -82,6 +84,7 @@ class StreamingPageProvider:
         if not _prefetch and ident in self._pf_pos:
             with self._pf_cond:
                 self._pf_consumed=max(self._pf_consumed,self._pf_pos[ident]);self._pf_cond.notify_all()
+        waited=time.perf_counter()
         with self._lock:
             if ident in self.pages:
                 self._stats['page_cache_hits']+=1
@@ -90,8 +93,14 @@ class StreamingPageProvider:
             if pending is None:
                 pending=self._inflight[ident]=Future();owner=True
                 self._stats['page_cache_misses']+=1
+                if ident in self._loaded_once:self._stats['page_reloads']+=1
+                self._loaded_once.add(ident)
+                if not _prefetch:self._stats['page_demand_loads']+=1
             else:owner=False
-        if not owner:return pending.result()
+        if not owner:
+            try:return pending.result()
+            finally:
+                if not _prefetch:self._stats['page_wait_seconds']+=time.perf_counter()-waited
         started=time.perf_counter()
         try:
             self._check()
@@ -99,8 +108,9 @@ class StreamingPageProvider:
             size=sum(a.nbytes for a in result.values())
             with self._lock:
                 while self.pages and (len(self.pages)>=self.max_pages or self.cache_bytes+size>self.memory_limit):
-                    _,(_,old)=self.pages.popitem(last=False);self.cache_bytes-=old
+                    victim,(_,old)=self.pages.popitem(last=False);self.cache_bytes-=old
                     self._stats['page_cache_evictions']+=1
+                    if self._pf_pos.get(victim,-1)>self._pf_consumed:self._stats['page_evicted_ahead']+=1
                 self.pages[ident]=(result,size);self.cache_bytes+=size
                 self._max_page_bytes=max(self._max_page_bytes,size)
                 self._stats['page_load_seconds']+=time.perf_counter()-started
@@ -109,6 +119,7 @@ class StreamingPageProvider:
             pending.set_exception(exc);raise
         with self._lock:self._inflight.pop(ident,None)
         pending.set_result(result)
+        if not _prefetch:self._stats['page_wait_seconds']+=time.perf_counter()-waited
         return result
     def _room_ahead(self):
         """True if one more page fits without evicting pages that are in use or still to come."""
@@ -120,6 +131,7 @@ class StreamingPageProvider:
     def start_prefetch(self,order):
         """Load pages in the given order on a background thread, staying a few pages ahead of use."""
         self.stop_prefetch()
+        self._loaded_once=set()  # reloads are counted per epoch
         order=list(dict.fromkeys((str(d),str(p)) for d,p in order))
         lookahead=min(self.prefetch_pages,self.max_pages-1)
         if lookahead<=0 or not order:return
@@ -129,7 +141,11 @@ class StreamingPageProvider:
         def run():
             for i,ident in enumerate(order):
                 with self._pf_cond:
-                    while not stop.is_set() and (i>self._pf_consumed+lookahead or not self._room_ahead()):self._pf_cond.wait(.1)
+                    while not stop.is_set() and (i>self._pf_consumed+lookahead or not self._room_ahead()):
+                        if i<=self._pf_consumed+lookahead:
+                            blocked=time.perf_counter();self._pf_cond.wait(.1)
+                            self._stats['prefetch_budget_blocked_seconds']+=time.perf_counter()-blocked
+                        else:self._pf_cond.wait(.1)
                 if stop.is_set():return
                 try:self._page(*ident,_prefetch=True)
                 except BaseException:return  # the consumer reloads the page and raises the same error
