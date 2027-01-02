@@ -26,6 +26,15 @@ The ingestion ledger verifies tile counts when a manifest is missing.
 Unknown filenames, unverified coverage, and incomplete tile sets remain blocked; restore
 their missing tiles or provenance rather than deleting source data.
 
+New YOLO ingestion stores one complete page and its authoritative mask as a
+whole-page candidate. Review and correct the composed page mask in the Training
+Library; approving the page creates the overlapping 640-pixel training tiles
+and their segmentation labels in the same dataset commit. Whole-page source
+images are excluded from training releases, so only approved generated tiles
+are eligible. The new ingestion ledger is separate from the legacy tile
+ingestion ledger; ingest legacy source pages again to create whole-page records
+rather than migrating old tile datasets.
+
 Use **Review whole page → Correct page mask** to paint or erase annotations.
 The correction is staged locally; **Save** crops it into every child tile and
 regenerates its training labels,

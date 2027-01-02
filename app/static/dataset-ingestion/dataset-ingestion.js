@@ -122,7 +122,7 @@ async function prepare() {
     const detail = document.createElement('span');
     const totals = report.totals || report.counts || {};
     const tileCount = totals.tiles ?? totals.total_tiles ?? report.total_tiles ?? report.tiles;
-    detail.textContent = Number.isFinite(Number(tileCount)) && tileCount != null ? ` ${tileCount} tiles verified. Ready to ingest.` : ' All checks passed. Ready to ingest.';
+    detail.textContent = Number.isFinite(Number(tileCount)) && tileCount != null ? ` ${tileCount} whole page(s) verified. Ready to ingest.` : ' All checks passed. Ready to ingest.';
     panel.replaceChildren(heading, detail); panel.hidden = false;
     status();
   } catch (error) {

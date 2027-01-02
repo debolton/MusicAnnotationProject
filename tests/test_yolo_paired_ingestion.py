@@ -92,6 +92,10 @@ def test_paired_lock_preflight_ingest_and_preview(sources, monkeypatch):
     assert manifest["source"]["prefix"].endswith(root)
     assert manifest["source"]["annotated_sha256"] == core.sha(objects[root + "/returned_aligned.png"])
     assert manifest["items"][0]["positive"]
+    assert manifest["status"] == "whole_page_candidate_requires_whole_page_qa_before_tiling"
+    assert len(manifest["items"]) == 1
+    assert "/images/whole_pages/candidates/" in manifest["items"][0]["image_path"]
+    assert not any("/images/tiles/" in op.path_in_repo for op in operations)
     objects[root + "/authoritative_mask.png"] = png(np.zeros((32, 32), np.uint8))
     with pytest.raises(RuntimeError, match="failed verification"):
         ingester.preflight([sample_id], lock["lock_id"])

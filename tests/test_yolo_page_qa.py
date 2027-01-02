@@ -203,6 +203,105 @@ def test_page_approval_reapproves_all_child_tiles_in_one_commit():
     assert all(saved["items"][item_id(path)]["status"] == "approved" for path in paths)
 
 
+def test_whole_page_approval_generates_tiles_from_the_reviewed_mask():
+    sample_id = "a" * 64
+    image_path = f"page_objects/{sample_id}/dataset/images/whole_pages/candidates/{sample_id}.jpg"
+    mask_path = f"page_objects/{sample_id}/dataset/masks/whole_pages/candidates/{sample_id}_mask.png"
+    page_image = Image.new("RGB", (800, 700), "white")
+    page_mask = Image.new("L", page_image.size, 0)
+    for x in range(100, 120):
+        for y in range(100, 120):
+            page_mask.putpixel((x, y), 255)
+    files = {image_path: png(page_image), mask_path: png(page_mask)}
+
+    class WholePageStore(HFTrainingStore):
+        def __init__(self):
+            self.inventory_data = {
+                "revision": "revision-123",
+                "images": [image_path],
+                "pairs": {
+                    image_path: {
+                        "sample_id": sample_id,
+                        "source_group": "score-1",
+                        "manifest_path": f"page_objects/{sample_id}/ingestion_manifest.json",
+                        "mask_path": mask_path,
+                        "tile": {"x": 0, "y": 0, "width": 800, "height": 700},
+                    },
+                },
+            }
+            self.records_data = {"items": {}, "pages": {}}
+            self.operations = None
+            self.api = self
+
+        @property
+        def records_path(self):
+            return "records.json"
+
+        def inventory(self, force=False):
+            return self.inventory_data
+
+        def records(self):
+            return copy.deepcopy(self.records_data)
+
+        def _validate_expected_revision(self, expected_revision):
+            assert expected_revision == "revision-123"
+            return "revision-123"
+
+        def file_bytes(self, path):
+            return files[path]
+
+        def create_commit(self, **kwargs):
+            self.operations = kwargs["operations"]
+
+            class Commit:
+                oid = "commit-tiles"
+                commit_url = "https://example.invalid/commit-tiles"
+
+            return Commit()
+
+    store = WholePageStore()
+    result = store.save_review_batch_atomic(
+        approve_ids=[],
+        quarantine_ids=[],
+        approve_pages=[sample_id],
+        quarantine_pages=[],
+        corrected_masks=[],
+        expected_revision="revision-123",
+        note="Whole page approved",
+        request_id="request-whole-page",
+    )
+
+    saved = json.loads(next(
+        operation.path_or_fileobj
+        for operation in store.operations
+        if operation.path_in_repo == "records.json"
+    ))
+    image_tiles = [
+        operation.path_in_repo for operation in store.operations
+        if "/images/tiles/candidates/" in operation.path_in_repo
+    ]
+    label_tiles = [
+        operation.path_in_repo for operation in store.operations
+        if "/labels/tiles/candidates/" in operation.path_in_repo
+    ]
+    assert result["tiled_pages"] == 1
+    assert result["training_tiles"] == 4
+    assert len(image_tiles) == len(label_tiles) == 4
+    assert all(saved["items"][item_id(path)]["status"] == "approved" for path in image_tiles)
+    assert all(saved["items"][item_id(path)]["source_group"] == "score-1" for path in image_tiles)
+    assert saved["pages"][sample_id]["training_tile_count"] == 4
+    assert HFTrainingStore._is_training_image(image_path)
+    assert not HFTrainingStore._is_training_image(image_tiles[0])
+
+
+def test_release_builder_uses_approved_tiles_not_whole_page_source_images():
+    whole_page = "page_objects/page-1/dataset/images/whole_pages/candidates/page.jpg"
+    approved_tile = "page_objects/page-1/dataset/images/tiles/candidates/page_y0000_x0000.jpg"
+
+    assert not ReleaseBuilder._valid_image(whole_page)
+    assert ReleaseBuilder._valid_image(approved_tile)
+
+
 def test_page_review_refuses_protected_holdouts():
     store, sample_id, _ = page_store(protected=True)
 
