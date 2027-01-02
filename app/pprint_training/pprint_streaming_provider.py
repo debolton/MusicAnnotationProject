@@ -6,9 +6,11 @@ from collections import OrderedDict
 import numpy as np
 
 class StreamingPageProvider:
-    def __init__(self,s3,bucket,prefix,lookup,channels,padded,patches,job_id=None,should_cancel=None,progress=None):
+    def __init__(self,s3,bucket,prefix,lookup,channels,padded,patches,job_id=None,should_cancel=None,progress=None,raw_pages=False):
         self.s3=s3;self.bucket=bucket;self.prefix=prefix;self.lookup=lookup
         self.channels=tuple(channels);self.padded=padded;self.patches=patches
+        # raw_pages keeps pages unpadded in their stored dtype; padding and scaling happen on the GPU.
+        self.raw_pages=raw_pages
         self.cancel=should_cancel;self.progress=progress
         self.memory_limit=int(os.getenv('PPRINT_PAGE_MEMORY_LIMIT_MB','2048'))*1024*1024
         self.max_pages=max(1,int(os.getenv('PPRINT_MAX_RESIDENT_PAGES','64')))
@@ -73,7 +75,7 @@ class StreamingPageProvider:
         with np.load(path,allow_pickle=False) as z:
             if set(z.files)!=set(self.channels):raise RuntimeError('Channel schema mismatch')
             arrays={k:z[k] for k in self.channels}
-        result=self.padded(arrays)
+        result=arrays if self.raw_pages else self.padded(arrays)
         del arrays
         size=sum(a.nbytes for a in result.values())
         if size>self.memory_limit:
@@ -169,6 +171,7 @@ class StreamingPageProvider:
     def get_patches(self,ds,page,ys,xs):
         page=self._page(ds,page)
         started=time.perf_counter()
+        if self.raw_pages:page=self.padded(page)
         result=self.patches(page,ys,xs)
         self._stats['patch_extract_seconds']+=time.perf_counter()-started
         return result
@@ -181,14 +184,27 @@ class StreamingPageProvider:
         if ident in self.gpu_pages:
             self._stats['gpu_page_hits']+=1
             self.gpu_pages.move_to_end(ident);return self.gpu_pages[ident][0]
-        shape=arrays[channels[0]].shape
+        from .pprint_trainer import PAD,SCALED
+        shape=tuple(arrays[channels[0]].shape)
+        if self.raw_pages:shape=(shape[0]+2*PAD,shape[1]+2*PAD)
         size=len(channels)*int(np.prod(shape))*4
         while self.gpu_pages and self.gpu_bytes+size>self.gpu_limit:
             _,(_,old)=self.gpu_pages.popitem(last=False);self.gpu_bytes-=old
             self._stats['gpu_page_evictions']+=1
-        stack=torch.empty((len(channels),)+tuple(shape),dtype=torch.float32,device=device)
-        for i,k in enumerate(channels):
-            stack[i].copy_(torch.from_numpy(np.ascontiguousarray(arrays[k],dtype=np.float32)))
+        stack=torch.empty((len(channels),)+shape,dtype=torch.float32,device=device)
+        if self.raw_pages:
+            # A 0-dim device tensor forces a true division, matching numpy's float32 a/255 bit for bit.
+            divisor=torch.tensor(255.,dtype=torch.float32,device=device)
+            for i,k in enumerate(channels):
+                a=torch.from_numpy(np.ascontiguousarray(arrays[k])).to(device).to(torch.float32)
+                if k in SCALED:a=torch.div(a,divisor)
+                if min(a.shape)>PAD:
+                    stack[i]=torch.nn.functional.pad(a[None,None],(PAD,PAD,PAD,PAD),mode='reflect')[0,0]
+                else:  # too small for torch reflect padding; numpy handles it
+                    stack[i].copy_(torch.from_numpy(np.pad(a.cpu().numpy(),PAD,mode='reflect')))
+        else:
+            for i,k in enumerate(channels):
+                stack[i].copy_(torch.from_numpy(np.ascontiguousarray(arrays[k],dtype=np.float32)))
         if not bool(torch.isfinite(stack).all()):raise ValueError('Nonfinite patch')
         self.gpu_pages[ident]=(stack,size);self.gpu_bytes+=size
         self._stats['gpu_page_uploads']+=1

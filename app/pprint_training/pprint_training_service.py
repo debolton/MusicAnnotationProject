@@ -1,7 +1,7 @@
 """Unified p_print service: inspect, smoke, cohort and OOF training.
 Same existing S3 bucket; frozen V8.9 remains untouched.
 """
-import io, json, uuid
+import io, json, os, uuid
 from .pprint_gpu_lane import gpu_lane
 from .pprint_streaming_provider import StreamingPageProvider
 from . import pprint_prepare
@@ -177,7 +177,9 @@ def train_oof(s3,bucket,cohort_id,epochs=12,batch=512,progress=None,should_cance
 
     training_provider=StreamingPageProvider(
         s3,bucket,DATASETS,lookup,CHANNELS,padded,patches,job_id=job_id,
-        should_cancel=should_cancel,progress=report)
+        should_cancel=should_cancel,progress=report,
+        raw_pages=torch.cuda.is_available() and os.getenv('PPRINT_GPU_PATCHES','1')!='0'
+        and os.getenv('PPRINT_GPU_RAW_PAGES','1')!='0')
     try:
         for fold_value in sorted(stable.fold.unique()):
             fold=int(fold_value)
