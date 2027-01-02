@@ -205,7 +205,7 @@ async function load() {
       return;
     }
 
-    state = {...nextState, pages: pageState.pages || []};
+    state = {...nextState, pages: pageState.pages || [], pageTotals: pageState.totals || {}};
 
     renderGrid();
     renderPageGrid();
@@ -213,8 +213,8 @@ async function load() {
 
     msg(
       `Loaded ` +
-      `${state.returned ?? state.items.length} item(s) ` +
-      `from ${state.totals?.all ?? state.total_items ?? 'the'} ` +
+      `${pageState.returned ?? state.pages.length} page(s) ` +
+      `from ${pageState.total_pages ?? 'the'} ` +
       `total at revision ${state.revision || 'unknown'}.` +
       (
         hasStagedWork()
@@ -245,8 +245,9 @@ function sourcePageMarkup(page) {
   return `
     <article class="training-card source-page-card" data-page-id="${esc(page.id)}">
       <div class="training-card__imagewrap">
-        <img loading="lazy" src="${esc(sourcePagePreviewUrl(page))}"
+        ${page.preview_ready ? `<img loading="lazy" src="${esc(sourcePagePreviewUrl(page))}"
           alt="Whole-page annotation preview for ${esc(page.sample_id || page.id)}">
+        <p class="training-card__issue" hidden>Whole-page preview could not be loaded. Refresh and check the page's source images and masks.</p>` : ''}
       </div>
       <div class="training-card__body">
         <div class="training-card__path" title="${esc(page.sample_id || page.id)}">
@@ -276,6 +277,12 @@ function renderPageGrid() {
   const grid = $('source-page-grid');
   if (!grid) return;
   grid.innerHTML = state.pages.map(sourcePageMarkup).join('');
+  grid.querySelectorAll('img').forEach(image => {
+    image.addEventListener('error', () => {
+      image.nextElementSibling.hidden = false;
+      image.remove();
+    }, {once: true});
+  });
   grid.onclick = event => {
     const button = event.target.closest('button[data-action="review-page"]');
     if (!button) return;
@@ -452,6 +459,11 @@ function renderGrid() {
   const grid = $('library-grid');
 
   if (!grid) return;
+  if (!$('tile-records')?.open) {
+    grid.innerHTML = '';
+    cardNodes.clear();
+    return;
+  }
 
   grid.innerHTML =
     state.items.map(cardMarkup).join('');
@@ -668,24 +680,23 @@ function updateSummary() {
 
   if ($('count-all')) {
     $('count-all').textContent =
-      state.totals?.all ??
-      state.total_items ??
+      state.pageTotals?.all ??
       0;
   }
 
   if ($('count-review')) {
     $('count-review').textContent =
-      state.totals?.needs_review ?? 0;
+      state.pageTotals?.needs_review ?? 0;
   }
 
   if ($('count-approved')) {
     $('count-approved').textContent =
-      state.totals?.approved ?? 0;
+      state.pageTotals?.approved ?? 0;
   }
 
   if ($('count-quarantined')) {
     $('count-quarantined').textContent =
-      state.totals?.quarantined ?? 0;
+      state.pageTotals?.quarantined ?? 0;
   }
 }
 
@@ -2859,6 +2870,9 @@ function clearStagedDecisions() {
    ============================================================ */
 
 function bindLibraryControls() {
+  if ($('tile-records')) {
+    $('tile-records').ontoggle = renderGrid;
+  }
   if ($('save-staged')) {
     $('save-staged').onclick =
       saveStagedDecisions;

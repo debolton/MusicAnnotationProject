@@ -47,6 +47,7 @@
 .button:disabled,button:disabled{opacity:.5;cursor:not-allowed}
 .training-card__imagewrap::after{content:none!important;display:none!important}
 .source-page-panel{margin-bottom:24px}
+#tile-records summary{cursor:pointer;padding:0 20px 20px;font-weight:700}
 .source-page-card img{height:280px}
 .source-page-dialog{box-sizing:border-box;width:min(1500px,96vw);height:min(94vh,1100px);padding:22px;border:1px solid var(--line-dark);background:var(--paper)}
 .source-page-dialog[open]{display:flex;flex-direction:column;gap:10px}
