@@ -257,3 +257,15 @@ def test_pprint_cuda_loss_and_model_match_synchronous_reference(monkeypatch, tmp
     assert history[0]['mean_loss'] == pytest.approx(total / len(dataset), rel=1e-6)
     for key in model.state_dict():
         torch.testing.assert_close(model.state_dict()[key], reference.state_dict()[key], rtol=1e-5, atol=1e-6)
+
+
+def test_make_optimizer_uses_fused_adamw_only_on_cuda(trainer, monkeypatch):
+    seen = []
+    trainer.torch.optim = types.SimpleNamespace(
+        AdamW=lambda params, **kwargs: seen.append(kwargs) or kwargs)
+    model = types.SimpleNamespace(parameters=lambda: [])
+    trainer.make_optimizer(model, 'cuda')
+    trainer.make_optimizer(model, 'cpu')
+    monkeypatch.setenv('PPRINT_FUSED_ADAMW', '0')
+    trainer.make_optimizer(model, 'cuda')
+    assert [kwargs.get('fused') for kwargs in seen] == [True, None, None]
