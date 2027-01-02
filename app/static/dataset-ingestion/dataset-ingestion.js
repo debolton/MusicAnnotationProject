@@ -71,7 +71,9 @@ function card(row) {
   const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'di-delete';
   remove.dataset.sampleId = id; remove.textContent = 'Delete duplicate';
   remove.addEventListener('click', () => openDelete(id));
-  info.append(code, remove); label.append(selection, info);
+  info.append(code);
+  if (row.source_type !== 'paired_scan') info.append(remove);
+  label.append(selection, info);
   return label;
 }
 function render(data) {
