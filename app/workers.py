@@ -153,7 +153,7 @@ class HeavyWorker:
 
             # Shared GPU ownership. P_PRINT must acquire this same lock before
             # transferring tensors to CUDA; CPU preparation may run outside it.
-            from .pprint_gpu_lane import gpu_lane
+            from .pprint_training.pprint_gpu_lane import gpu_lane
             with gpu_lane(cancelled=lambda: self.stop_event.is_set() or
                           self.queue_store.is_batch_cancelling(batch_id)):
                 if stage == JobStage.YOLO.value:
