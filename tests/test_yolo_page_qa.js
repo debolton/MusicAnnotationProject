@@ -84,6 +84,37 @@ test('undo history is bounded by memory for whole-page masks', () => {
   assert.equal(run('editor.history.length'), 8);
 });
 
+test('redraw reuses the overlay buffer and clears erased pixels', () => {
+  const {context, run} = library();
+  let canvases = 0;
+  let buffers = 0;
+  context.document.createElement = () => {
+    canvases++;
+    return {getContext: () => ({
+      createImageData: () => {
+        buffers++;
+        return {data: new Uint8ClampedArray(4)};
+      },
+      putImageData() {},
+    })};
+  };
+  run(`
+    editor.canvas = {width: 1, height: 1};
+    editor.ctx = {
+      save() {}, restore() {}, setTransform() {}, clearRect() {},
+      fillRect() {}, translate() {}, scale() {}, drawImage() {},
+    };
+    editor.image = {naturalWidth: 1, naturalHeight: 1};
+    editor.mask = new Uint8ClampedArray([255]);
+    drawEditor();
+    editor.mask[0] = 0;
+    drawEditor();
+  `);
+  assert.equal(canvases, 1);
+  assert.equal(buffers, 1);
+  assert.equal(run('editor.overlayPixels.data[3]'), 0);
+});
+
 test('save sends page corrections separately in one atomic request', async () => {
   const {context, run} = library();
   const requests = [];

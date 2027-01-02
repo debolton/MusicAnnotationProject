@@ -700,6 +700,8 @@ const editor = {
   image: null,
   mask: null,
   original: null,
+  overlay: null,
+  overlayPixels: null,
   maskSource: null,
 
   history: [],
@@ -1465,10 +1467,13 @@ function drawEditor() {
   } = editorRasterSize();
 
   const overlay =
-    document.createElement('canvas');
+    editor.overlay || document.createElement('canvas');
 
-  overlay.width = rasterWidth;
-  overlay.height = rasterHeight;
+  if (!editor.overlay) {
+    overlay.width = rasterWidth;
+    overlay.height = rasterHeight;
+    editor.overlay = overlay;
+  }
 
   const overlayContext =
     overlay.getContext('2d');
@@ -1484,10 +1489,12 @@ function drawEditor() {
   }
 
   const pixels =
-    overlayContext.createImageData(
+    editor.overlayPixels || overlayContext.createImageData(
       rasterWidth,
       rasterHeight
     );
+  editor.overlayPixels = pixels;
+  pixels.data.fill(0);
 
   const alpha =
     Math.round(editor.opacity * 255);
@@ -2114,6 +2121,8 @@ async function initialiseEditor(
     editor.image = null;
     editor.mask = null;
     editor.original = null;
+    editor.overlay = null;
+    editor.overlayPixels = null;
     editor.maskEdited = false;
 
     drawEditor();

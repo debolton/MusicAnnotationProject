@@ -281,7 +281,7 @@ def test_inventory_recovers_content_addressed_tile_provenance(manifest, count, r
     if count is not None:
         paths.append(ingestion_settings.ledger_path)
     store._download_bytes = lambda path, revision: json.dumps(
-        {"objects": {sample_id: {"tiles": count}}}
+        {"objects": {sample_id: {"tiles": count, "source_group": "score-1"}}}
         if path == ingestion_settings.ledger_path else manifest
     ).encode()
     store.list_repo_tree = lambda **kwargs: [SimpleNamespace(path=path) for path in paths]
@@ -292,6 +292,8 @@ def test_inventory_recovers_content_addressed_tile_provenance(manifest, count, r
     assert page["id"] == sample_id
     assert page["preview_ready"] is ready
     assert page["items"][0]["tile"] == {"x": 0, "y": 12}
+    if count is not None:
+        assert page["source_group"] == "score-1"
 
 
 def test_filename_recovery_does_not_guess_arbitrary_tile_names():
@@ -409,3 +411,36 @@ def test_page_correction_updates_labels_consumed_by_training_releases(erase):
         assert bool(label) is not erase
         if label:
             assert label.startswith(b"0 ")
+
+
+def test_later_tile_mask_correction_regenerates_its_training_label():
+    store, sample_id, paths = page_store()
+    store.records_data["items"] = {
+        item_id(paths[0]): {"label_path": "dataset/corrected_labels/candidates/tile-a.txt"},
+    }
+    result = store.save_review_batch_atomic(
+        approve_ids=[], quarantine_ids=[], approve_pages=[], quarantine_pages=[],
+        corrected_masks=[{
+            "item_id": item_id(paths[0]),
+            "mask_png_base64": base64.b64encode(png(Image.new("L", (3, 2), 0))).decode(),
+        }],
+        expected_revision="revision-123", note="Erase child tile", request_id="request-789",
+    )
+    labels = [op for op in store.operations if op.path_in_repo.endswith(".txt")]
+    assert result["one_commit"] is True
+    assert len(labels) == 1
+    assert labels[0].path_or_fileobj == b""
+
+
+def test_page_correction_rejects_unrepresentable_polygon_holes_without_commit():
+    store, sample_id, paths = page_store()
+    for x, path in zip((0, 4), paths):
+        store.inventory_data["pairs"][path]["tile"] = {
+            "x": x, "y": 0, "width": 8, "height": 8,
+        }
+    store.file_bytes = lambda path: png(Image.new("RGB", (8, 8), "white"))
+    mask = Image.new("L", (12, 8), 255)
+    mask.putpixel((2, 2), 0)
+    with pytest.raises(AtomicBatchValidation, match="enclosed holes"):
+        correct_page(store, sample_id, mask)
+    assert store.operations is None

@@ -318,6 +318,11 @@ class HFTrainingStore:
                     count = int(entry['tiles'])
                     if count > 0:
                         expected_counts[sample_id] = max(count, expected_counts.get(sample_id, 0))
+                for pair in pairs.values():
+                    entry = ledger['objects'].get(pair.get('sample_id'), {})
+                    if not pair.get('source_group') and _text(entry.get('source_group')):
+                        pair['source_group'] = _text(entry['source_group'])
+                        pair['source_group_origin'] = _text(entry.get('source_group_origin')) or 'ingestion_ledger'
             except Exception as error:
                 manifest_failures.append({'manifest_path': ingestion_settings.ledger_path, 'error': str(error)})
 
@@ -933,11 +938,7 @@ class HFTrainingStore:
         if any(page_groups[page_id]['protected'] for page_id in selected_pages):
             raise AtomicBatchValidation('Protected regression/independent pages cannot be batch-disposed.')
 
-        corrected_labels: dict[str, tuple[str, bytes]] = {}
         for correction in corrected_pages:
-            import numpy as np
-            from ..dataset_ingestion.core import label_bytes
-
             page = page_groups[correction['page_id']]
             if len(page['items']) > MAX_PAGE_TILES:
                 raise AtomicBatchValidation('Source page contains too many tiles to correct.')
@@ -967,10 +968,6 @@ class HFTrainingStore:
                 output = io.BytesIO()
                 tile_mask = mask.crop(box)
                 tile_mask.save(output, format='PNG')
-                label_path = str(PurePosixPath(tile['image_path']).with_suffix('.txt')).replace(
-                    '/images/', '/corrected_labels/', 1
-                )
-                corrected_labels[tile['id']] = (label_path, label_bytes(np.asarray(tile_mask)))
                 corrected_masks.append({
                     'item_id': tile['id'],
                     'mask_png_base64': base64.b64encode(output.getvalue()).decode('ascii'),
@@ -1062,6 +1059,28 @@ class HFTrainingStore:
             record = self._hydrate_record(items, iid, by_id, inventory['pairs'])
             image_path = by_id[iid]
             raw = self._validate_mask_png(str(correction.get('mask_png_base64') or ''))
+            import cv2
+            import numpy as np
+            from ..dataset_ingestion.core import label_bytes
+
+            with Image.open(io.BytesIO(raw)) as source:
+                if source.width * source.height > MAX_PAGE_PIXELS:
+                    raise AtomicBatchValidation('Corrected mask dimensions exceed the safe limit.')
+                binary = np.asarray(source.convert('L')) > 0
+            _, hierarchy = cv2.findContours(
+                binary.astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE
+            )
+            if hierarchy is not None and np.any(hierarchy[0, :, 3] >= 0):
+                raise AtomicBatchValidation(
+                    'YOLO polygon labels cannot represent enclosed holes. '
+                    'Erase through the annotation boundary instead; your staged correction is retained.'
+                )
+            label_path = str(PurePosixPath(image_path).with_suffix('.txt')).replace(
+                '/images/', '/corrected_labels/', 1
+            )
+            operations.append(CommitOperationAdd(
+                path_in_repo=label_path, path_or_fileobj=label_bytes(binary.astype(np.uint8))
+            ))
 
             mask_path = self._validate_mask_path(
                 str(correction.get('mask_path') or '')
@@ -1078,10 +1097,7 @@ class HFTrainingStore:
             record['role'] = record.get('role', 'train')
             record['corrected_mask_sha256'] = sha256_bytes(raw)
             record['corrected_mask_updated_utc'] = now
-            if iid in corrected_labels:
-                label_path, label = corrected_labels[iid]
-                operations.append(CommitOperationAdd(path_in_repo=label_path, path_or_fileobj=label))
-                record['label_path'] = label_path
+            record['label_path'] = label_path
             invalidate_page_review(iid)
             changed += 1
 
