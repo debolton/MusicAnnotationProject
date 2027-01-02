@@ -1,3 +1,5 @@
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -829,3 +831,29 @@ def test_partial_premove_run_with_saved_fold_can_be_deleted():
     audit = next(value for key, value in s3.objects.items()
                  if key.startswith(service.RUNS + 'deletion_audit/' + run_id + '/'))
     assert json.loads(audit)['schema'] == 'premove-partial-run-deletion-v1'
+
+
+@pytest.mark.parametrize('uses', [
+    None, {}, {'group': 'pprint_threshold'}, {'group': 'pprint_calibration'},
+    {'group': 'pprint_comparison'}, {'group': 'model_training', 'held_out': 'pprint_threshold'},
+])
+def test_dataset_list_hides_datasets_not_wholly_designated_for_training(monkeypatch, uses):
+    from app.a5_dataset_release import a5_selfserve_routes as selfserve
+    from app.premove_training import premove_routes
+
+    documents = {
+        'COMMIT.json': {'schema': 'a5-build-only-v1',
+                        'files': {name: 'x' for name in premove_routes.cohorts.REQUIRED_FILES}},
+        'dataset_manifest.json': {'status': 'BUILD_COMPLETE_TRAINING_BLOCKED', 'candidates': 1,
+                                  'source_group_intended_uses': uses},
+    }
+    monkeypatch.setattr(selfserve, 'list_commits', lambda *_: ['a' * 64])
+    monkeypatch.setattr(selfserve, '_batch_names', lambda *_: {})
+    monkeypatch.setattr(premove_routes.cohorts, 'get',
+                        lambda s3, bucket, key, expected=None: json.dumps(documents[key.rsplit('/', 1)[1]]).encode())
+
+    response = premove_routes._datasets('s3', 'bucket')
+
+    assert response['datasets'] == []
+    assert response['excluded'] == 1
+

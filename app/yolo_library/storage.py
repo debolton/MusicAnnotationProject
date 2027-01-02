@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import logging
+import re
 import threading
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -14,6 +15,7 @@ from huggingface_hub import CommitOperationAdd, HfApi, hf_hub_download
 from PIL import Image
 
 from .config import settings
+from ..dataset_ingestion.config import settings as ingestion_settings
 from ..dataset_ingestion.source_group import authoritative_page_number
 
 IMAGE_EXTS = {'.png', '.jpg', '.jpeg', '.tif', '.tiff', '.bmp', '.webp'}
@@ -22,7 +24,9 @@ ALLOWED_LIMITS = {50, 100, 250, 500}
 MAX_BATCH_ITEMS = 500
 MAX_CORRECTED_MASKS = 100
 MAX_PAGE_TILES = 2_000
-MAX_PAGE_PIXELS = 100_000_000
+MAX_PAGE_PIXELS = 50_000_000
+MAX_CORRECTED_LABEL_POINTS = 100_000
+MAX_CORRECTED_BRIDGE_QUERIES = 50_000_000
 logger = logging.getLogger(__name__)
 
 
@@ -177,6 +181,21 @@ class HFTrainingStore:
             return nested or None
         return None
 
+    @staticmethod
+    def _filename_provenance(image_path: str) -> dict[str, Any]:
+        path = PurePosixPath(image_path)
+        match = re.fullmatch(r'([0-9a-f]{64})_y([0-9]+)_x([0-9]+)', path.stem)
+        if not match:
+            return {}
+        sample_id, y, x = match.groups()
+        # Only recover the content-addressed layout written by DatasetIngestion.
+        if f'/{sample_id}/dataset/images/' not in f'/{image_path}':
+            return {}
+        return {
+            'sample_id': sample_id,
+            'tile': {'x': int(x), 'y': int(y)},
+        }
+
     def _manifest_provenance(self, manifest_paths: list[str], revision: str) -> tuple[dict[str, dict[str, Any]], list[dict[str, str]]]:
         by_image: dict[str, dict[str, Any]] = {}
         failures: list[dict[str, str]] = []
@@ -217,6 +236,16 @@ class HFTrainingStore:
                             if row.get(key) is not None
                         },
                     }
+                    nested_tile = row.get('tile')
+                    if isinstance(nested_tile, dict):
+                        for key in ('x', 'y', 'width', 'height'):
+                            if key not in candidate['tile'] and nested_tile.get(key) is not None:
+                                candidate['tile'][key] = nested_tile[key]
+                    recovered = self._filename_provenance(image_path)
+                    if recovered and candidate['sample_id'] in {None, recovered['sample_id']}:
+                        candidate['sample_id'] = candidate['sample_id'] or recovered['sample_id']
+                        for key, value in recovered['tile'].items():
+                            candidate['tile'].setdefault(key, value)
                     existing = by_image.get(image_path)
                     if existing and existing.get('source_group') and group and existing['source_group'] != group:
                         raise ValueError(
@@ -260,6 +289,10 @@ class HFTrainingStore:
                 None,
             )
             item_provenance = provenance.get(image_path, {})
+            if not item_provenance:
+                item_provenance = self._filename_provenance(image_path)
+                if item_provenance:
+                    item_provenance['recovered_from_filename'] = True
             pairs[image_path] = {
                 'label_path': item_provenance.get('label_path') or (
                     label_path if label_path in path_set else None
@@ -270,6 +303,7 @@ class HFTrainingStore:
                 'source_group_origin': item_provenance.get('source_group_origin'),
                 'manifest_path': item_provenance.get('manifest_path'),
                 'tile': item_provenance.get('tile') or {},
+                'recovered_from_filename': item_provenance.get('recovered_from_filename', False),
             }
 
         expected_page_tiles: dict[str, set[str]] = {}
@@ -278,16 +312,29 @@ class HFTrainingStore:
             if sample_id:
                 expected_page_tiles.setdefault(sample_id, set()).add(image_path)
 
+        expected_counts = {sample_id: len(paths) for sample_id, paths in expected_page_tiles.items()}
+        if ingestion_settings.ledger_path in path_set:
+            try:
+                ledger = json.loads(self._download_bytes(ingestion_settings.ledger_path, revision))
+                for sample_id, entry in ledger['objects'].items():
+                    count = int(entry['tiles'])
+                    if count > 0:
+                        expected_counts[sample_id] = max(count, expected_counts.get(sample_id, 0))
+                for pair in pairs.values():
+                    entry = ledger['objects'].get(pair.get('sample_id'), {})
+                    if not pair.get('source_group') and _text(entry.get('source_group')):
+                        pair['source_group'] = _text(entry['source_group'])
+                        pair['source_group_origin'] = _text(entry.get('source_group_origin')) or 'ingestion_ledger'
+            except Exception as error:
+                manifest_failures.append({'manifest_path': ingestion_settings.ledger_path, 'error': str(error)})
+
         return {
             'revision': revision,
             'images': images,
             'pairs': pairs,
             'ingestion_manifests': len(manifests),
             'manifest_failures': manifest_failures,
-            'expected_page_tiles': {
-                sample_id: len(paths)
-                for sample_id, paths in expected_page_tiles.items()
-            },
+            'expected_page_tiles': expected_counts,
         }
 
     def inventory(self, force: bool = False) -> dict[str, Any]:
@@ -425,9 +472,14 @@ class HFTrainingStore:
                 'items': [],
                 'protected': False,
                 'provenance_missing': False,
+                'coverage_unknown': False,
             })
             group['provenance_missing'] = group['provenance_missing'] or provenance_missing
             group['protected'] = group['protected'] or protected
+            group['coverage_unknown'] = group['coverage_unknown'] or (
+                inferred.get('recovered_from_filename', False)
+                and sample_id not in inventory.get('expected_page_tiles', {})
+            )
             group['items'].append({
                 'id': iid,
                 'image_path': image_path,
@@ -464,8 +516,8 @@ class HFTrainingStore:
                 and position(item, 'x') >= 0
                 and position(item, 'y') >= 0
                 for item in group['items']
-            ) or len(group['items']) == 1
-            if group['provenance_missing']:
+            ) or (len(group['items']) == 1 and not group['sample_id'])
+            if group['provenance_missing'] or group['coverage_unknown']:
                 group['preview_ready'] = False
             if (
                 group['expected_tile_count'] is not None
@@ -561,6 +613,67 @@ class HFTrainingStore:
         if Path(clean).suffix.lower() != '.png':
             raise AtomicBatchValidation('Corrected mask repository paths must end in .png')
         return clean
+
+    @staticmethod
+    def _corrected_label_bytes(binary: Any) -> bytes:
+        import cv2
+        import numpy as np
+        from scipy.spatial import cKDTree
+        from ..dataset_ingestion.core import label_bytes
+
+        contours, hierarchy = cv2.findContours(
+            binary.astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE
+        )
+        if hierarchy is None or not np.any(hierarchy[0, :, 3] >= 0):
+            return label_bytes(binary.astype(np.uint8))
+
+        # Join interior rings with zero-width bridges so each connected annotation
+        # remains one YOLO instance, rather than filling holes or fragmenting it.
+        height, width = binary.shape
+        lines: list[str] = []
+        if sum(len(contour) for contour in contours) > MAX_CORRECTED_LABEL_POINTS:
+            raise AtomicBatchValidation('Corrected mask exceeds the safe contour point count.')
+        queries_left = MAX_CORRECTED_BRIDGE_QUERIES
+
+        def nearest(tree: Any, ring: Any) -> tuple[float, int, int, int]:
+            nonlocal queries_left
+            queries_left -= len(ring)
+            if queries_left < 0:
+                raise AtomicBatchValidation('Corrected mask exceeds the safe hole-bridging complexity.')
+            distances, indices = tree.query(ring)
+            index = int(distances.argmin())
+            x, y = tree.data[indices[index]]
+            return float(distances[index]), int(x), int(y), index
+
+        for index, contour in enumerate(contours):
+            if hierarchy[0, index, 3] >= 0 or cv2.contourArea(contour) < ingestion_settings.minimum_contour_area:
+                continue
+            polygon = contour.reshape(-1, 2)
+            holes = {
+                child_index: child.reshape(-1, 2) for child_index, child in enumerate(contours)
+                if hierarchy[0, child_index, 3] == index
+            }
+            tree = cKDTree(polygon)
+            matches = {child_index: nearest(tree, hole) for child_index, hole in holes.items()}
+            while holes:
+                child_index = min(matches, key=lambda child_index: (matches[child_index], child_index))
+                _, x, y, hole_index = matches.pop(child_index)
+                outer_index = int(np.flatnonzero(np.all(polygon == (x, y), axis=1))[0])
+                hole = holes.pop(child_index)
+                ring = np.concatenate((hole[hole_index:], hole[:hole_index + 1]))
+                polygon = np.concatenate((polygon[:outer_index + 1], ring, polygon[outer_index:]))
+                if holes:
+                    # Previously searched points are unchanged; only the new ring
+                    # can improve the remaining holes' cached nearest bridges.
+                    tree = cKDTree(hole)
+                    for child_index, remaining in holes.items():
+                        matches[child_index] = min(matches[child_index], nearest(tree, remaining))
+            polygon = cv2.approxPolyDP(polygon.reshape(-1, 1, 2), 0, True).reshape(-1, 2)
+            # A quarter-pixel offset survives both preview rounding and training
+            # rasterization's integer truncation without changing selected pixels.
+            coordinates = ((polygon.astype(np.float64) + .25) / (width, height)).reshape(-1)
+            lines.append('0 ' + ' '.join(f'{value:.10f}' for value in coordinates))
+        return (('\n'.join(lines) + '\n') if lines else '').encode()
 
     def _hydrate_record(
         self,
@@ -786,8 +899,21 @@ class HFTrainingStore:
         expected_revision: Optional[str],
         note: str,
         request_id: str,
+        corrected_pages: Optional[list[dict[str, Any]]] = None,
     ) -> dict[str, Any]:
         """Persist staged reviews and corrected masks in one HF commit."""
+        corrected_pages = corrected_pages or []
+        corrected_masks = list(corrected_masks)
+        corrected_page_ids = [str(page.get('page_id') or '') for page in corrected_pages]
+        if (
+            any(not page_id for page_id in corrected_page_ids)
+            or len(corrected_page_ids) != len(set(corrected_page_ids))
+        ):
+            raise AtomicBatchValidation('Each corrected page must have a unique page_id.')
+        if set(corrected_page_ids) & set(approve_pages + quarantine_pages):
+            raise AtomicBatchValidation('A corrected page cannot also have a page decision.')
+        if len(corrected_pages) > MAX_CORRECTED_MASKS:
+            raise AtomicBatchValidation('A batch may contain at most 100 corrected pages.')
         approve_ids = list(dict.fromkeys(str(value) for value in approve_ids))
         quarantine_ids = list(dict.fromkeys(str(value) for value in quarantine_ids))
         approve_pages = list(dict.fromkeys(str(value) for value in approve_pages))
@@ -803,7 +929,7 @@ class HFTrainingStore:
             raise AtomicBatchValidation('A batch may contain at most 100 corrected masks.')
         if set(approve_ids) & set(quarantine_ids):
             raise AtomicBatchValidation('Items cannot be both approved and quarantined.')
-        if not approve_ids and not quarantine_ids and not approve_pages and not quarantine_pages and not corrected_masks:
+        if not approve_ids and not quarantine_ids and not approve_pages and not quarantine_pages and not corrected_masks and not corrected_pages:
             raise AtomicBatchValidation('Batch is empty.')
         if set(approve_ids) & set(quarantine_ids):
             raise AtomicBatchValidation('Items cannot be both approved and quarantined.')
@@ -844,7 +970,9 @@ class HFTrainingStore:
             raise AtomicBatchValidation(
                 'Protected regression/independent evidence cannot be batch-disposed or corrected.'
             )
-        selected_pages = set(approve_pages) | set(quarantine_pages)
+        selected_pages = set(approve_pages) | set(quarantine_pages) | set(corrected_page_ids)
+        if len(requested_tile_ids) + len(selected_pages) > MAX_BATCH_ITEMS:
+            raise AtomicBatchValidation('A Save may contain at most 500 unique items.')
         if selected_pages & set(approve_ids + quarantine_ids):
             raise AtomicBatchValidation('A page cannot be combined with tile decisions in the same Save.')
         if selected_pages & {str(item.get('item_id') or '') for item in corrected_masks}:
@@ -873,6 +1001,44 @@ class HFTrainingStore:
         if any(page_groups[page_id]['protected'] for page_id in selected_pages):
             raise AtomicBatchValidation('Protected regression/independent pages cannot be batch-disposed.')
 
+        for correction in corrected_pages:
+            page = page_groups[correction['page_id']]
+            if len(page['items']) > MAX_PAGE_TILES:
+                raise AtomicBatchValidation('Source page contains too many tiles to correct.')
+            raw = self._validate_mask_png(str(correction.get('mask_png_base64') or ''))
+            with Image.open(io.BytesIO(raw)) as source:
+                if source.width * source.height > MAX_PAGE_PIXELS:
+                    raise AtomicBatchValidation('Corrected page dimensions exceed the safe limit.')
+                mask = source.convert('L').point(lambda value: 255 if value > 0 else 0)
+            bounds = []
+            for tile in page['items']:
+                with Image.open(io.BytesIO(self.file_bytes(tile['image_path']))) as image:
+                    width, height = image.size
+                geometry = tile.get('tile') or {}
+                x, y = int(geometry.get('x', 0)), int(geometry.get('y', 0))
+                if x < 0 or y < 0 or width * height > MAX_PAGE_PIXELS:
+                    raise AtomicBatchValidation('Invalid tile dimensions for page correction.')
+                if any(
+                    geometry.get(key) is not None and int(geometry[key]) != value
+                    for key, value in (('width', width), ('height', height))
+                ):
+                    raise AtomicBatchValidation('Manifest tile dimensions do not match the image.')
+                bounds.append((x, y, x + width, y + height))
+            expected_size = (max(box[2] for box in bounds), max(box[3] for box in bounds))
+            if mask.size != expected_size:
+                raise AtomicBatchValidation('Corrected page mask dimensions do not match the composed page.')
+            for tile, box in zip(page['items'], bounds):
+                output = io.BytesIO()
+                tile_mask = mask.crop(box)
+                tile_mask.save(output, format='PNG')
+                corrected_masks.append({
+                    'item_id': tile['id'],
+                    'mask_png_base64': base64.b64encode(output.getvalue()).decode('ascii'),
+                    'reason': correction.get('reason') or 'Page mask corrected',
+                    'note': correction.get('note') or '',
+                })
+            approve_pages.append(correction['page_id'])
+
         now = utcnow()
         operations: list[CommitOperationAdd] = []
         changed = 0
@@ -886,6 +1052,8 @@ class HFTrainingStore:
             record = items.get(iid, {})
             sample_id = _text(record.get('sample_id')) or _text(inferred.get('sample_id'))
             page_id = sample_id or f'image:{iid}'
+            if page_id in corrected_page_ids:
+                return
             existing = page_reviews.get(page_id)
             if isinstance(existing, dict):
                 existing.update({
@@ -954,6 +1122,18 @@ class HFTrainingStore:
             record = self._hydrate_record(items, iid, by_id, inventory['pairs'])
             image_path = by_id[iid]
             raw = self._validate_mask_png(str(correction.get('mask_png_base64') or ''))
+            import numpy as np
+
+            with Image.open(io.BytesIO(raw)) as source:
+                if source.width * source.height > MAX_PAGE_PIXELS:
+                    raise AtomicBatchValidation('Corrected mask dimensions exceed the safe limit.')
+                binary = np.asarray(source.convert('L')) > 0
+            label_path = str(PurePosixPath(image_path).with_suffix('.txt')).replace(
+                '/images/', '/corrected_labels/', 1
+            )
+            operations.append(CommitOperationAdd(
+                path_in_repo=label_path, path_or_fileobj=self._corrected_label_bytes(binary)
+            ))
 
             mask_path = self._validate_mask_path(
                 str(correction.get('mask_path') or '')
@@ -970,6 +1150,7 @@ class HFTrainingStore:
             record['role'] = record.get('role', 'train')
             record['corrected_mask_sha256'] = sha256_bytes(raw)
             record['corrected_mask_updated_utc'] = now
+            record['label_path'] = label_path
             invalidate_page_review(iid)
             changed += 1
 
@@ -992,6 +1173,7 @@ class HFTrainingStore:
                 'approved_pages': len(approve_pages),
                 'quarantined_pages': len(quarantine_pages),
                 'corrected_masks': len(corrected_masks),
+                'corrected_pages': len(corrected_pages),
             }, sort_keys=True),
             parent_commit=parent_commit,
         )
@@ -1007,6 +1189,7 @@ class HFTrainingStore:
             'approved': len(approve_ids),
             'quarantined': len(quarantine_ids),
             'corrected_masks': len(corrected_masks),
+            'corrected_pages': len(corrected_pages),
             'approved_pages': len(approve_pages),
             'quarantined_pages': len(quarantine_pages),
             'changed_pages': changed_pages,

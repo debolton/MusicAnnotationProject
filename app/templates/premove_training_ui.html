@@ -24,14 +24,6 @@
             </section>
 
             <section class="panel">
-                <div class="panel-heading"><div><h2>Workflow status</h2></div></div>
-                <div class="workflow-panel-body">
-                <p>The training workflow runs grouped OOF evaluation first, then fits and saves one whole-cohort model. The incumbent remains frozen; all results are development-only.</p>
-                <ol id="stage-list"></ol>
-                </div>
-            </section>
-
-            <section class="panel">
                 <div class="panel-heading"><div class="panel-number">01</div><div><h2>Dataset releases</h2></div></div>
                 <div class="workflow-panel-body">
                 <button id="refresh" type="button">Refresh datasets</button>
@@ -81,28 +73,6 @@
                 </div>
             </section>
 
-            <section class="panel">
-                <div class="panel-heading"><div class="panel-number">04</div><div><h2>Candidate-population specification (P1)</h2></div></div>
-                <div class="workflow-panel-body">
-                <p>The specification is content-hashed and must be locked before clean truth is read. Candidates are not restricted to incumbent residual removal positives.</p>
-                <button id="load-spec" type="button">Load specification</button>
-                <p id="spec-status" role="status"></p>
-                <label for="lock-id">Specification lock ID</label>
-                <input id="lock-id" type="text" readonly>
-                <pre id="spec-report"></pre>
-                </div>
-            </section>
-
-            <section class="panel">
-                <div class="panel-heading"><div class="panel-number">05</div><div><h2>Check a predictor list</h2></div></div>
-                <div class="workflow-panel-body">
-                <p>Predictors must come from the allowlist. Clean-truth, oracle, location and page-identity fields are rejected.</p>
-                <label for="predictor-columns">Predictor columns (one per line)</label>
-                <textarea id="predictor-columns" rows="6"></textarea>
-                <button id="check-predictors" type="button">Check predictors</button>
-                <p id="predictor-status" role="status"></p>
-                </div>
-            </section>
         </main>
 
         {% include 'partials/footer.html' %}

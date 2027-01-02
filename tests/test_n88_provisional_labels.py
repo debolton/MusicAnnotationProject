@@ -327,7 +327,7 @@ def test_all_unlabelled_pages_return_skip_result_without_publishing(monkeypatch,
     source = training.list_n87_sources(s3, 'bucket')['sources'][0]
     assert source['no_labels_exist'] is True
     assert source['labels_built'] is False
-    assert training.list_datasets(s3, 'bucket') == {'datasets': []}
+    assert training.list_datasets(s3, 'bucket') == {'datasets': [], 'excluded': 0}
     for build, request in [
         (routes.build_n88_provisional_labels, routes.Release(release_id=n87_id)),
         (training_routes.build_labels, training_routes.LabelRequest(release_id=n87_id)),
@@ -536,10 +536,65 @@ def test_n88_trainer_extracts_ordered_normalised_patches():
 
 def test_page_4d_renders_trainer():
     app = FastAPI()
-    app.include_router(training_routes.router)
-    response = TestClient(app).get('/api/a5-n88-training/a5-n88-trainer')
+    app.include_router(training_routes.page_router)
+    response = TestClient(app).get('/a5-n88-trainer')
     assert response.status_code == 200
     assert 'Contextual Cleanup CNN Trainer' in response.text
     assert 'Build provisional labels' in response.text
     assert '/static/pprint-training/pprint_training.css' in response.text
     assert 'Those datasets do not include training labels' in response.text
+
+
+def test_sources_list_only_releases_that_can_be_labelled(monkeypatch):
+    s3, ready_id, _, _ = make_source(page='ready', source_group='ready')
+    reserved, _, lock, page = make_source(page='reserved', source_group='reserved')
+    key = native.release_prefix(lock) + 'pages/' + page + '/metadata.json'
+    metadata = json.loads(reserved.objects[key])
+    metadata['intended_use'] = 'pprint_threshold'
+    reserved.objects[key] = json.dumps(metadata).encode()
+    orphaned, _, lock, page = make_source(page='orphaned', source_group='orphaned')
+    del orphaned.objects[native.release_prefix(lock) + 'COMMIT.json']
+    s3.objects.update(reserved.objects)
+    s3.objects.update(orphaned.objects)
+    monkeypatch.setattr(training_routes, 'connection', lambda: (s3, 'bucket'))
+
+    response = training_routes.sources()
+
+    assert [source['release_id'] for source in response['sources']] == [ready_id]
+    assert response['excluded'] == 2
+    assert not any(key.endswith(('.png', '.bin', '.npz')) for key in s3.reads)
+
+
+def test_sources_preflight_does_not_hide_storage_errors(monkeypatch):
+    s3, _, lock, _ = make_source()
+    get_object = s3.get_object
+
+    def denied(**kwargs):
+        if kwargs['Key'] == native.release_prefix(lock) + 'COMMIT.json':
+            error = RuntimeError('AccessDenied')
+            error.response = {'Error': {'Code': 'AccessDenied'}}
+            raise error
+        return get_object(**kwargs)
+
+    monkeypatch.setattr(s3, 'get_object', denied)
+    with pytest.raises(HTTPException, match='AccessDenied') as exc:
+        training.list_n87_sources(s3, 'bucket', selectable_only=True)
+    assert exc.value.status_code == 502
+
+
+def test_invalid_label_release_does_not_break_dataset_list(monkeypatch):
+    s3, n87_id, _, _ = make_source()
+    monkeypatch.setattr(native, 'connection', lambda: (s3, 'bucket'))
+    valid_id = routes.build_n88_provisional_labels(routes.Release(release_id=n87_id))['release_id']
+    manifest = json.dumps({'schema': 'a5-n88-provisional-labels-v1', 'training_ready': False,
+                           'labels_are_provisional': True}).encode()
+    base = routes.N88_LABELS + 'a' * 64 + '/'
+    s3.objects[base + 'manifest.json'] = manifest
+    s3.objects[base + 'COMMIT.json'] = json.dumps({'schema': 'a5-build-only-v1', 'files': {
+        'manifest.json': routes.sha(manifest), 'training_rows.parquet': 'b' * 64,
+        'channel_schema.json': 'c' * 64}}).encode()
+
+    response = training.list_datasets(s3, 'bucket')
+
+    assert [item['release_id'] for item in response['datasets']] == [valid_id]
+    assert response['excluded'] == 1

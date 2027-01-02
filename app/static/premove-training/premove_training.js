@@ -3,42 +3,6 @@
   const $ = id => document.getElementById(id);
   const api = AppCommon.apiClient('/api/premove-training/');
 
-  async function loadStages() {
-    const items = await api('stages');
-    $('stage-list').replaceChildren(...items.map(i => {
-      const li = document.createElement('li');
-      li.textContent = `${i.priority}: ${i.stage} — ${i.status}`;
-      return li;
-    }));
-  }
-
-  $('load-spec').addEventListener('click', async () => {
-    $('spec-status').textContent = 'Working...';
-    try {
-      const d = await api('specification');
-      $('lock-id').value = d.lock_id;
-      $('spec-report').textContent = JSON.stringify(d.specification, null, 2);
-      $('predictor-columns').value = d.specification.predictors.join('\n');
-      $('spec-status').textContent = 'Loaded. Development-only.';
-    } catch (e) {
-      $('spec-status').textContent = 'Blocked: ' + e.message;
-    }
-  });
-
-  $('check-predictors').addEventListener('click', async () => {
-    const columns = $('predictor-columns').value.split('\n').map(s => s.trim()).filter(Boolean);
-    try {
-      await api('validate-predictors', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ columns }),
-      });
-      $('predictor-status').textContent = 'Valid: every column is allowlisted.';
-    } catch (e) {
-      $('predictor-status').textContent = 'Blocked: ' + e.message;
-    }
-  });
-
   let busy = false;
   const chosen = () => [...document.querySelectorAll('#dataset-list input:checked')].map(x => x.value);
   function update() {
@@ -243,6 +207,4 @@
   }
   refresh();
   refreshRuns();
-
-  loadStages().catch(e => { $('spec-status').textContent = 'Blocked: ' + e.message; });
 })();

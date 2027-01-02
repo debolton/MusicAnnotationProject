@@ -94,6 +94,11 @@ def _datasets(s3, bucket):
             if manifest.get('status') != 'BUILD_COMPLETE_TRAINING_BLOCKED' or not manifest.get('candidates'):
                 excluded += 1
                 continue
+            uses = manifest.get('source_group_intended_uses')
+            if (not isinstance(uses, dict) or not uses
+                    or any(use != 'model_training' for use in uses.values())):
+                excluded += 1
+                continue
             lock = json.loads(cohorts.get(s3, bucket, base + 'observable_lock.json',
                                           files['observable_lock.json']))
             details.append({'dataset_id': dataset_id, 'candidates': manifest['candidates'],

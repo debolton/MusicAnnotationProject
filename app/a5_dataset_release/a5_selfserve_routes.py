@@ -303,6 +303,52 @@ def paired_source_lock(s3, bucket, lock):
     return payload
 
 
+def preflight_n88_source(s3, bucket, identity, manifest):
+    """Check N87 provenance and paired metadata without reading any page images."""
+    records = manifest.get('pages')
+    if (not isinstance(records, list) or not records
+            or any(not isinstance(row, dict) or row.get('intended_use') != 'model_training'
+                   for row in records)):
+        raise HTTPException(409, 'N87 source is not designated for general model training')
+    lock, pages = identity.get('source_lock'), identity.get('selected_pages')
+    if 'selected_pages' not in identity:
+        pages = [record.get('page') for record in records]
+    if (not isinstance(lock, str) or not native.HEX.fullmatch(lock)
+            or not isinstance(pages, list) or not pages
+            or not all(native.valid_page(page) for page in pages)
+            or len(pages) != len(set(pages))
+            or identity.get('post_lock_truth') is not False
+            or manifest.get('schema') != 'a5-n87-a1-evidence-v3'
+            or manifest.get('clean_truth_read') is not False
+            or manifest.get('model_training') is not False):
+        raise HTTPException(409, 'N87 observable lock is invalid')
+    if len(records) != len(pages) or {r.get('page') for r in records} != set(pages):
+        raise HTTPException(409, 'N87 page roster mismatch')
+    native.committed(s3, bucket, lock)
+    source_lock = paired_source_lock(s3, bucket, lock)
+    locked_pages = source_lock['pages']
+    if (len(locked_pages) != len({row.get('page') for row in locked_pages})
+            or not set(pages).issubset({row.get('page') for row in locked_pages})):
+        raise HTTPException(409, 'Paired source lock page roster mismatch')
+    locked_by_page = {row['page']: row for row in locked_pages}
+    if not set(pages).issubset(native.list_pages(s3, bucket, lock)):
+        raise HTTPException(409, 'Paired release page roster mismatch')
+    metadata = {}
+    for page in sorted(pages):
+        m = native.metadata(s3, bucket, lock, page)
+        native.approved(m, page)
+        native.require_intended_use(m, {'model_training'})
+        locked = locked_by_page[page]
+        if (m['files'] != locked.get('files')
+                or m['source_group'] != source_lock.get('source_group')
+                or ('registration' in locked and m.get('registration') != locked['registration'])
+                or locked.get('review', {}).get('approved') is not True
+                or locked.get('review', {}).get('mask_sha256') != m['files'].get('authoritative_mask.png')):
+            raise HTTPException(409, f'{page}: published metadata differs from approved source lock')
+        metadata[page] = m
+    return lock, source_lock, locked_by_page, metadata
+
+
 @router.post('/build-n88-provisional-labels')
 def build_n88_provisional_labels(req: Release):
     """Create post-lock diagnostic labels, never a training-authorised dataset."""
@@ -322,40 +368,9 @@ def build_n88_provisional_labels(req: Release):
         restore(s3, bucket, N87 + req.release_id + '/', src)
         identity = json.loads((src / 'source_identity.json').read_text())
         manifest = json.loads((src / 'manifest.json').read_text())
-        if (not isinstance(manifest.get('pages'), list)
-                or not manifest['pages']
-                or any(row.get('intended_use') != 'model_training'
-                       for row in manifest['pages'] if isinstance(row, dict))
-                or any(not isinstance(row, dict) for row in manifest['pages'])):
-            raise HTTPException(409, 'N87 source is not designated for general model training')
-        lock, pages = identity.get('source_lock'), identity.get('selected_pages')
-        records = manifest.get('pages')
-        if 'selected_pages' not in identity and isinstance(records, list) and all(
-                isinstance(record, dict) for record in records):
-            pages = [record.get('page') for record in records]
-        if (not isinstance(lock, str) or not native.HEX.fullmatch(lock)
-                or not isinstance(pages, list) or not pages
-                or not all(native.valid_page(page) for page in pages)
-                or len(pages) != len(set(pages))
-                or identity.get('post_lock_truth') is not False
-                or manifest.get('schema') != 'a5-n87-a1-evidence-v3'
-                or manifest.get('clean_truth_read') is not False
-                or manifest.get('model_training') is not False):
-            raise HTTPException(409, 'N87 observable lock is invalid')
-        if (not isinstance(records, list) or any(not isinstance(r, dict) for r in records)
-                or len(records) != len(pages)
-                or {r.get('page') for r in records} != set(pages)):
-            raise HTTPException(409, 'N87 page roster mismatch')
-        native.committed(s3, bucket, lock)
-        source_lock = paired_source_lock(s3, bucket, lock)
-        locked_pages = source_lock['pages']
-        if (len(locked_pages) != len({row.get('page') for row in locked_pages})
-                or not set(pages).issubset({row.get('page') for row in locked_pages})):
-            raise HTTPException(409, 'Paired source lock page roster mismatch')
-        locked_by_page = {row['page']: row for row in locked_pages}
-        available = native.list_pages(s3, bucket, lock)
-        if not set(pages).issubset(available):
-            raise HTTPException(409, 'Paired release page roster mismatch')
+        lock, source_lock, locked_by_page, metadata = preflight_n88_source(
+            s3, bucket, identity, manifest)
+        records = manifest['pages']
         pprint_operator = None
         pprint_identity = None
         if req.pprint_run_id:
@@ -380,16 +395,7 @@ def build_n88_provisional_labels(req: Release):
         cache_root.mkdir()
         for record in sorted(records, key=lambda row: row['page']):
             page = record['page']
-            m = native.metadata(s3, bucket, lock, page)
-            native.approved(m, page)
-            native.require_intended_use(m, {'model_training'})
-            locked = locked_by_page[page]
-            if (m['files'] != locked.get('files')
-                    or m['source_group'] != source_lock.get('source_group')
-                    or ('registration' in locked and m.get('registration') != locked['registration'])
-                    or locked.get('review', {}).get('approved') is not True
-                    or locked.get('review', {}).get('mask_sha256') != m['files'].get('authoritative_mask.png')):
-                raise HTTPException(409, f'{page}: published metadata differs from approved source lock')
+            m, locked = metadata[page], locked_by_page[page]
             files = native.verified_files(
                 s3, bucket, lock, page, m,
                 filenames=('returned_aligned.png', 'authoritative_mask.png'))

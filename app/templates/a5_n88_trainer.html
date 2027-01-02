@@ -26,7 +26,7 @@
     <section class="panel">
       <div class="panel-heading"><div class="panel-number">01</div><div><h2>Create post-lock labels from paired-scan evidence</h2></div></div>
       <div class="workflow-panel-body">
-      <p>Choose a committed N87 observable-only release. The builder verifies the published batch lock, mask approval, original scans and exact homography replay before reading clean truth, and records the registration-approval status. Pages with no supervised candidates are skipped and reported. A separate development-only label and channel-cache release is created only when at least one page has supervised candidates.</p>
+      <p>Choose a committed N87 observable-only release. Only releases that still need labels and pass the provenance and intended-use pre-flight are listed. The builder verifies the published batch lock, mask approval, original scans and exact homography replay before reading clean truth, and records the registration-approval status. Pages with no supervised candidates are skipped and reported. A separate development-only label and channel-cache release is created only when at least one page has supervised candidates.</p>
       <label for="n87-source">Committed N87 release</label>
       <select id="n87-source">
         <option value="">Load releases...</option>
